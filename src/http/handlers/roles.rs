@@ -87,15 +87,13 @@ pub async fn store(
         laravel::abort!(403);
     }
 
-    let role = db::transaction(async |_| {
+    db::transaction(async |_| {
         let role = create!(Role { name: &input.name }).await?;
         role.set_permissions(&permissions).await?;
 
-        Ok(role)
+        AuditLog::record(&actor, AuditAction::RolesCreate, Some(&role.name), input.request().ip()).await
     })
     .await?;
-
-    AuditLog::record(&actor, AuditAction::RolesCreate, Some(&role.name), input.request().ip()).await?;
 
     Ok(Redirect::back().with("status", "The role is created."))
 }
@@ -115,11 +113,9 @@ pub async fn update(
         role.update().name(&input.name).await?;
         role.set_permissions(&permissions).await?;
 
-        Ok(())
+        AuditLog::record(&actor, AuditAction::RolesUpdate, Some(&role.name), input.request().ip()).await
     })
     .await?;
-
-    AuditLog::record(&actor, AuditAction::RolesUpdate, Some(&role.name), input.request().ip()).await?;
 
     Ok(Redirect::back().with("status", "The role is saved."))
 }
@@ -133,10 +129,13 @@ pub async fn destroy(
         laravel::abort!(403);
     }
 
-    let name = role.name.clone();
-    role.delete().await?;
+    db::transaction(async |_| {
+        let name = role.name.clone();
+        role.delete().await?;
 
-    AuditLog::record(&actor, AuditAction::RolesDelete, Some(&name), request.ip()).await?;
+        AuditLog::record(&actor, AuditAction::RolesDelete, Some(&name), request.ip()).await
+    })
+    .await?;
 
     Ok(Redirect::back().with("status", "The role is deleted."))
 }
