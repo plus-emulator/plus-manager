@@ -34,31 +34,31 @@ async fn the_plugins_page_lists_the_plugins_the_emulator_reports(app: Applicatio
             json!([
                 {
                     "id": "petshop", "name": "petshop", "version": "1.2.0", "state": "Active",
-                    "detail": "Loaded from petshop.dll", "enabled": true, "can_toggle": true,
+                    "detail": "Loaded from petshop.dll", "enabled": true, "can_toggle": true, "installed": false,
                 },
                 {
                     "id": "wired", "name": "wired", "version": "0.3.1", "state": "Stopped",
-                    "detail": "", "enabled": false, "can_toggle": true,
+                    "detail": "", "enabled": false, "can_toggle": true, "installed": false,
                 },
                 {
                     "id": null, "name": "broken.dll", "version": null, "state": "Rejected",
-                    "detail": "The manifest is missing", "enabled": false, "can_toggle": false,
+                    "detail": "The manifest is missing", "enabled": false, "can_toggle": false, "installed": false,
                 },
                 {
                     "id": "radio", "name": "radio", "version": "2.0.0", "state": "Disabled",
-                    "detail": "Switched off by an admin", "enabled": false, "can_toggle": true,
+                    "detail": "Switched off by an admin", "enabled": false, "can_toggle": true, "installed": false,
                 },
                 {
                     "id": "games", "name": "games", "version": "1.0.0", "state": "Failed",
-                    "detail": "It crashed while starting", "enabled": true, "can_toggle": true,
+                    "detail": "It crashed while starting", "enabled": true, "can_toggle": true, "installed": false,
                 },
                 {
                     "id": "lotto", "name": "lotto", "version": "0.1.0", "state": "Starting",
-                    "detail": "Waiting for the database", "enabled": true, "can_toggle": true,
+                    "detail": "Waiting for the database", "enabled": true, "can_toggle": true, "installed": false,
                 },
                 {
                     "id": "trades", "name": "trades", "version": "3.4.5", "state": "Restarting",
-                    "detail": "", "enabled": true, "can_toggle": true,
+                    "detail": "", "enabled": true, "can_toggle": true, "installed": false,
                 },
             ]),
         );
