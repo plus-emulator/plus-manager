@@ -14,17 +14,22 @@ pub async fn show(
     rcon: Inject<Rcon>,
 ) -> laravel::Result<Page> {
     let permissions = user.permissions().await?;
-    let emulator = if permissions.contains(&Permission::EmulatorView) {
-        Some(EmulatorStatus::check(&service, &rcon).await)
-    } else {
-        None
-    };
-
-    let resources = if permissions.contains(&Permission::ServerView) {
-        Some(Resources::read().await)
-    } else {
-        None
-    };
+    let (emulator, resources) = tokio::join!(
+        async {
+            if permissions.contains(&Permission::EmulatorView) {
+                Some(EmulatorStatus::check(&service, &rcon).await)
+            } else {
+                None
+            }
+        },
+        async {
+            if permissions.contains(&Permission::ServerView) {
+                Some(Resources::read().await)
+            } else {
+                None
+            }
+        },
+    );
 
     Ok(inertia::render("Dashboard", props! { emulator, resources }))
 }

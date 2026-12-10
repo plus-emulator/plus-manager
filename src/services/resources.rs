@@ -1,3 +1,6 @@
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
 use laravel::process::Process;
 use laravel::time::ToSpan;
 use serde::Serialize;
@@ -69,10 +72,9 @@ pub struct Disk {
 
 impl Resources {
     pub async fn read() -> Self {
-        let (stat_before, dev_before) = (read("/proc/stat").await, read("/proc/net/dev").await);
-        tokio::time::sleep(SAMPLE).await;
+        let before = earlier_sample().await;
 
-        let (stat_after, dev_after, loadavg, meminfo, uptime, cpuinfo, tcp, tcp6, hostname, kernel, os_release, disks) = tokio::join!(
+        let (stat, dev, loadavg, meminfo, uptime, cpuinfo, tcp, tcp6, hostname, kernel, os_release, disks) = tokio::join!(
             read("/proc/stat"),
             read("/proc/net/dev"),
             read("/proc/loadavg"),
@@ -87,16 +89,21 @@ impl Resources {
             disks(),
         );
 
-        let before = cpu_times(&stat_before);
-        let after = cpu_times(&stat_after);
+        let after = Sample::new(&stat, &dev);
+        let elapsed = after.taken.duration_since(before.taken);
         let usages: Vec<f64> = before
+            .cpu
             .iter()
-            .zip(&after)
+            .zip(&after.cpu)
             .map(|(before, after)| cpu_usage(*before, *after))
             .collect();
-
-        let (received_before, sent_before) = network_totals(&dev_before);
-        let (received, sent) = network_totals(&dev_after);
+        let network = Network {
+            received: after.received,
+            sent: after.sent,
+            receive_rate: per_second(after.received, before.received, elapsed),
+            send_rate: per_second(after.sent, before.sent, elapsed),
+        };
+        remember(after);
 
         Self {
             host: Host {
@@ -118,23 +125,73 @@ impl Resources {
                 .and_then(|seconds| seconds.parse::<f64>().ok())
                 .map_or(0, |seconds| seconds as u64),
             disks,
-            network: Network {
-                received,
-                sent,
-                receive_rate: per_second(received, received_before, SAMPLE),
-                send_rate: per_second(sent, sent_before, SAMPLE),
-            },
+            network,
             processes: parse_processes(&loadavg),
             connections: established(&tcp) + established(&tcp6),
         }
     }
 }
 
-const SAMPLE: std::time::Duration = std::time::Duration::from_millis(250);
+const SAMPLE: Duration = Duration::from_millis(250);
+/// A kept sample is replaced at most once a second, so quick reads still measure over a useful time.
+const MIN_SAMPLE_AGE: Duration = Duration::from_secs(1);
+const MAX_SAMPLE_AGE: Duration = Duration::from_secs(60);
+
+/// The counters that rates are measured between. The last one is kept for the whole process,
+/// so a read only waits when no recent sample exists.
+#[derive(Debug, Clone)]
+struct Sample {
+    cpu: Vec<CpuTimes>,
+    received: u64,
+    sent: u64,
+    taken: Instant,
+}
+
+static LAST_SAMPLE: Mutex<Option<Sample>> = Mutex::new(None);
+
+impl Sample {
+    fn new(stat: &str, dev: &str) -> Self {
+        let (received, sent) = network_totals(dev);
+
+        Self {
+            cpu: cpu_times(stat),
+            received,
+            sent,
+            taken: Instant::now(),
+        }
+    }
+}
+
+async fn earlier_sample() -> Sample {
+    let kept = LAST_SAMPLE.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if let Some(sample) = kept.filter(|sample| sample.taken.elapsed() <= MAX_SAMPLE_AGE) {
+        return sample;
+    }
+
+    let (stat, dev) = tokio::join!(read("/proc/stat"), read("/proc/net/dev"));
+    let sample = Sample::new(&stat, &dev);
+    tokio::time::sleep(SAMPLE).await;
+
+    sample
+}
+
+fn remember(sample: Sample) {
+    let mut kept = LAST_SAMPLE.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept
+        .as_ref()
+        .is_none_or(|kept| sample.taken.duration_since(kept.taken) >= MIN_SAMPLE_AGE)
+    {
+        *kept = Some(sample);
+    }
+}
 
 /// The rate of a counter that grew from `then` to `now` in `elapsed`.
-pub fn per_second(now: u64, then: u64, _elapsed: std::time::Duration) -> u64 {
-    (now.saturating_sub(then) as f64 / SAMPLE.as_secs_f64()) as u64
+pub fn per_second(now: u64, then: u64, elapsed: Duration) -> u64 {
+    if elapsed.is_zero() {
+        return 0;
+    }
+
+    (now.saturating_sub(then) as f64 / elapsed.as_secs_f64()) as u64
 }
 
 async fn read(path: &str) -> String {
