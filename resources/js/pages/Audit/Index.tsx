@@ -34,6 +34,15 @@ const actions: Record<string, string> = {
     'firewall.rule_delete': 'Deleted a firewall rule',
     'asset.upload': 'Uploaded an asset',
     'asset.delete': 'Deleted an asset',
+    'theme.upload': 'Uploaded a theme',
+    'theme.delete': 'Deleted a theme',
+    'theme.settings': 'Changed the theme settings',
+    'client_plugin.upload': 'Uploaded a client plugin',
+    'client_plugin.delete': 'Deleted a client plugin',
+    'client_plugin.enable': 'Switched a client plugin on',
+    'client_plugin.disable': 'Switched a client plugin off',
+    'plugins.upload': 'Uploaded a server plugin',
+    'plugins.delete': 'Deleted a server plugin',
 };
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });

@@ -97,6 +97,32 @@ export type Plugin = {
     detail: string;
     enabled: boolean;
     can_toggle: boolean;
+    installed: boolean;
+};
+
+export type Theme = {
+    id: string;
+    name: string;
+    version: string | null;
+    authors: string[];
+    size: number;
+    has_code: boolean;
+    changed: number;
+    active: boolean;
+    choice: boolean;
+    problem: string | null;
+};
+
+export type ClientPlugin = {
+    id: string;
+    name: string;
+    version: string | null;
+    authors: string[];
+    api: string | null;
+    size: number;
+    changed: number;
+    enabled: boolean;
+    problem: string | null;
 };
 
 export type Admin = {
