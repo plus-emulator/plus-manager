@@ -75,7 +75,7 @@ impl User {
     }
 }
 
-/// Rules A5, A6 and A7 for managing admins.
+/// Rules A5, A6, A7 and A9 for managing admins.
 pub struct AdminPolicy;
 
 impl AdminPolicy {
@@ -105,6 +105,11 @@ impl AdminPolicy {
 
     pub fn can_delete(actor: &User, admin: &User) -> bool {
         actor.id != admin.id && (actor.is_super_admin || !admin.is_super_admin)
+    }
+
+    /// Rule A9: changing the login of an admin, or deleting one, gives the actor what that admin can do.
+    pub async fn can_take_over(actor: &Permissions, admin: &User) -> laravel::Result<bool> {
+        Ok(admin.permissions().await?.is_subset(actor))
     }
 }
 

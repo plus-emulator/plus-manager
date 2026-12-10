@@ -151,8 +151,12 @@ pub async fn update(
     let before: BTreeSet<u64> = admin.roles().get().await?.iter().map(|role| role.id).collect();
     let after: BTreeSet<u64> = input.roles.iter().copied().collect();
 
+    let permissions = actor.permissions().await?;
+    let changes_login = input.username != admin.username || input.password.is_some();
+
     if !AdminPolicy::can_update(&actor, &admin, input.is_super_admin)
-        || !AdminPolicy::can_change_roles(&actor.permissions().await?, &before, &after).await?
+        || !AdminPolicy::can_change_roles(&permissions, &before, &after).await?
+        || (changes_login && !AdminPolicy::can_take_over(&permissions, &admin).await?)
     {
         laravel::abort!(403);
     }
@@ -193,7 +197,9 @@ pub async fn destroy(
     admin: User,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    if !AdminPolicy::can_delete(&actor, &admin) {
+    if !AdminPolicy::can_delete(&actor, &admin)
+        || !AdminPolicy::can_take_over(&actor.permissions().await?, &admin).await?
+    {
         laravel::abort!(403);
     }
 
