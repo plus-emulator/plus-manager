@@ -378,6 +378,18 @@ fn collect_servers<'a>(statements: &'a [Statement], servers: &mut Vec<&'a Statem
 }
 
 fn target(children: &[Statement]) -> (Option<&'static str>, Option<String>) {
+    let main = children
+        .iter()
+        .find(|statement| statement.words == ["location", "/"])
+        .and_then(|location| location.children.as_deref());
+    if let Some(found @ (Some(_), _)) = main.map(target_in) {
+        return found;
+    }
+
+    target_in(children)
+}
+
+fn target_in(children: &[Statement]) -> (Option<&'static str>, Option<String>) {
     if let Some(proxy) = find(children, "proxy_pass") {
         return (Some("proxy"), proxy.words.get(1).cloned());
     }

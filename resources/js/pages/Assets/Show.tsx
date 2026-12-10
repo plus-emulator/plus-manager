@@ -238,7 +238,7 @@ function EntryRow({ root, entry, manage }: { root: AssetRoot; entry: AssetEntry;
                     )}
                 </span>
             </TableCell>
-            <TableCell className="max-w-0 truncate font-medium">
+            <TableCell className="w-full max-w-0 truncate font-medium">
                 {folder ? (
                     <Link href={browseUrl(root, entry.path)} className="hover:underline">
                         {entry.name}
