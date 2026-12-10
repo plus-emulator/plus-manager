@@ -126,7 +126,7 @@ pub async fn store(
             is_super_admin: input.is_super_admin,
         })
         .await?;
-        admin.roles().attach(&input.roles).await?;
+        admin.roles().attach(roles.iter().copied().collect::<Vec<_>>()).await?;
 
         Ok(admin)
     })
@@ -175,7 +175,7 @@ pub async fn update(
             update = update.password(password);
         }
         update.await?;
-        admin.roles().sync(&input.roles).await?;
+        admin.roles().sync(after.iter().copied().collect::<Vec<_>>()).await?;
 
         Ok(())
     })
