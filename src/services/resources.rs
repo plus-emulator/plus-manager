@@ -133,12 +133,12 @@ impl Resources {
 }
 
 const SAMPLE: Duration = Duration::from_millis(250);
-/// A kept sample is replaced at most once a second, so quick reads still measure over a useful time.
+/// A new sample is kept at most once a second, so the older kept sample stays useful to measure against.
 const MIN_SAMPLE_AGE: Duration = Duration::from_secs(1);
 const MAX_SAMPLE_AGE: Duration = Duration::from_secs(60);
 
-/// The counters that rates are measured between. The last one is kept for the whole process,
-/// so a read only waits when no recent sample exists.
+/// The counters that rates are measured between. The two newest are kept for the whole process,
+/// so a read only waits when no kept sample is old enough.
 #[derive(Debug, Clone)]
 struct Sample {
     cpu: Vec<CpuTimes>,
@@ -147,7 +147,8 @@ struct Sample {
     taken: Instant,
 }
 
-static LAST_SAMPLE: Mutex<Option<Sample>> = Mutex::new(None);
+/// Newest first, at most two.
+static SAMPLES: Mutex<Vec<Sample>> = Mutex::new(Vec::new());
 
 impl Sample {
     fn new(stat: &str, dev: &str) -> Self {
@@ -163,9 +164,10 @@ impl Sample {
 }
 
 async fn earlier_sample() -> Sample {
-    let kept = LAST_SAMPLE.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    if let Some(sample) = kept.filter(|sample| sample.taken.elapsed() <= MAX_SAMPLE_AGE) {
-        return sample;
+    let mut kept = SAMPLES.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let ages: Vec<Duration> = kept.iter().map(|sample| sample.taken.elapsed()).collect();
+    if let Some(index) = usable_sample(&ages) {
+        return kept.swap_remove(index);
     }
 
     let (stat, dev) = tokio::join!(read("/proc/stat"), read("/proc/net/dev"));
@@ -176,18 +178,22 @@ async fn earlier_sample() -> Sample {
 }
 
 fn remember(sample: Sample) {
-    let mut kept = LAST_SAMPLE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = SAMPLES.lock().unwrap_or_else(PoisonError::into_inner);
     if kept
-        .as_ref()
-        .is_none_or(|kept| sample.taken.duration_since(kept.taken) >= MIN_SAMPLE_AGE)
+        .first()
+        .is_none_or(|newest| sample.taken.duration_since(newest.taken) >= MIN_SAMPLE_AGE)
     {
-        *kept = Some(sample);
+        kept.insert(0, sample);
+        kept.truncate(2);
     }
 }
 
-/// The index of the kept sample to measure against, given their ages from newest to oldest.
+/// The index of the kept sample to measure against, given their ages from newest to oldest:
+/// the newest one of at least a second, else the oldest one of at least the fresh sample time.
 pub fn usable_sample(ages: &[Duration]) -> Option<usize> {
-    ages.iter().position(|age| *age <= MAX_SAMPLE_AGE)
+    ages.iter()
+        .position(|age| (MIN_SAMPLE_AGE..=MAX_SAMPLE_AGE).contains(age))
+        .or_else(|| ages.iter().rposition(|age| (SAMPLE..=MAX_SAMPLE_AGE).contains(age)))
 }
 
 /// The rate of a counter that grew from `then` to `now` in `elapsed`.
