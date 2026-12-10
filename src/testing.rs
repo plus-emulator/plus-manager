@@ -25,5 +25,8 @@ pub fn configure() -> ApplicationBuilder {
             ("SMS_SENDER", "log"),
             ("WORKFLOW_STORE", "memory"),
         ])
+        .with_services(|app| {
+            app.instance(crate::services::rcon::Rcon::fake());
+        })
         .refresh_database()
 }

@@ -1,1 +1,11 @@
-pub mod welcome;
+pub mod account;
+pub mod account_passwords;
+pub mod admins;
+pub mod audit;
+pub mod dashboard;
+pub mod emulator;
+pub mod emulator_power;
+pub mod emulator_reloads;
+pub mod plugins;
+pub mod roles;
+pub mod sessions;

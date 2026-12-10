@@ -5,11 +5,9 @@ use crate::models::User;
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
-    // User::factory().count(10).create().await?;
-
-    create!(User::factory() {
+    create!(User::factory().super_admin() {
         name: "Test User",
-        email: "test@example.com",
+        username: "test",
     })
     .await?;
 
