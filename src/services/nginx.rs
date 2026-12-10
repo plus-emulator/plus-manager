@@ -547,6 +547,16 @@ mod tests {
     }
 
     #[test]
+    fn the_main_location_decides_what_a_site_does() {
+        let found = sites(
+            "server { server_name a.example;\n  location = /bench { proxy_pass http://127.0.0.1:1/bench; }\n  location / { proxy_pass http://127.0.0.1:2; }\n}",
+        );
+
+        assert_eq!(found[0].kind, Some("proxy"));
+        assert_eq!(found[0].target.as_deref(), Some("http://127.0.0.1:2"));
+    }
+
+    #[test]
     fn a_status_return_has_no_url() {
         let found = sites("server { server_name a.example; return 444; }");
 
