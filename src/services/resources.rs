@@ -185,6 +185,11 @@ fn remember(sample: Sample) {
     }
 }
 
+/// The index of the kept sample to measure against, given their ages from newest to oldest.
+pub fn usable_sample(ages: &[Duration]) -> Option<usize> {
+    ages.iter().position(|age| *age <= MAX_SAMPLE_AGE)
+}
+
 /// The rate of a counter that grew from `then` to `now` in `elapsed`.
 pub fn per_second(now: u64, then: u64, elapsed: Duration) -> u64 {
     if elapsed.is_zero() {
