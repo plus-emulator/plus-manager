@@ -494,3 +494,74 @@ async fn server_plugin_actions_need_the_plugins_folder(app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test]
+async fn plugin_files_the_emulator_lists_under_no_id_are_shown(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::PluginsView]).await?;
+    let hotel = hotel(&app);
+    add_traps(&hotel);
+    write(
+        &hotel.emulator_plugins().join("petshop").join("petshop.dll"),
+        b"not a plugin",
+    );
+    app.swap(Rcon::fake().returning([
+        "wired  1.0.0  Active",
+        "petshop  Rejected  The file could not be read as a plugin.",
+    ]));
+
+    app.get("/plugins")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("available", true)
+        .equals("unlisted_server_plugins", json!(["lotto", "petshop"]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn no_unlisted_plugin_files_are_shown_without_an_answer_or_a_folder(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::PluginsView]).await?;
+    let _hotel = hotel(&app);
+    app.swap(Rcon::fake().unreachable());
+
+    app.get("/plugins")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("available", false)
+        .equals("unlisted_server_plugins", json!([]));
+
+    let _hotel = hotel_with(&app, |config| config.emulator_plugins_path = None);
+    app.swap(Rcon::fake().returning(["wired  1.0.0  Active"]));
+
+    app.get("/plugins")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("unlisted_server_plugins", json!([]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_upload_says_when_the_emulator_finds_no_plugin_with_the_id(app: Application) -> laravel::Result<()> {
+    let user = installer().await?;
+    let hotel = hotel(&app);
+    app.swap(Rcon::fake().returning(["The plugin 'petshop' was not found in the plugins folder."]));
+
+    upload(&app, "/plugins", "/plugins", &user, DLL.to_vec(), "petshop.dll", false)
+        .await
+        .assert_redirect_to("/plugins")
+        .assert_valid(&["package"])
+        .assert_session_where("status", |status: String| {
+            status.contains("did not load") && !status.contains("is uploaded and loaded")
+        });
+
+    assert!(hotel.emulator_plugins().join("petshop").join("petshop.dll").exists());
+
+    Ok(())
+}
