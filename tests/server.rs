@@ -1,8 +1,10 @@
 use std::io;
+use std::time::Duration;
 
 use app::config::emulator::EmulatorConfig;
 use app::config::server::ServicesConfig;
 use app::models::{Role, User};
+use app::services::resources::per_second;
 use app::services::system::ServiceManager;
 use app::support::permissions::Permission;
 use laravel::process;
@@ -21,6 +23,19 @@ fn services(app: &Application, control_command: Option<&str>) {
             control_command: control_command.map(str::to_owned),
             services: "emulator=Emulator, db=Database,web=Web server".to_owned(),
             keep_running: String::new(),
+        },
+        EmulatorConfig {
+            service: "emulator".to_owned(),
+        },
+    ));
+}
+
+fn services_keeping(app: &Application, keep_running: &str) {
+    app.swap(ServiceManager::new(
+        ServicesConfig {
+            control_command: Some("hotelctl".to_owned()),
+            services: "emulator=Emulator, db=Database,web=Web server".to_owned(),
+            keep_running: keep_running.to_owned(),
         },
         EmulatorConfig {
             service: "emulator".to_owned(),
@@ -64,9 +79,9 @@ async fn the_server_page_lists_each_service_with_its_state(app: Application) -> 
         .equals(
             "services",
             json!([
-                { "name": "emulator", "label": "Emulator", "state": "running" },
-                { "name": "db", "label": "Database", "state": "stopped" },
-                { "name": "web", "label": "Web server", "state": "unknown" },
+                { "name": "emulator", "label": "Emulator", "state": "running", "can_stop": true },
+                { "name": "db", "label": "Database", "state": "stopped", "can_stop": true },
+                { "name": "web", "label": "Web server", "state": "unknown", "can_stop": true },
             ]),
         );
 
@@ -401,4 +416,111 @@ async fn logs_need_the_logs_permission_and_a_known_service(app: Application) -> 
     processes.assert_nothing_ran();
 
     Ok(())
+}
+
+#[laravel::test]
+async fn a_service_the_panel_needs_cannot_be_stopped(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::ServicesPower]).await?;
+    services_keeping(&app, "web, nginx");
+    let processes = process::fake();
+
+    app.post("/server/services/web/power")
+        .acting_as(&user)
+        .from("/server")
+        .form([("action", "stop")])
+        .await
+        .assert_redirect_back_with_errors(&["action"])
+        .assert_invalid_messages(&[(
+            "action",
+            "Web server cannot be stopped from the panel, because the panel needs it. Restart it instead.",
+        )]);
+
+    processes.assert_nothing_ran();
+    app.assert_database_empty("audit_logs").await;
+
+    for (name, action) in [("web", "start"), ("web", "restart"), ("db", "stop")] {
+        app.post(format!("/server/services/{name}/power"))
+            .acting_as(&user)
+            .from("/server")
+            .form([("action", action)])
+            .await
+            .assert_session_present("status");
+
+        processes.assert_ran(&format!("hotelctl {action} {name}"));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_server_page_says_which_services_can_be_stopped(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::ServerView]).await?;
+    services_keeping(&app, "web");
+    let _processes = process::fake().with("df *", DF);
+
+    app.get("/server")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("services.0.can_stop", true)
+        .equals("services.1.can_stop", true)
+        .equals("services.2.can_stop", false);
+
+    Ok(())
+}
+
+/// Regression guard: the states keep the order of the list when they are checked at the same time.
+#[laravel::test]
+async fn the_server_page_keeps_the_list_order_of_many_services(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::ServerView]).await?;
+    let names: Vec<String> = (1..=12).map(|number| format!("svc{number:02}")).collect();
+    app.swap(ServiceManager::new(
+        ServicesConfig {
+            control_command: Some("hotelctl".to_owned()),
+            services: names
+                .iter()
+                .map(|name| format!("{name}=Service {name}"))
+                .collect::<Vec<_>>()
+                .join(","),
+            keep_running: String::new(),
+        },
+        EmulatorConfig {
+            service: "svc01".to_owned(),
+        },
+    ));
+    let mut processes = process::fake().with("df *", DF);
+    for (index, name) in names.iter().enumerate() {
+        let code = if index % 3 == 0 { 0 } else { 3 };
+        processes = processes.with(&format!("hotelctl status {name}"), process::result().exit_code(code));
+    }
+
+    let response = app.get("/server").acting_as(&user).await;
+    let page = response.assert_ok().assert_inertia();
+    page.has_count("services", 12);
+    for (index, name) in names.iter().enumerate() {
+        let state = if index % 3 == 0 { "running" } else { "stopped" };
+        page.equals(&format!("services.{index}.name"), name.as_str())
+            .equals(&format!("services.{index}.state"), state);
+        processes.assert_ran(&format!("hotelctl status {name}"));
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_rate_is_the_growth_per_second_over_the_time_that_passed() {
+    assert_eq!(per_second(3000, 1000, Duration::from_secs(2)), 1000);
+    assert_eq!(per_second(1500, 1000, Duration::from_millis(500)), 1000);
+    assert_eq!(per_second(61_000, 1000, Duration::from_secs(60)), 1000);
+    assert_eq!(
+        per_second(1000, 3000, Duration::from_secs(1)),
+        0,
+        "a counter reset gives no rate"
+    );
+    assert_eq!(
+        per_second(5000, 1000, Duration::ZERO),
+        0,
+        "no time passed gives no rate"
+    );
 }

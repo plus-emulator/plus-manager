@@ -472,3 +472,32 @@ async fn a_failed_control_command_flashes_its_error_and_writes_no_audit_row(app:
 
     Ok(())
 }
+
+/// Regression guard: `SERVICES_KEEP_RUNNING` only applies to the Server page.
+#[laravel::test]
+async fn the_emulator_power_route_ignores_the_keep_running_setting(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::EmulatorPower]).await?;
+    app.swap(ServiceManager::new(
+        ServicesConfig {
+            control_command: None,
+            services: "plusemu=Emulator".to_owned(),
+            keep_running: "plusemu".to_owned(),
+        },
+        EmulatorConfig {
+            service: "plusemu".to_owned(),
+        },
+    ));
+    let processes = process::fake();
+
+    app.post("/emulator/power")
+        .acting_as(&user)
+        .from("/emulator")
+        .form([("action", "stop")])
+        .await
+        .assert_redirect_to("/emulator")
+        .assert_session_present("status");
+
+    processes.assert_ran("systemctl stop plusemu");
+
+    Ok(())
+}
