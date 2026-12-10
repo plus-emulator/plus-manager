@@ -85,7 +85,16 @@ async fn the_server_page_shows_cpu_memory_disk_and_uptime(app: Application) -> l
     let page = response.assert_ok().assert_inertia();
     page.has("resources.load")
         .has_count("resources.load", 3)
-        .has("resources.cpus")
+        .has("resources.cpu.cores")
+        .has("resources.cpu.usage")
+        .has("resources.cpu.per_core")
+        .has("resources.memory.cached")
+        .has("resources.memory.swap_total")
+        .has("resources.network.receive_rate")
+        .has("resources.network.send_rate")
+        .has("resources.processes.total")
+        .has("resources.connections")
+        .has("resources.host.kernel")
         .has("resources.uptime")
         .equals(
             "resources.disks",
@@ -102,6 +111,54 @@ async fn the_server_page_shows_cpu_memory_disk_and_uptime(app: Application) -> l
         .unwrap_or(u64::MAX);
     assert!(total > 0, "memory total is read");
     assert!(available <= total, "available memory fits in the total");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_dashboard_shows_the_server_resources_to_server_viewers(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::ServerView]).await?;
+    let _processes = process::fake().with("df *", DF);
+
+    let response = app.get("/").acting_as(&user).await;
+    let page = response.assert_ok().assert_inertia();
+    page.component("Dashboard")
+        .has("resources.cpu.usage")
+        .has("resources.memory.total")
+        .has("resources.network.receive_rate")
+        .equals("resources.disks.0.mount", json!("/"));
+
+    let cores = page.prop("resources.cpu.cores").and_then(Value::as_u64).unwrap_or(0);
+    let per_core = page
+        .prop("resources.cpu.per_core")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    assert!(cores > 0, "the core count is read");
+    assert_eq!(per_core as u64, cores, "one usage value per core");
+
+    let processes = page
+        .prop("resources.processes.total")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    assert!(processes > 0, "the process count is read");
+    let kernel = page.prop("resources.host.kernel").and_then(Value::as_str).unwrap_or("");
+    assert!(!kernel.is_empty(), "the kernel version is read");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_dashboard_hides_the_server_resources_without_permission(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AuditView]).await?;
+    let _processes = process::fake().with("df *", DF);
+
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Dashboard")
+        .equals("resources", Value::Null);
 
     Ok(())
 }
