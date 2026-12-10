@@ -45,3 +45,25 @@ pub struct AssetsConfig {
     #[env("ASSET_MAX_UPLOAD_MB", default = 64)]
     pub max_upload_mb: u64,
 }
+
+#[derive(Debug, Clone, Section)]
+pub struct PackagesConfig {
+    /// The Volt client folder that holds `plugins/` and `themes/`.
+    #[env("CLIENT_PATH")]
+    pub client_path: Option<String>,
+    /// The `ui-config.json` the hotel serves. Without it, the panel uses `<CLIENT_PATH>/ui-config.json`.
+    #[env("CLIENT_UI_CONFIG")]
+    pub client_ui_config: Option<String>,
+    /// The `plugins` folder of the emulator. Without it, server plugins cannot be uploaded or deleted.
+    #[env("EMULATOR_PLUGINS_PATH")]
+    pub emulator_plugins_path: Option<String>,
+    #[env("PACKAGE_MAX_UPLOAD_MB", default = 32)]
+    pub max_upload_mb: u64,
+    #[env("PACKAGE_BACKUPS", default = "storage/app/package-backups")]
+    pub backups: String,
+    /// The unpacked size of a whole package, counted from the bytes really read.
+    #[env("PACKAGE_MAX_UNPACKED_MB", default = 256)]
+    pub max_unpacked_mb: u64,
+    #[env("PACKAGE_MAX_FILE_MB", default = 64)]
+    pub max_file_mb: u64,
+}

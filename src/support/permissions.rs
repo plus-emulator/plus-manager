@@ -17,6 +17,8 @@ pub enum Permission {
     PluginsView,
     #[serde(rename = "plugins.toggle")]
     PluginsToggle,
+    #[serde(rename = "plugins.install")]
+    PluginsInstall,
     #[serde(rename = "admins.view")]
     AdminsView,
     #[serde(rename = "admins.manage")]
@@ -43,6 +45,10 @@ pub enum Permission {
     AssetsView,
     #[serde(rename = "assets.manage")]
     AssetsManage,
+    #[serde(rename = "themes.view")]
+    ThemesView,
+    #[serde(rename = "themes.manage")]
+    ThemesManage,
 }
 
 pub struct PermissionInfo {
@@ -53,7 +59,7 @@ pub struct PermissionInfo {
 }
 
 impl Permission {
-    pub const ALL: [PermissionInfo; 18] = [
+    pub const ALL: [PermissionInfo; 21] = [
         PermissionInfo {
             permission: Self::EmulatorView,
             key: "emulator.view",
@@ -83,6 +89,12 @@ impl Permission {
             key: "plugins.toggle",
             group: "Plugins",
             label: "Switch plugins on and off",
+        },
+        PermissionInfo {
+            permission: Self::PluginsInstall,
+            key: "plugins.install",
+            group: "Plugins",
+            label: "Upload and delete plugins. A plugin runs code on the server and in the client",
         },
         PermissionInfo {
             permission: Self::AdminsView,
@@ -161,6 +173,18 @@ impl Permission {
             key: "assets.manage",
             group: "Assets",
             label: "Upload and delete hotel assets",
+        },
+        PermissionInfo {
+            permission: Self::ThemesView,
+            key: "themes.view",
+            group: "Themes",
+            label: "See the themes",
+        },
+        PermissionInfo {
+            permission: Self::ThemesManage,
+            key: "themes.manage",
+            group: "Themes",
+            label: "Upload, delete and choose themes",
         },
     ];
 

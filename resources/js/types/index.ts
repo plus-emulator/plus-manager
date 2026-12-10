@@ -4,6 +4,7 @@ export type Permission =
     | 'emulator.reload'
     | 'plugins.view'
     | 'plugins.toggle'
+    | 'plugins.install'
     | 'admins.view'
     | 'admins.manage'
     | 'roles.manage'
@@ -16,7 +17,9 @@ export type Permission =
     | 'firewall.view'
     | 'firewall.manage'
     | 'assets.view'
-    | 'assets.manage';
+    | 'assets.manage'
+    | 'themes.view'
+    | 'themes.manage';
 
 export type AuthUser = { id: number; name: string; username: string; is_super_admin: boolean };
 

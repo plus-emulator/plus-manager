@@ -490,6 +490,7 @@ fn all_keys() -> Vec<String> {
         "emulator.reload",
         "plugins.view",
         "plugins.toggle",
+        "plugins.install",
         "admins.view",
         "admins.manage",
         "roles.manage",
@@ -503,6 +504,8 @@ fn all_keys() -> Vec<String> {
         "firewall.manage",
         "assets.view",
         "assets.manage",
+        "themes.view",
+        "themes.manage",
     ]
     .map(String::from)
     .to_vec()

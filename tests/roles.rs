@@ -47,6 +47,7 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "emulator.reload", "group": "Emulator", "label": "Reload emulator data", "grantable": false },
                 { "key": "plugins.view", "group": "Plugins", "label": "See the plugins", "grantable": true },
                 { "key": "plugins.toggle", "group": "Plugins", "label": "Switch plugins on and off", "grantable": false },
+                { "key": "plugins.install", "group": "Plugins", "label": "Upload and delete plugins. A plugin runs code on the server and in the client", "grantable": false },
                 { "key": "admins.view", "group": "Admins", "label": "See the admins", "grantable": false },
                 { "key": "admins.manage", "group": "Admins", "label": "Create, change and delete admins", "grantable": false },
                 { "key": "roles.manage", "group": "Admins", "label": "Create, change and delete roles", "grantable": true },
@@ -60,6 +61,8 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "firewall.manage", "group": "Firewall", "label": "Change the firewall rules and switch it on and off", "grantable": false },
                 { "key": "assets.view", "group": "Assets", "label": "Browse the hotel assets", "grantable": false },
                 { "key": "assets.manage", "group": "Assets", "label": "Upload and delete hotel assets", "grantable": false },
+                { "key": "themes.view", "group": "Themes", "label": "See the themes", "grantable": false },
+                { "key": "themes.manage", "group": "Themes", "label": "Upload, delete and choose themes", "grantable": false },
             ]),
         );
 
