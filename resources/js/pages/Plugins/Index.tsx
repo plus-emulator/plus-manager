@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { CircleAlertIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { StatusDot } from '@/components/emulator-status';
 import { PageHeader } from '@/components/page-header';
@@ -25,19 +25,51 @@ const stateDots: Record<string, string> = {
 
 export default function Index({ plugins, available }: Props) {
     const can = useCan();
-    const [busy, setBusy] = useState<string | null>(null);
     const canToggle = can('plugins.toggle');
+    const [chosen, setChosen] = useState<Record<string, boolean>>({});
+    const queued = useRef(new Map<string, boolean>());
+    const sent = useRef(new Map<string, boolean>());
+    const sending = useRef(false);
+
+    // One request at a time, so the emulator ends in the state of the last click.
+    function sendNext() {
+        if (sending.current) {
+            return;
+        }
+
+        for (const [id, enabled] of queued.current) {
+            queued.current.delete(id);
+
+            if (sent.current.get(id) === enabled) {
+                continue;
+            }
+
+            sending.current = true;
+            sent.current.set(id, enabled);
+            router.put(
+                `/plugins/${id}`,
+                { enabled },
+                {
+                    preserveScroll: true,
+                    preserveState: true,
+                    onFinish: () => {
+                        sending.current = false;
+                        sendNext();
+                    },
+                },
+            );
+
+            return;
+        }
+
+        sent.current.clear();
+        setChosen({});
+    }
 
     function toggle(id: string, enabled: boolean) {
-        router.put(
-            `/plugins/${id}`,
-            { enabled },
-            {
-                preserveScroll: true,
-                onStart: () => setBusy(id),
-                onFinish: () => setBusy(null),
-            },
-        );
+        setChosen((current) => ({ ...current, [id]: enabled }));
+        queued.current.set(id, enabled);
+        sendNext();
     }
 
     return (
@@ -74,56 +106,57 @@ export default function Index({ plugins, available }: Props) {
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {plugins.map((plugin) => (
-                                    <TableRow key={plugin.id ?? plugin.name}>
-                                        <TableCell>
-                                            <div className="font-medium">{plugin.name}</div>
-                                            {plugin.id && plugin.id !== plugin.name && (
-                                                <div className="text-xs text-muted-foreground">{plugin.id}</div>
-                                            )}
-                                            {plugin.detail && (
-                                                <div className="mt-0.5 text-xs whitespace-normal text-muted-foreground md:hidden">
-                                                    {plugin.detail}
-                                                </div>
-                                            )}
-                                        </TableCell>
-                                        <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
-                                            {plugin.version ?? '-'}
-                                        </TableCell>
-                                        <TableCell>
-                                            <Badge variant="outline">
-                                                <StatusDot
-                                                    className={stateDots[plugin.state] ?? 'bg-muted-foreground/50'}
-                                                />
-                                                {plugin.state}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="hidden max-w-xs text-sm whitespace-normal text-muted-foreground md:table-cell">
-                                            {plugin.detail || '-'}
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            {canToggle ? (
-                                                <Switch
-                                                    checked={plugin.enabled}
-                                                    disabled={
-                                                        !plugin.can_toggle ||
-                                                        plugin.id === null ||
-                                                        !available ||
-                                                        busy !== null
-                                                    }
-                                                    onCheckedChange={(enabled) =>
-                                                        plugin.id !== null && toggle(plugin.id, enabled)
-                                                    }
-                                                    aria-label={`Switch ${plugin.name} ${plugin.enabled ? 'off' : 'on'}`}
-                                                />
-                                            ) : (
-                                                <span className="text-sm text-muted-foreground">
-                                                    {plugin.enabled ? 'On' : 'Off'}
-                                                </span>
-                                            )}
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
+                                {plugins.map((plugin) => {
+                                    const on = (plugin.id !== null ? chosen[plugin.id] : undefined) ?? plugin.enabled;
+
+                                    return (
+                                        <TableRow key={plugin.id ?? plugin.name}>
+                                            <TableCell>
+                                                <div className="font-medium">{plugin.name}</div>
+                                                {plugin.id && plugin.id !== plugin.name && (
+                                                    <div className="text-xs text-muted-foreground">{plugin.id}</div>
+                                                )}
+                                                {plugin.detail && (
+                                                    <div className="mt-0.5 text-xs whitespace-normal text-muted-foreground md:hidden">
+                                                        {plugin.detail}
+                                                    </div>
+                                                )}
+                                            </TableCell>
+                                            <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
+                                                {plugin.version ?? '-'}
+                                            </TableCell>
+                                            <TableCell>
+                                                <Badge variant="outline">
+                                                    <StatusDot
+                                                        className={stateDots[plugin.state] ?? 'bg-muted-foreground/50'}
+                                                    />
+                                                    {plugin.state}
+                                                </Badge>
+                                            </TableCell>
+                                            <TableCell className="hidden max-w-xs text-sm whitespace-normal text-muted-foreground md:table-cell">
+                                                {plugin.detail || '-'}
+                                            </TableCell>
+                                            <TableCell className="text-right">
+                                                {canToggle ? (
+                                                    <Switch
+                                                        checked={on}
+                                                        disabled={
+                                                            !plugin.can_toggle || plugin.id === null || !available
+                                                        }
+                                                        onCheckedChange={(enabled) =>
+                                                            plugin.id !== null && toggle(plugin.id, enabled)
+                                                        }
+                                                        aria-label={`Switch ${plugin.name} ${on ? 'off' : 'on'}`}
+                                                    />
+                                                ) : (
+                                                    <span className="text-sm text-muted-foreground">
+                                                        {on ? 'On' : 'Off'}
+                                                    </span>
+                                                )}
+                                            </TableCell>
+                                        </TableRow>
+                                    );
+                                })}
                             </TableBody>
                         </Table>
                     </div>

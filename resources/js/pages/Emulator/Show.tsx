@@ -15,31 +15,48 @@ type PowerAction = 'start' | 'stop' | 'restart';
 
 export default function Show({ emulator, reloads }: Props) {
     const can = useCan();
-    const [busy, setBusy] = useState<string | null>(null);
+    const [powering, setPowering] = useState<PowerAction | null>(null);
+    const [reloading, setReloading] = useState<string[]>([]);
 
     usePoll(10_000, { only: ['emulator'] });
 
-    function send(url: string, data: Record<string, string>, key: string) {
-        router.post(url, data, {
-            preserveScroll: true,
-            onStart: () => setBusy(key),
-            onFinish: () => setBusy(null),
-        });
+    function power(action: PowerAction) {
+        router.post(
+            '/emulator/power',
+            { action },
+            {
+                preserveScroll: true,
+                onStart: () => setPowering(action),
+                onFinish: () => setPowering(null),
+            },
+        );
     }
 
-    const power = (action: PowerAction) => send('/emulator/power', { action }, action);
+    function reload(key: string) {
+        router.post(
+            '/emulator/reloads',
+            { target: key },
+            {
+                async: true,
+                preserveScroll: true,
+                preserveState: true,
+                onStart: () => setReloading((keys) => [...keys, key]),
+                onFinish: () => setReloading((keys) => keys.filter((other) => other !== key)),
+            },
+        );
+    }
 
     const powerActions = can('emulator.power') && (
         <>
-            <Button onClick={() => power('start')} disabled={busy !== null || emulator.service === 'running'}>
+            <Button onClick={() => power('start')} disabled={powering !== null || emulator.service === 'running'}>
                 <PlayIcon />
-                {busy === 'start' ? 'Starting...' : 'Start'}
+                {powering === 'start' ? 'Starting...' : 'Start'}
             </Button>
             <ConfirmDialog
                 trigger={
-                    <Button variant="outline" disabled={busy !== null}>
+                    <Button variant="outline" disabled={powering !== null}>
                         <RotateCwIcon />
-                        {busy === 'restart' ? 'Restarting...' : 'Restart'}
+                        {powering === 'restart' ? 'Restarting...' : 'Restart'}
                     </Button>
                 }
                 title="Restart the emulator?"
@@ -49,9 +66,9 @@ export default function Show({ emulator, reloads }: Props) {
             />
             <ConfirmDialog
                 trigger={
-                    <Button variant="outline" disabled={busy !== null || emulator.service === 'stopped'}>
+                    <Button variant="outline" disabled={powering !== null || emulator.service === 'stopped'}>
                         <SquareIcon />
-                        {busy === 'stop' ? 'Stopping...' : 'Stop'}
+                        {powering === 'stop' ? 'Stopping...' : 'Stop'}
                     </Button>
                 }
                 title="Stop the emulator?"
@@ -82,17 +99,19 @@ export default function Show({ emulator, reloads }: Props) {
                             </p>
                         )}
                         <ul className="divide-y rounded-xl border bg-card">
-                            {reloads.map((reload) => (
-                                <li key={reload.key} className="flex items-center justify-between gap-4 px-4 py-2.5">
-                                    <span className="text-sm font-medium">{reload.label}</span>
+                            {reloads.map((target) => (
+                                <li key={target.key} className="flex items-center justify-between gap-4 px-4 py-2.5">
+                                    <span className="text-sm font-medium">{target.label}</span>
                                     <Button
                                         variant="ghost"
                                         size="sm"
-                                        disabled={busy !== null || !emulator.rcon}
-                                        onClick={() => send('/emulator/reloads', { target: reload.key }, reload.key)}
-                                        aria-label={`Reload ${reload.label}`}
+                                        disabled={!emulator.rcon}
+                                        onClick={() => reload(target.key)}
+                                        aria-label={`Reload ${target.label}`}
                                     >
-                                        <RefreshCwIcon className={busy === reload.key ? 'animate-spin' : undefined} />
+                                        <RefreshCwIcon
+                                            className={reloading.includes(target.key) ? 'animate-spin' : undefined}
+                                        />
                                         Reload
                                     </Button>
                                 </li>
