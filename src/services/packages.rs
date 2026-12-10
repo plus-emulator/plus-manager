@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -297,6 +297,22 @@ impl Packages {
     }
 
     /// Marks the plugins the emulator reports whose files are in the plugins folder.
+    /// The sorted ids of plugin folders and loose DLLs that match no id in the emulator's list. A plugin the
+    /// emulator rejects has no id in the list, so its files are here too.
+    pub async fn unlisted_server_plugins(&self, plugins: &[Plugin]) -> Vec<String> {
+        let Some(parent) = self.parent(Kind::ServerPlugin) else {
+            return Vec::new();
+        };
+        let listed: HashSet<String> = plugins.iter().filter_map(|plugin| plugin.id.clone()).collect();
+
+        blocking(move || Ok(server_plugin_ids(&parent)))
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| !listed.contains(id))
+            .collect()
+    }
+
     pub async fn mark_installed(&self, plugins: &mut [Plugin]) {
         let Some(parent) = self.parent(Kind::ServerPlugin) else {
             return;
@@ -372,7 +388,15 @@ impl Packages {
             Some(plugin) => rcon.reload_plugin(&plugin).await,
             None => Err(RconError::NotAllowed(id.clone())),
         };
+        let not_found = || {
+            format!(
+                "The files of '{id}' are uploaded, but the emulator did not load a plugin with this id. Check the \
+                 reason in the plugin list, and that the file name is the plugin id."
+            )
+        };
         let status = match answer {
+            Ok(lines) if lines.iter().any(|line| is_not_found_answer(&id, line)) => not_found(),
+            Err(RconError::Rejected(reason)) if is_not_found_answer(&id, &reason) => not_found(),
             Ok(lines) if lines.is_empty() => format!("The plugin '{id}' is uploaded and loaded."),
             Ok(lines) => format!("The plugin '{id}' is uploaded. The emulator says: {}", lines.join(" ")),
             Err(RconError::Rejected(reason)) => {
@@ -755,6 +779,35 @@ fn installed_title(parent: &Path, kind: Kind, id: &PackageId) -> String {
         Some(folder) => folder.title(),
         None => id.to_string(),
     }
+}
+
+/// The ids of the real folders and real loose `<id>.dll` files in the plugins folder, from at most
+/// `MAX_WALK_ENTRIES` entries. Links, dot folders and other files are left out.
+fn server_plugin_ids(parent: &Path) -> BTreeSet<String> {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return BTreeSet::new();
+    };
+
+    entries
+        .take(disk::MAX_WALK_ENTRIES)
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let path = entry.path();
+            let id = match name.strip_suffix(".dll") {
+                Some(stem) if disk::is_real_file(&path) => stem.to_owned(),
+                None if disk::is_real_dir(&path) => name,
+                _ => return None,
+            };
+
+            PackageId::parse(Kind::ServerPlugin, &id).map(|id| id.0)
+        })
+        .collect()
+}
+
+/// Follows the emulator's answer to `plugins reload <id>` when its plugins folder has no plugin with that id.
+fn is_not_found_answer(id: &str, answer: &str) -> bool {
+    answer.contains(&format!("The plugin '{id}' was not found in the plugins folder."))
 }
 
 fn server_plugin_files(parent: &Path, id: &PackageId) -> Vec<PathBuf> {

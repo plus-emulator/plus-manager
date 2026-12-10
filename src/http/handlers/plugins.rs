@@ -31,6 +31,11 @@ pub async fn index(rcon: Inject<Rcon>, packages: Inject<Packages>) -> Page {
         }
     };
     packages.mark_installed(&mut plugins).await;
+    let unlisted_server_plugins = if available {
+        packages.unlisted_server_plugins(&plugins).await
+    } else {
+        Vec::new()
+    };
     let client = packages.client_plugins().await;
 
     inertia::render(
@@ -39,6 +44,7 @@ pub async fn index(rcon: Inject<Rcon>, packages: Inject<Packages>) -> Page {
             plugins,
             available,
             server_configured => packages.is_configured(Kind::ServerPlugin),
+            unlisted_server_plugins,
             client_configured => client.configured,
             client_settings_error => client.settings_error,
             client_plugins => client.plugins,

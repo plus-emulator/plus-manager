@@ -19,6 +19,7 @@ type Props = {
     plugins: Plugin[];
     available: boolean;
     server_configured: boolean;
+    unlisted_server_plugins: string[];
     client_configured: boolean;
     client_settings_error: string | null;
     client_plugins: ClientPlugin[];
@@ -39,6 +40,7 @@ export default function Index({
     plugins,
     available,
     server_configured,
+    unlisted_server_plugins,
     client_configured,
     client_settings_error,
     client_plugins,
@@ -224,6 +226,9 @@ export default function Index({
                             </div>
                         )
                     )}
+                    {unlisted_server_plugins.length > 0 && (
+                        <UnlistedServerPlugins ids={unlisted_server_plugins} canInstall={canInstall} />
+                    )}
                 </section>
 
                 <ClientPlugins
@@ -252,6 +257,28 @@ function DeleteServerPlugin({ id, name }: { id: string; name: string }) {
             confirmLabel="Delete plugin"
             onConfirm={() => router.delete(`/plugins/${id}`, { preserveScroll: true })}
         />
+    );
+}
+
+function UnlistedServerPlugins({ ids, canInstall }: { ids: string[]; canInstall: boolean }) {
+    return (
+        <div className="grid gap-2 pt-2">
+            <h3 className="text-sm font-medium">Plugin files without a running plugin</h3>
+            <ul className="divide-y rounded-xl border bg-card shadow-xs">
+                {ids.map((id) => (
+                    <li key={id} className="flex items-center justify-between gap-4 px-4 py-3">
+                        <div className="grid gap-0.5">
+                            <span className="font-mono text-sm">{id}</span>
+                            <span className="text-xs text-muted-foreground">
+                                The emulator lists no plugin with this id. It may be rejected, or the id inside the DLL
+                                may differ from the file name.
+                            </span>
+                        </div>
+                        {canInstall && <DeleteServerPlugin id={id} name={id} />}
+                    </li>
+                ))}
+            </ul>
+        </div>
     );
 }
 
