@@ -15,7 +15,7 @@ pub async fn store(
     service: Inject<ServiceManager>,
     input: ValidRequest<Power>,
 ) -> laravel::Result<Redirect> {
-    if let Err(error) = service.run(input.action).await {
+    if let Err(error) = service.run(service.emulator(), input.action).await {
         return Ok(Redirect::back().with("error", error.to_string()));
     }
 

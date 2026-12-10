@@ -1,13 +1,17 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
+    BrickWallIcon,
     ChevronsUpDownIcon,
+    GlobeIcon,
     HotelIcon,
+    ImagesIcon,
     LayoutDashboardIcon,
     LogOutIcon,
     MonitorIcon,
     MoonIcon,
     PuzzleIcon,
     ScrollTextIcon,
+    ServerCogIcon,
     ServerIcon,
     ShieldCheckIcon,
     SunIcon,
@@ -33,6 +37,7 @@ import {
     SidebarFooter,
     SidebarGroup,
     SidebarGroupContent,
+    SidebarGroupLabel,
     SidebarHeader,
     SidebarInset,
     SidebarMenu,
@@ -47,13 +52,32 @@ import type { AuthUser, Permission } from '@/types';
 
 type NavItem = { title: string; href: string; icon: LucideIcon; permission?: Permission };
 
-const navigation: NavItem[] = [
-    { title: 'Dashboard', href: '/', icon: LayoutDashboardIcon },
-    { title: 'Emulator', href: '/emulator', icon: ServerIcon, permission: 'emulator.view' },
-    { title: 'Plugins', href: '/plugins', icon: PuzzleIcon, permission: 'plugins.view' },
-    { title: 'Admins', href: '/admins', icon: UsersIcon, permission: 'admins.view' },
-    { title: 'Roles', href: '/roles', icon: ShieldCheckIcon, permission: 'roles.manage' },
-    { title: 'Audit log', href: '/audit', icon: ScrollTextIcon, permission: 'audit.view' },
+const navigation: { label: string; items: NavItem[] }[] = [
+    {
+        label: 'Hotel',
+        items: [
+            { title: 'Dashboard', href: '/', icon: LayoutDashboardIcon },
+            { title: 'Emulator', href: '/emulator', icon: ServerIcon, permission: 'emulator.view' },
+            { title: 'Plugins', href: '/plugins', icon: PuzzleIcon, permission: 'plugins.view' },
+            { title: 'Assets', href: '/assets', icon: ImagesIcon, permission: 'assets.view' },
+        ],
+    },
+    {
+        label: 'Server',
+        items: [
+            { title: 'Server', href: '/server', icon: ServerCogIcon, permission: 'server.view' },
+            { title: 'Web server', href: '/web-server', icon: GlobeIcon, permission: 'webserver.view' },
+            { title: 'Firewall', href: '/firewall', icon: BrickWallIcon, permission: 'firewall.view' },
+        ],
+    },
+    {
+        label: 'Access',
+        items: [
+            { title: 'Admins', href: '/admins', icon: UsersIcon, permission: 'admins.view' },
+            { title: 'Roles', href: '/roles', icon: ShieldCheckIcon, permission: 'roles.manage' },
+            { title: 'Audit log', href: '/audit', icon: ScrollTextIcon, permission: 'audit.view' },
+        ],
+    },
 ];
 
 function isCurrent(url: string, href: string) {
@@ -65,7 +89,12 @@ function isCurrent(url: string, href: string) {
 export default function AppLayout({ children }: { children: ReactNode }) {
     const { url, props } = usePage();
     const can = useCan();
-    const items = navigation.filter((item) => item.permission === undefined || can(item.permission));
+    const groups = navigation
+        .map((group) => ({
+            ...group,
+            items: group.items.filter((item) => item.permission === undefined || can(item.permission)),
+        }))
+        .filter((group) => group.items.length > 0);
 
     return (
         <SidebarProvider>
@@ -88,24 +117,27 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                     </SidebarMenu>
                 </SidebarHeader>
                 <SidebarContent>
-                    <SidebarGroup>
-                        <SidebarGroupContent>
-                            <SidebarMenu>
-                                {items.map((item) => (
-                                    <SidebarMenuItem key={item.href}>
-                                        <SidebarMenuButton
-                                            isActive={isCurrent(url, item.href)}
-                                            tooltip={item.title}
-                                            render={<Link href={item.href} prefetch />}
-                                        >
-                                            <item.icon />
-                                            <span>{item.title}</span>
-                                        </SidebarMenuButton>
-                                    </SidebarMenuItem>
-                                ))}
-                            </SidebarMenu>
-                        </SidebarGroupContent>
-                    </SidebarGroup>
+                    {groups.map((group) => (
+                        <SidebarGroup key={group.label}>
+                            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+                            <SidebarGroupContent>
+                                <SidebarMenu>
+                                    {group.items.map((item) => (
+                                        <SidebarMenuItem key={item.href}>
+                                            <SidebarMenuButton
+                                                isActive={isCurrent(url, item.href)}
+                                                tooltip={item.title}
+                                                render={<Link href={item.href} prefetch />}
+                                            >
+                                                <item.icon />
+                                                <span>{item.title}</span>
+                                            </SidebarMenuButton>
+                                        </SidebarMenuItem>
+                                    ))}
+                                </SidebarMenu>
+                            </SidebarGroupContent>
+                        </SidebarGroup>
+                    ))}
                 </SidebarContent>
                 <SidebarFooter>{props.auth.user && <AccountMenu user={props.auth.user} />}</SidebarFooter>
             </Sidebar>

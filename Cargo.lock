@@ -2441,6 +2441,7 @@ dependencies = [
  "mimalloc",
  "serde",
  "serde_json",
+ "shlex",
  "tempfile",
  "thiserror",
  "tokio",

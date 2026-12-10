@@ -21,6 +21,19 @@ const actions: Record<string, string> = {
     'roles.create': 'Added a role',
     'roles.update': 'Changed a role',
     'roles.delete': 'Deleted a role',
+    'service.start': 'Started a service',
+    'service.stop': 'Stopped a service',
+    'service.restart': 'Restarted a service',
+    'webserver.update': 'Changed the web server config',
+    'webserver.site_create': 'Added a web server site',
+    'webserver.site_delete': 'Deleted a web server site',
+    'webserver.restore': 'Restored a web server config backup',
+    'firewall.enable': 'Switched the firewall on',
+    'firewall.disable': 'Switched the firewall off',
+    'firewall.rule_create': 'Added a firewall rule',
+    'firewall.rule_delete': 'Deleted a firewall rule',
+    'asset.upload': 'Uploaded an asset',
+    'asset.delete': 'Deleted an asset',
 };
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });

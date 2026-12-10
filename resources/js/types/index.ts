@@ -7,7 +7,16 @@ export type Permission =
     | 'admins.view'
     | 'admins.manage'
     | 'roles.manage'
-    | 'audit.view';
+    | 'audit.view'
+    | 'server.view'
+    | 'services.power'
+    | 'services.logs'
+    | 'webserver.view'
+    | 'webserver.manage'
+    | 'firewall.view'
+    | 'firewall.manage'
+    | 'assets.view'
+    | 'assets.manage';
 
 export type AuthUser = { id: number; name: string; username: string; is_super_admin: boolean };
 
@@ -23,6 +32,55 @@ export type SharedProps = {
 export type EmulatorStatus = { service: 'running' | 'stopped' | 'unknown'; rcon: boolean };
 
 export type ReloadTarget = { key: string; label: string };
+
+export type ServiceState = EmulatorStatus['service'];
+
+export type HotelService = { name: string; label: string; state: ServiceState };
+
+export type Resources = {
+    load: [number, number, number];
+    cpus: number;
+    memory: { total: number; available: number };
+    uptime: number;
+    disks: { mount: string; size: number; used: number; available: number }[];
+};
+
+export type Site = {
+    index: number;
+    names: string[];
+    listen: string[];
+    kind: 'proxy' | 'redirect' | 'status' | 'files' | null;
+    target: string | null;
+};
+
+export type ConfigBackup = { name: string; size: number; created_at: number };
+
+export type FirewallStatus = { active: boolean; incoming: string | null; outgoing: string | null };
+
+export type FirewallRule = {
+    spec: string;
+    action: string;
+    port: string | null;
+    protocol: string;
+    from: string;
+    comment: string | null;
+    protected: boolean;
+};
+
+export type ListeningPort = { port: number; protocol: string; address: string; allowed: boolean };
+
+export type AssetRoot = { key: string; label: string };
+
+export type AssetEntry = {
+    name: string;
+    path: string;
+    kind: 'folder' | 'file';
+    size: number | null;
+    modified: number | null;
+    preview: boolean;
+};
+
+export type AssetListing = { data: AssetEntry[]; total: number; page: number; per_page: number; last_page: number };
 
 export type Plugin = {
     id: string | null;

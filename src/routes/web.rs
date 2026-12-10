@@ -1,9 +1,12 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
+use laravel::http::middleware::LimitUploads;
+
 use crate::http::handlers::{
-    account, account_passwords, admins, audit, dashboard, emulator, emulator_power, emulator_reloads, plugins, roles,
-    sessions,
+    account, account_passwords, admins, asset_files, assets, audit, dashboard, emulator, emulator_power,
+    emulator_reloads, firewall, firewall_rules, firewall_switch, plugins, roles, server, service_logs, service_power,
+    sessions, web_server, web_server_config, web_server_restores, web_server_sites,
 };
 use crate::http::middleware::require_permission;
 use crate::support::permissions::Permission;
@@ -63,6 +66,59 @@ pub fn routes(route: &mut Router) {
         route
             .get("/audit", audit::index)
             .middleware(require_permission(Permission::AuditView));
+
+        route
+            .get("/server", server::index)
+            .middleware(require_permission(Permission::ServerView));
+        route
+            .post("/server/services/{service}/power", service_power::store)
+            .middleware(require_permission(Permission::ServicesPower));
+        route
+            .get("/server/services/{service}/logs", service_logs::show)
+            .middleware(require_permission(Permission::ServicesLogs));
+
+        route
+            .middleware(require_permission(Permission::WebServerView))
+            .group(|route| {
+                route.get("/web-server", web_server::index);
+                route.get("/web-server/config", web_server_config::edit);
+            });
+        route
+            .middleware(require_permission(Permission::WebServerManage))
+            .group(|route| {
+                route.put("/web-server/config", web_server_config::update);
+                route.post("/web-server/sites", web_server_sites::store);
+                route.delete("/web-server/sites/{index}", web_server_sites::destroy);
+                route.post("/web-server/backups/{name}/restore", web_server_restores::store);
+            });
+
+        route
+            .get("/firewall", firewall::index)
+            .middleware(require_permission(Permission::FirewallView));
+        route
+            .middleware(require_permission(Permission::FirewallManage))
+            .group(|route| {
+                route.post("/firewall/enable", firewall_switch::enable);
+                route.post("/firewall/disable", firewall_switch::disable);
+                route.post("/firewall/rules", firewall_rules::store);
+                route.delete("/firewall/rules", firewall_rules::destroy);
+            });
+
+        route
+            .middleware(require_permission(Permission::AssetsView))
+            .group(|route| {
+                route.get("/assets", assets::index);
+                route.get("/assets/{root}", assets::show);
+                route.get("/assets/{root}/file", asset_files::show);
+            });
+        route
+            .middleware(require_permission(Permission::AssetsManage))
+            .group(|route| {
+                route
+                    .post("/assets/{root}/files", asset_files::store)
+                    .middleware(LimitUploads::megabytes(256));
+                route.delete("/assets/{root}/files", asset_files::destroy);
+            });
     });
 
     route.fallback(async || laravel::abort(404));
