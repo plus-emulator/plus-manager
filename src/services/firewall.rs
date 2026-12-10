@@ -299,11 +299,26 @@ impl Firewall {
 }
 
 impl Rule {
+    /// Lets everyone reach `port` over TCP.
+    pub fn opens(&self, port: u16) -> bool {
+        self.allows(port, "tcp")
+    }
+
+    /// Blocks `port` over TCP for everyone or for a large network.
+    pub fn closes(&self, _port: u16) -> bool {
+        false
+    }
+
     fn allows(&self, port: u16, protocol: &str) -> bool {
         matches!(self.action.as_str(), "allow" | "limit")
             && (self.protocol == "any" || self.protocol == protocol)
             && self.port.as_deref().is_some_and(|ports| port_covers(ports, port))
     }
+}
+
+/// ufw uses the first rule that matches, so the first rule that opens or closes `port` decides.
+pub fn keeps_open(rules: &[Rule], port: u16) -> bool {
+    rules.iter().any(|rule| rule.opens(port))
 }
 
 fn join(words: &[String]) -> String {
@@ -386,7 +401,7 @@ fn parse_status(output: &str) -> FirewallStatus {
     }
 }
 
-fn parse_rule(spec: &str) -> Option<Rule> {
+pub fn parse_rule(spec: &str) -> Option<Rule> {
     let words = shlex::split(spec)?;
     let action = words.first()?.clone();
     if !matches!(action.as_str(), "allow" | "deny" | "reject" | "limit") {

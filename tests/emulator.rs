@@ -387,6 +387,7 @@ fn control_command(app: &Application) {
         ServicesConfig {
             control_command: Some("sudo /opt/hotel/emulator-ctl".to_owned()),
             services: String::new(),
+            keep_running: String::new(),
         },
         EmulatorConfig {
             service: "plusemu".to_owned(),

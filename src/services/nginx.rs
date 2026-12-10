@@ -38,6 +38,8 @@ pub enum WebServerError {
     Changed,
     #[error("This backup does not exist.")]
     NotFound,
+    #[error("This domain already has a site.")]
+    Exists,
     #[error("{0}")]
     Io(String),
     #[error("{0}")]

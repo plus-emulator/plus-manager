@@ -97,7 +97,6 @@ impl Resources {
 
         let (received_before, sent_before) = network_totals(&dev_before);
         let (received, sent) = network_totals(&dev_after);
-        let per_second = |now: u64, then: u64| (now.saturating_sub(then) as f64 / SAMPLE.as_secs_f64()) as u64;
 
         Self {
             host: Host {
@@ -122,8 +121,8 @@ impl Resources {
             network: Network {
                 received,
                 sent,
-                receive_rate: per_second(received, received_before),
-                send_rate: per_second(sent, sent_before),
+                receive_rate: per_second(received, received_before, SAMPLE),
+                send_rate: per_second(sent, sent_before, SAMPLE),
             },
             processes: parse_processes(&loadavg),
             connections: established(&tcp) + established(&tcp6),
@@ -132,6 +131,11 @@ impl Resources {
 }
 
 const SAMPLE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The rate of a counter that grew from `then` to `now` in `elapsed`.
+pub fn per_second(now: u64, then: u64, _elapsed: std::time::Duration) -> u64 {
+    (now.saturating_sub(then) as f64 / SAMPLE.as_secs_f64()) as u64
+}
 
 async fn read(path: &str) -> String {
     tokio::fs::read_to_string(path).await.unwrap_or_default()

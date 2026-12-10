@@ -9,6 +9,9 @@ pub struct ServicesConfig {
     /// The services the panel lists, as `name=Label` pairs split by commas.
     #[env("SERVICES", default = "")]
     pub services: String,
+    /// Services the panel may restart but never stop, split by commas.
+    #[env("SERVICES_KEEP_RUNNING", default = "")]
+    pub keep_running: String,
 }
 
 #[derive(Debug, Clone, Section)]

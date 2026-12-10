@@ -20,6 +20,7 @@ fn services(app: &Application, control_command: Option<&str>) {
         ServicesConfig {
             control_command: control_command.map(str::to_owned),
             services: "emulator=Emulator, db=Database,web=Web server".to_owned(),
+            keep_running: String::new(),
         },
         EmulatorConfig {
             service: "emulator".to_owned(),
