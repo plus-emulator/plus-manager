@@ -450,6 +450,15 @@ fn all_keys() -> Vec<String> {
         "admins.manage",
         "roles.manage",
         "audit.view",
+        "server.view",
+        "services.power",
+        "services.logs",
+        "webserver.view",
+        "webserver.manage",
+        "firewall.view",
+        "firewall.manage",
+        "assets.view",
+        "assets.manage",
     ]
     .map(String::from)
     .to_vec()

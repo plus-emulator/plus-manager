@@ -406,7 +406,7 @@ async fn a_control_command_reports_the_service_state_by_its_exit_code(app: Appli
     ];
 
     for (result, service) in cases {
-        let processes = process::fake().with("sudo /opt/hotel/emulator-ctl status", result);
+        let processes = process::fake().with("sudo /opt/hotel/emulator-ctl status plusemu", result);
 
         app.get("/emulator")
             .acting_as(&user)
@@ -438,7 +438,7 @@ async fn power_actions_run_the_control_command_when_it_is_set(app: Application) 
             .assert_session_present("status")
             .assert_session_missing("error");
 
-        processes.assert_ran(&format!("sudo /opt/hotel/emulator-ctl {action}"));
+        processes.assert_ran(&format!("sudo /opt/hotel/emulator-ctl {action} plusemu"));
         processes.assert_not_ran(&format!("systemctl {action} plusemu"));
     }
 
@@ -452,7 +452,7 @@ async fn a_failed_control_command_flashes_its_error_and_writes_no_audit_row(app:
     let user = admin_with(&[Permission::EmulatorPower]).await?;
     control_command(&app);
     let _processes = process::fake().with(
-        "sudo /opt/hotel/emulator-ctl restart",
+        "sudo /opt/hotel/emulator-ctl restart plusemu",
         process::result()
             .error_output("db did not listen on 127.0.0.1:3306\n")
             .exit_code(1),

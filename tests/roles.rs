@@ -51,6 +51,15 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "admins.manage", "group": "Admins", "label": "Create, change and delete admins", "grantable": false },
                 { "key": "roles.manage", "group": "Admins", "label": "Create, change and delete roles", "grantable": true },
                 { "key": "audit.view", "group": "Audit", "label": "See the audit log", "grantable": false },
+                { "key": "server.view", "group": "Server", "label": "See the server resources and services", "grantable": false },
+                { "key": "services.power", "group": "Server", "label": "Start, stop and restart hotel services", "grantable": false },
+                { "key": "services.logs", "group": "Server", "label": "Read service logs", "grantable": false },
+                { "key": "webserver.view", "group": "Web server", "label": "See the web server sites and config", "grantable": false },
+                { "key": "webserver.manage", "group": "Web server", "label": "Change the web server config", "grantable": false },
+                { "key": "firewall.view", "group": "Firewall", "label": "See the firewall rules", "grantable": false },
+                { "key": "firewall.manage", "group": "Firewall", "label": "Change the firewall rules and switch it on and off", "grantable": false },
+                { "key": "assets.view", "group": "Assets", "label": "Browse the hotel assets", "grantable": false },
+                { "key": "assets.manage", "group": "Assets", "label": "Upload and delete hotel assets", "grantable": false },
             ]),
         );
 
