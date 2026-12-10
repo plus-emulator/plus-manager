@@ -4,7 +4,7 @@ use std::time::Duration;
 use app::config::emulator::EmulatorConfig;
 use app::config::server::ServicesConfig;
 use app::models::{Role, User};
-use app::services::resources::per_second;
+use app::services::resources::{per_second, usable_sample};
 use app::services::system::ServiceManager;
 use app::support::permissions::Permission;
 use laravel::process;
@@ -523,4 +523,35 @@ fn a_rate_is_the_growth_per_second_over_the_time_that_passed() {
         0,
         "no time passed gives no rate"
     );
+}
+
+#[test]
+fn rates_are_measured_against_a_sample_that_is_old_enough() {
+    let ages = |seconds: &[f64]| -> Vec<Duration> { seconds.iter().map(|age| Duration::from_secs_f64(*age)).collect() };
+
+    assert_eq!(usable_sample(&ages(&[5.0])), Some(0));
+    assert_eq!(
+        usable_sample(&ages(&[5.0, 10.0])),
+        Some(0),
+        "the newest sample of at least 1 second"
+    );
+    assert_eq!(
+        usable_sample(&ages(&[0.1, 5.1])),
+        Some(1),
+        "a sample of 100 ms is too young when an older one exists"
+    );
+    assert_eq!(
+        usable_sample(&ages(&[0.4])),
+        Some(0),
+        "a sample of at least 250 ms is used when nothing older exists"
+    );
+    assert_eq!(
+        usable_sample(&ages(&[0.3, 0.6])),
+        Some(1),
+        "the oldest one under 1 second"
+    );
+    assert_eq!(usable_sample(&ages(&[0.1])), None, "under 250 ms a new sample is taken");
+    assert_eq!(usable_sample(&ages(&[0.1, 61.0])), None, "over 60 seconds is too old");
+    assert_eq!(usable_sample(&ages(&[61.0, 120.0])), None);
+    assert_eq!(usable_sample(&[]), None);
 }

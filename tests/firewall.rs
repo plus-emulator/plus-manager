@@ -1034,3 +1034,83 @@ fn the_first_rule_that_opens_or_closes_a_port_decides_if_it_stays_open() {
     assert!(!keeps_open(&rules(&["allow 80/tcp"]), 22));
     assert!(!keeps_open(&[], 22));
 }
+
+#[test]
+fn a_block_rule_without_a_port_or_with_an_app_name_closes_every_port() {
+    for spec in [
+        "deny from 0.0.0.0/0",
+        "deny from 10.0.0.0/7",
+        "reject from ::/0",
+        "deny OpenSSH",
+        "deny in on eth0 22/tcp",
+        "deny in on eth0 to any port 22",
+    ] {
+        assert!(rule(spec).closes(22), "`{spec}` closes port 22");
+    }
+
+    for spec in [
+        "deny from 198.51.100.7",
+        "deny from 10.0.0.0/8",
+        "deny out from 0.0.0.0/0",
+        "deny proto udp from 0.0.0.0/0",
+        "allow OpenSSH",
+    ] {
+        assert!(!rule(spec).closes(22), "`{spec}` does not close port 22");
+    }
+}
+
+#[test]
+fn a_rule_for_one_network_interface_or_an_app_name_does_not_open_a_port() {
+    for spec in [
+        "allow in on eth0 22/tcp",
+        "allow in on tailscale0 to any port 22",
+        "allow OpenSSH",
+        "allow from 0.0.0.0/0",
+    ] {
+        assert!(!rule(spec).opens(22), "`{spec}` does not open port 22 for everyone");
+    }
+
+    assert!(rule("allow in 22/tcp").opens(22));
+}
+
+#[test]
+fn a_port_is_not_kept_open_behind_a_block_rule_for_every_port() {
+    let rules = |specs: &[&str]| specs.iter().map(|spec| rule(spec)).collect::<Vec<_>>();
+
+    assert!(!keeps_open(&rules(&["deny from 0.0.0.0/0", "allow 22/tcp"]), 22));
+    assert!(!keeps_open(&rules(&["deny OpenSSH", "allow 22/tcp"]), 22));
+    assert!(!keeps_open(&rules(&["allow in on eth0 22/tcp"]), 22));
+    assert!(keeps_open(&rules(&["deny from 198.51.100.7", "allow 22/tcp"]), 22));
+    assert!(keeps_open(&rules(&["allow 22/tcp", "deny from 0.0.0.0/0"]), 22));
+}
+
+#[laravel::test]
+async fn switching_on_opens_a_protected_port_in_front_of_a_block_rule_for_every_port(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::FirewallManage]).await?;
+    firewall(&app);
+
+    for rules in [
+        "ufw deny from 0.0.0.0/0\nufw allow 22/tcp\n",
+        "ufw deny OpenSSH\nufw allow 22/tcp\n",
+        "ufw allow in on eth0 22/tcp\n",
+    ] {
+        let processes = ufw_with_rules(rules);
+
+        app.post("/firewall/enable")
+            .acting_as(&user)
+            .from("/firewall")
+            .await
+            .assert_session_present("status");
+
+        let allow = position(
+            &processes,
+            "sudo -n ufw prepend allow 22/tcp comment 'Kept open by Plus Manager'",
+        );
+        let enable = position(&processes, "sudo -n ufw --force enable");
+        assert!(allow < enable, "port 22 is opened first for {rules:?}");
+    }
+
+    Ok(())
+}
