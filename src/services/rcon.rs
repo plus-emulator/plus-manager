@@ -111,6 +111,8 @@ pub struct Plugin {
     pub detail: String,
     pub enabled: bool,
     pub can_toggle: bool,
+    /// The plugin's files are in the emulator's plugins folder, so the panel may delete them.
+    pub installed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,7 +229,7 @@ impl Rcon {
     }
 
     pub async fn send(&self, command: &str, parameters: &[&str]) -> Result<RconReply, RconError> {
-        if !is_allowed(command) {
+        if !is_allowed(command, parameters) {
             return Err(RconError::NotAllowed(command.to_owned()));
         }
 
@@ -248,6 +250,16 @@ impl Rcon {
         let action = if enabled { "enable" } else { "disable" };
 
         self.send(PLUGINS_COMMAND, &[action, id.as_str()]).await?.into_lines()
+    }
+
+    pub async fn plugin_info(&self, id: &PluginId) -> Result<Vec<String>, RconError> {
+        self.send(PLUGINS_COMMAND, &["info", id.as_str()]).await?.into_lines()
+    }
+
+    /// Makes the emulator read the plugin folder again: a new plugin starts, a replaced one restarts and one whose
+    /// files are gone stops.
+    pub async fn reload_plugin(&self, id: &PluginId) -> Result<Vec<String>, RconError> {
+        self.send(PLUGINS_COMMAND, &["reload", id.as_str()]).await?.into_lines()
     }
 
     pub async fn reload(&self, reload: &Reload) -> Result<Vec<String>, RconError> {
@@ -330,8 +342,17 @@ impl FakeRcon {
     }
 }
 
-fn is_allowed(command: &str) -> bool {
-    command == PLUGINS_COMMAND || RELOADS.iter().any(|reload| reload.command == command)
+/// Only the exact commands the panel sends. `plugins forget` and `plugins restart` are never allowed.
+fn is_allowed(command: &str, parameters: &[&str]) -> bool {
+    if command == PLUGINS_COMMAND {
+        return match parameters {
+            ["list"] => true,
+            ["info" | "enable" | "disable" | "reload", id] => PluginId::parse(id).is_some(),
+            _ => false,
+        };
+    }
+
+    parameters.is_empty() && RELOADS.iter().any(|reload| reload.command == command)
 }
 
 async fn connect(config: &RconConfig) -> Result<TcpStream, RconError> {
@@ -424,6 +445,7 @@ impl Plugin {
                 detail: detail.join("  "),
                 enabled: false,
                 can_toggle: false,
+                installed: false,
             }),
             [id, version, state, detail @ ..] => Some(Plugin {
                 id: Some((*id).to_owned()),
@@ -433,6 +455,7 @@ impl Plugin {
                 detail: detail.first().copied().unwrap_or_default().to_owned(),
                 enabled: !matches!(*state, "Stopped" | "Disabled"),
                 can_toggle: true,
+                installed: false,
             }),
             _ => None,
         }
@@ -503,6 +526,34 @@ mod tests {
             rcon.send("shutdown", &[]).await,
             Err(RconError::NotAllowed(_))
         ));
+    }
+
+    #[laravel::test]
+    async fn only_the_plugin_commands_the_panel_uses_are_sent() {
+        let rcon = Rcon::fake();
+
+        for parameters in [
+            &["forget", "petshop"][..],
+            &["restart"],
+            &["reload"],
+            &["reload", "../petshop"],
+            &["info", "Petshop"],
+            &["enable", "petshop", "now"],
+        ] {
+            assert!(
+                matches!(rcon.send("plugins", parameters).await, Err(RconError::NotAllowed(_))),
+                "{parameters:?}"
+            );
+        }
+        assert!(matches!(
+            rcon.send("reload_catalog", &["all"]).await,
+            Err(RconError::NotAllowed(_))
+        ));
+        rcon.assert_nothing_sent();
+
+        rcon.send("plugins", &["reload", "petshop"]).await.unwrap();
+        rcon.send("plugins", &["info", "petshop"]).await.unwrap();
+        rcon.assert_sent("plugins", &["reload", "petshop"]);
     }
 
     #[laravel::test]
