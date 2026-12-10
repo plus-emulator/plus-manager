@@ -1,7 +1,9 @@
 use std::io;
 
+use app::config::emulator::EmulatorConfig;
 use app::models::{Role, User};
 use app::services::rcon::Rcon;
+use app::services::system::ServiceManager;
 use app::support::permissions::Permission;
 use laravel::process;
 use laravel::testing::prelude::*;
@@ -372,6 +374,91 @@ async fn a_reload_without_an_answer_flashes_the_error_and_writes_no_audit_row(ap
         .await
         .assert_redirect_to("/emulator")
         .assert_session_present("error")
+        .assert_session_missing("status");
+
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+fn control_command(app: &Application) {
+    app.swap(ServiceManager::new(EmulatorConfig {
+        service: "plusemu".to_owned(),
+        control_command: Some("sudo /opt/hotel/emulator-ctl".to_owned()),
+    }));
+}
+
+#[laravel::test]
+async fn a_control_command_reports_the_service_state_by_its_exit_code(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::EmulatorView]).await?;
+    control_command(&app);
+    let cases = [
+        (process::result().exit_code(0), "running"),
+        (process::result().exit_code(3), "stopped"),
+        (process::result().exit_code(1), "stopped"),
+        (process::result().failed_to_start(io::ErrorKind::NotFound), "unknown"),
+    ];
+
+    for (result, service) in cases {
+        let processes = process::fake().with("sudo /opt/hotel/emulator-ctl status", result);
+
+        app.get("/emulator")
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("emulator.service", service);
+
+        processes.assert_not_ran("systemctl is-active plusemu");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn power_actions_run_the_control_command_when_it_is_set(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::EmulatorPower]).await?;
+    control_command(&app);
+
+    for action in ["start", "stop", "restart"] {
+        let processes = process::fake();
+
+        app.post("/emulator/power")
+            .acting_as(&user)
+            .from("/emulator")
+            .form([("action", action)])
+            .await
+            .assert_redirect_to("/emulator")
+            .assert_session_present("status")
+            .assert_session_missing("error");
+
+        processes.assert_ran(&format!("sudo /opt/hotel/emulator-ctl {action}"));
+        processes.assert_not_ran(&format!("systemctl {action} plusemu"));
+    }
+
+    app.assert_database_count("audit_logs", 3).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_control_command_flashes_its_error_and_writes_no_audit_row(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::EmulatorPower]).await?;
+    control_command(&app);
+    let _processes = process::fake().with(
+        "sudo /opt/hotel/emulator-ctl restart",
+        process::result()
+            .error_output("db did not listen on 127.0.0.1:3306\n")
+            .exit_code(1),
+    );
+
+    app.post("/emulator/power")
+        .acting_as(&user)
+        .from("/emulator")
+        .form([("action", "restart")])
+        .await
+        .assert_redirect_to("/emulator")
+        .assert_session_where("error", |error: String| error.contains("db did not listen"))
         .assert_session_missing("status");
 
     app.assert_database_empty("audit_logs").await;
