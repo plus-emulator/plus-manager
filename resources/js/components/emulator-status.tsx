@@ -8,21 +8,18 @@ const services = {
         label: 'Running',
         summary: 'The emulator is on. Players can connect.',
         dot: 'bg-success',
-        bar: 'bg-success',
     },
     stopped: {
         label: 'Stopped',
         summary: 'The emulator is off. Players cannot connect.',
         dot: 'bg-destructive',
-        bar: 'bg-destructive',
     },
     unknown: {
         label: 'Unknown',
         summary: 'The panel cannot read the state of the emulator service.',
         dot: 'bg-warning',
-        bar: 'bg-warning',
     },
-} satisfies Record<EmulatorStatus['service'], { label: string; summary: string; dot: string; bar: string }>;
+} satisfies Record<EmulatorStatus['service'], { label: string; summary: string; dot: string }>;
 
 export function StatusDot({ className }: { className: string }) {
     return <span aria-hidden className={cn('inline-block size-2 shrink-0 rounded-full', className)} />;
@@ -34,10 +31,9 @@ export function EmulatorStatusPanel({ emulator, actions }: { emulator: EmulatorS
     return (
         <section
             aria-label="Emulator status"
-            className="relative overflow-hidden rounded-xl border bg-card text-card-foreground"
+            className="overflow-hidden rounded-xl border bg-card text-card-foreground"
         >
-            <span aria-hidden className={cn('absolute inset-y-0 left-0 w-1', service.bar)} />
-            <div className="flex flex-wrap items-start justify-between gap-4 p-5 pl-6">
+            <div className="flex flex-wrap items-start justify-between gap-4 px-6 py-5">
                 <div className="grid gap-1">
                     <p className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
                         <span className="relative flex size-2.5">
