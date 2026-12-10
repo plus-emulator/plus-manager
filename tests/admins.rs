@@ -599,3 +599,144 @@ async fn unknown_admins_give_404(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_admin_manager_cannot_set_the_password_of_an_admin_with_a_permission_they_lack(
+    app: Application,
+) -> laravel::Result<()> {
+    let actor = admin_with(&[Permission::AdminsManage]).await?;
+    let role = Role::factory()
+        .with_permissions(&[Permission::EmulatorPower])
+        .create()
+        .await?;
+    let target = User::factory().with_roles(std::slice::from_ref(&role)).create().await?;
+    let role_id = role.id.to_string();
+
+    app.put(format!("/admins/{}", target.id))
+        .acting_as(&actor)
+        .form([
+            ("name", target.name.as_str()),
+            ("username", target.username.as_str()),
+            ("password", "a-new-long-password"),
+            ("password_confirmation", "a-new-long-password"),
+            ("roles[]", role_id.as_str()),
+        ])
+        .await
+        .assert_forbidden();
+
+    let unchanged = User::find_or_fail(target.id).await?;
+    assert!(!hash::check("a-new-long-password", &unchanged.password).await);
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_manager_cannot_change_the_username_of_an_admin_with_a_permission_they_lack(
+    app: Application,
+) -> laravel::Result<()> {
+    let actor = admin_with(&[Permission::AdminsManage]).await?;
+    let role = Role::factory()
+        .with_permissions(&[Permission::EmulatorPower])
+        .create()
+        .await?;
+    let target = create!(User::factory().with_roles(std::slice::from_ref(&role)) { username: "tom" }).await?;
+    let role_id = role.id.to_string();
+
+    app.put(format!("/admins/{}", target.id))
+        .acting_as(&actor)
+        .form([
+            ("name", target.name.as_str()),
+            ("username", "taken-over"),
+            ("roles[]", role_id.as_str()),
+        ])
+        .await
+        .assert_forbidden();
+
+    assert_eq!(User::find_or_fail(target.id).await?.username, "tom");
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_manager_cannot_delete_an_admin_with_a_permission_they_lack(app: Application) -> laravel::Result<()> {
+    let actor = admin_with(&[Permission::AdminsManage]).await?;
+    let role = Role::factory()
+        .with_permissions(&[Permission::EmulatorPower])
+        .create()
+        .await?;
+    let target = User::factory().with_roles(std::slice::from_ref(&role)).create().await?;
+
+    app.delete(format!("/admins/{}", target.id))
+        .acting_as(&actor)
+        .await
+        .assert_forbidden();
+
+    app.assert_model_exists(&target).await;
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_manager_sets_the_password_of_an_admin_whose_permissions_they_hold(
+    app: Application,
+) -> laravel::Result<()> {
+    let actor = admin_with(&[Permission::AdminsManage, Permission::PluginsView]).await?;
+    let role = Role::factory()
+        .with_permissions(&[Permission::PluginsView])
+        .create()
+        .await?;
+    let target = User::factory().with_roles(std::slice::from_ref(&role)).create().await?;
+    let role_id = role.id.to_string();
+
+    app.put(format!("/admins/{}", target.id))
+        .acting_as(&actor)
+        .from("/admins")
+        .form([
+            ("name", target.name.as_str()),
+            ("username", target.username.as_str()),
+            ("password", "a-new-long-password"),
+            ("password_confirmation", "a-new-long-password"),
+            ("roles[]", role_id.as_str()),
+        ])
+        .await
+        .assert_redirect_to("/admins");
+
+    let changed = User::find_or_fail(target.id).await?;
+    assert!(hash::check("a-new-long-password", &changed.password).await);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_same_role_sent_twice_is_assigned_once(app: Application) -> laravel::Result<()> {
+    let actor = admin_with(&[Permission::AdminsManage, Permission::PluginsView]).await?;
+    let role = Role::factory()
+        .with_permissions(&[Permission::PluginsView])
+        .create()
+        .await?;
+    let role_id = role.id.to_string();
+
+    app.post("/admins")
+        .acting_as(&actor)
+        .from("/admins")
+        .form([
+            ("name", "Noah"),
+            ("username", "noah"),
+            ("password", "a-long-password"),
+            ("password_confirmation", "a-long-password"),
+            ("roles[]", role_id.as_str()),
+            ("roles[]", role_id.as_str()),
+        ])
+        .await
+        .assert_redirect_to("/admins");
+
+    let created = User::first_where(User::username.eq("noah"))
+        .await?
+        .expect("the admin is created");
+    assert_eq!(role_ids(&created).await?, vec![role.id]);
+
+    Ok(())
+}

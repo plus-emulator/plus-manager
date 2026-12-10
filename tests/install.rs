@@ -122,3 +122,15 @@ async fn install_changes_nothing_when_an_admin_exists(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test]
+async fn install_refuses_a_username_nobody_can_log_in_with(app: Application) -> laravel::Result<()> {
+    for username in [" ", "ab", "two words", "semi;colon"] {
+        let result = app.command_args(["manager:install", "--username", username]).await;
+
+        assert_ne!(result.exit_code(), 0, "`{username}` is refused");
+        app.assert_database_empty("users").await;
+    }
+
+    Ok(())
+}
