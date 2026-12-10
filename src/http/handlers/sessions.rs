@@ -30,24 +30,17 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
     let limit = Limit::per_minute(5);
     let key = format!("login:{}|{ip}", login.username);
 
-    if let Err(throttled) = rate_limit::check(&key, limit).await? {
+    // Count the try before the password check, so parallel tries cannot all pass the limit.
+    if let Err(throttled) = rate_limit::attempt(&key, limit).await? {
         let seconds = throttled.retry_after().as_secs().max(1);
 
         invalid!(username => format!("Too many failed logins. Try again in {seconds} seconds."));
     }
 
-    let user = match auth
+    let user = auth
         .attempt(&login.username, &login.password)
         .remember(login.remember)
-        .await
-    {
-        Ok(user) => user,
-        Err(error) => {
-            rate_limit::hit(&key, limit).await?;
-
-            return Err(error);
-        }
-    };
+        .await?;
 
     rate_limit::clear(&key).await?;
     AuditLog::record(&user, AuditAction::Login, None, ip).await?;
