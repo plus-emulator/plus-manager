@@ -27,15 +27,17 @@ pub async fn create() -> Page {
 
 pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
     let ip = login.request().ip();
-    let limit = Limit::per_minute(5);
     let key = format!("login:{}|{ip}", login.username);
 
-    // Count the try before the password check, so parallel tries cannot all pass the limit.
-    if let Err(throttled) = rate_limit::attempt(&key, limit).await? {
-        let seconds = throttled.retry_after().as_secs().max(1);
-
-        invalid!(username => format!("Too many failed logins. Try again in {seconds} seconds."));
-    }
+    // Count the tries before the password check, so parallel tries cannot all pass the limit.
+    // The address limit is never cleared, so one address cannot try many usernames.
+    throttle(
+        &format!("login-ip:{ip}"),
+        Limit::per_minute(20),
+        "Too many logins from your address",
+    )
+    .await?;
+    throttle(&key, Limit::per_minute(5), "Too many failed logins").await?;
 
     let user = auth
         .attempt(&login.username, &login.password)
@@ -46,6 +48,16 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
     AuditLog::record(&user, AuditAction::Login, None, ip).await?;
 
     Ok(Redirect::intended(dashboard::show, ()))
+}
+
+async fn throttle(key: &str, limit: Limit, reason: &str) -> laravel::Result<()> {
+    if let Err(throttled) = rate_limit::attempt(key, limit).await? {
+        let seconds = throttled.retry_after().as_secs().max(1);
+
+        invalid!(username => format!("{reason}. Try again in {seconds} seconds."));
+    }
+
+    Ok(())
 }
 
 pub async fn destroy(
