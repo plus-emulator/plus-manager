@@ -65,6 +65,14 @@ impl User {
         Ok(User::query().filter(User::is_super_admin.eq(true)).count().await? == 1)
     }
 
+    /// A login name is 3 to 32 characters of `a-z`, `0-9`, `.`, `_` and `-`.
+    pub fn is_valid_username(username: &str) -> bool {
+        (3..=32).contains(&username.len())
+            && username
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte))
+    }
+
     pub fn summary(&self) -> UserSummary {
         UserSummary {
             id: self.id,
