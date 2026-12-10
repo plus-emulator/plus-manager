@@ -1,15 +1,7 @@
 use laravel::db::seeder;
-use laravel::model::create;
 
-use crate::models::User;
-
+/// Creates nothing. Run `manager:install` to create the first super admin.
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
-    create!(User::factory().super_admin() {
-        name: "Test User",
-        username: "test",
-    })
-    .await?;
-
     Ok(())
 }
