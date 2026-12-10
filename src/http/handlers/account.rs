@@ -1,5 +1,5 @@
-use laravel::inertia::Page;
+use laravel::inertia::{self, Page};
 
-pub async fn edit() -> laravel::Result<Page> {
-    laravel::abort!(501)
+pub async fn edit() -> Page {
+    inertia::render("Account/Edit", ())
 }

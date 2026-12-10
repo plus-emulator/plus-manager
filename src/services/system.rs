@@ -3,6 +3,7 @@ use laravel::container::singleton;
 use serde::{Deserialize, Serialize};
 
 use crate::config::emulator::EmulatorConfig;
+use crate::services::rcon::Rcon;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -24,6 +25,14 @@ pub enum PowerAction {
 pub struct EmulatorStatus {
     pub service: ServiceState,
     pub rcon: bool,
+}
+
+impl EmulatorStatus {
+    pub async fn check(service: &ServiceManager, rcon: &Rcon) -> Self {
+        let (service, rcon) = tokio::join!(service.state(), rcon.is_reachable());
+
+        Self { service, rcon }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

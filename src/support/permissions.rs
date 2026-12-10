@@ -1,6 +1,11 @@
+use std::collections::BTreeSet;
+
+use laravel::Enum;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub type Permissions = BTreeSet<Permission>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Enum)]
 pub enum Permission {
     #[serde(rename = "emulator.view")]
     EmulatorView,
@@ -96,6 +101,10 @@ impl Permission {
 
     pub fn key(self) -> &'static str {
         self.info().key
+    }
+
+    pub fn every() -> Permissions {
+        Self::ALL.iter().map(|info| info.permission).collect()
     }
 
     pub fn from_key(key: &str) -> Option<Self> {

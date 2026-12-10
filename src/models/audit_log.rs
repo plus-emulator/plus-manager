@@ -1,5 +1,10 @@
+use std::net::IpAddr;
+
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use serde::Serialize;
+
+use crate::models::User;
 
 #[model]
 pub struct AuditLog {
@@ -10,6 +15,83 @@ pub struct AuditLog {
     pub target: Option<String>,
     pub ip: Option<String>,
     pub created_at: Timestamp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditAction {
+    Login,
+    Logout,
+    AccountPassword,
+    EmulatorStart,
+    EmulatorStop,
+    EmulatorRestart,
+    EmulatorReload,
+    PluginsEnable,
+    PluginsDisable,
+    AdminsCreate,
+    AdminsUpdate,
+    AdminsDelete,
+    RolesCreate,
+    RolesUpdate,
+    RolesDelete,
+}
+
+impl AuditAction {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Login => "auth.login",
+            Self::Logout => "auth.logout",
+            Self::AccountPassword => "account.password",
+            Self::EmulatorStart => "emulator.start",
+            Self::EmulatorStop => "emulator.stop",
+            Self::EmulatorRestart => "emulator.restart",
+            Self::EmulatorReload => "emulator.reload",
+            Self::PluginsEnable => "plugins.enable",
+            Self::PluginsDisable => "plugins.disable",
+            Self::AdminsCreate => "admins.create",
+            Self::AdminsUpdate => "admins.update",
+            Self::AdminsDelete => "admins.delete",
+            Self::RolesCreate => "roles.create",
+            Self::RolesUpdate => "roles.update",
+            Self::RolesDelete => "roles.delete",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct AuditEntry {
+    pub id: u64,
+    pub username: String,
+    pub action: String,
+    pub target: Option<String>,
+    pub ip: Option<String>,
+    pub created_at: Timestamp,
+}
+
+impl AuditLog {
+    pub async fn record(actor: &User, action: AuditAction, target: Option<&str>, ip: IpAddr) -> laravel::Result<()> {
+        create!(AuditLog {
+            user_id: Some(actor.id),
+            username: &actor.username,
+            action: action.key(),
+            target: target.map(str::to_owned),
+            ip: Some(ip.to_string()),
+        })
+        .await?;
+
+        Ok(())
+    }
+
+    pub fn entry(self) -> AuditEntry {
+        AuditEntry {
+            id: self.id,
+            username: self.username,
+            action: self.action,
+            target: self.target,
+            ip: self.ip,
+            created_at: self.created_at,
+        }
+    }
 }
 
 #[factory(AuditLog)]

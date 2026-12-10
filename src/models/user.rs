@@ -1,12 +1,12 @@
-use std::collections::BTreeSet;
-
 use laravel::auth::{Authenticatable, RememberToken};
+use laravel::db::{self, col};
 use laravel::hash::PasswordHash;
 use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use serde::Serialize;
 
 use crate::models::Role;
-use crate::support::permissions::Permission;
+use crate::support::permissions::{Permission, Permissions};
 
 #[model]
 #[derive(Authenticatable)]
@@ -28,9 +28,69 @@ pub struct User {
     pub roles: BelongsToMany<Role>,
 }
 
+#[derive(Serialize)]
+pub struct UserSummary {
+    pub id: u64,
+    pub name: String,
+    pub username: String,
+    pub is_super_admin: bool,
+}
+
 impl User {
-    pub async fn permissions(&self) -> laravel::Result<BTreeSet<Permission>> {
-        Ok(BTreeSet::new())
+    pub async fn permissions(&self) -> laravel::Result<Permissions> {
+        if self.is_super_admin {
+            return Ok(Permission::every());
+        }
+
+        let keys: Vec<String> = db::table("role_permissions")
+            .join(
+                "role_user",
+                col("role_user.role_id").eq(col("role_permissions.role_id")),
+            )
+            .filter(col("role_user.user_id").eq(self.id))
+            .select(["role_permissions.permission"])
+            .get()
+            .await?;
+
+        Ok(keys.iter().filter_map(|key| Permission::from_key(key)).collect())
+    }
+
+    pub async fn is_last_super_admin(&self) -> laravel::Result<bool> {
+        if !self.is_super_admin {
+            return Ok(false);
+        }
+
+        Ok(User::query().filter(User::is_super_admin.eq(true)).count().await? == 1)
+    }
+
+    pub fn summary(&self) -> UserSummary {
+        UserSummary {
+            id: self.id,
+            name: self.name.clone(),
+            username: self.username.clone(),
+            is_super_admin: self.is_super_admin,
+        }
+    }
+}
+
+/// Rules A5, A6 and A7 for managing admins.
+pub struct AdminPolicy;
+
+impl AdminPolicy {
+    pub fn can_assign(actor: &Permissions, role: &Permissions) -> bool {
+        role.is_subset(actor)
+    }
+
+    pub fn can_create(actor: &User, is_super_admin: bool) -> bool {
+        actor.is_super_admin || !is_super_admin
+    }
+
+    pub fn can_update(actor: &User, admin: &User, is_super_admin: bool) -> bool {
+        actor.is_super_admin || !(admin.is_super_admin || is_super_admin)
+    }
+
+    pub fn can_delete(actor: &User, admin: &User) -> bool {
+        actor.id != admin.id && (actor.is_super_admin || !admin.is_super_admin)
     }
 }
 
