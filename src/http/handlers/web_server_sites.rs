@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use laravel::validation::{InvalidInput, ValidRequest};
 
 use crate::models::{AuditAction, AuditLog, User};
-use crate::services::nginx::{WebServer, valid_domain};
+use crate::services::nginx::{WebServer, WebServerError, valid_domain};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -29,8 +29,6 @@ pub async fn store(
     let mut errors = InvalidInput::new();
     if !valid_domain(domain) {
         errors.add("domain", "Use a domain name such as shop.example.com, in lowercase.");
-    } else if web_server.has_name(domain).await.unwrap_or(false) {
-        errors.add("domain", "This domain already has a site.");
     }
     let Ok(port) = u16::try_from(input.port) else {
         errors.add("port", "Use a port from 1 to 65535.");
@@ -40,8 +38,13 @@ pub async fn store(
         return Err(errors.into());
     }
 
-    if let Err(error) = web_server.add_site(domain, port).await {
-        return Ok(Redirect::back().with("error", error.to_string()));
+    match web_server.add_site(domain, port).await {
+        Ok(()) => {}
+        Err(error @ WebServerError::Exists) => {
+            errors.add("domain", error.to_string());
+            return Err(errors.into());
+        }
+        Err(error) => return Ok(Redirect::back().with("error", error.to_string())),
     }
 
     AuditLog::record(

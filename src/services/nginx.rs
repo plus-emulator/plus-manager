@@ -11,6 +11,8 @@ use tokio::sync::Mutex;
 use crate::config::server::WebServerConfig;
 
 const KEEP_BACKUPS: usize = 30;
+/// Deeper blocks are skipped, so a hostile config cannot overflow the stack.
+const MAX_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Site {
@@ -102,14 +104,6 @@ impl WebServer {
         Ok(sites(&self.read().await?))
     }
 
-    pub async fn has_name(&self, name: &str) -> Result<bool, WebServerError> {
-        Ok(self
-            .sites()
-            .await?
-            .iter()
-            .any(|site| site.names.iter().any(|other| other == name)))
-    }
-
     pub async fn save(&self, text: &str) -> Result<(), WebServerError> {
         let _guard = self.lock.lock().await;
         let old = self.read().await?;
@@ -120,6 +114,12 @@ impl WebServer {
     pub async fn add_site(&self, domain: &str, port: u16) -> Result<(), WebServerError> {
         let _guard = self.lock.lock().await;
         let old = self.read().await?;
+        if sites(&old)
+            .iter()
+            .any(|site| site.names.iter().any(|name| name == domain))
+        {
+            return Err(WebServerError::Exists);
+        }
         let new = add_site(&old, domain, port, &self.config.site_listen);
 
         self.replace(&old, &new).await
@@ -502,10 +502,10 @@ fn parse(text: &str) -> Vec<Statement> {
     let tokens = tokens(text);
     let mut position = 0;
 
-    block(&tokens, &mut position)
+    block(&tokens, &mut position, 0)
 }
 
-fn block(tokens: &[Token], position: &mut usize) -> Vec<Statement> {
+fn block(tokens: &[Token], position: &mut usize, depth: usize) -> Vec<Statement> {
     let mut statements = Vec::new();
     let mut words = Vec::new();
     let mut start = None;
@@ -529,7 +529,12 @@ fn block(tokens: &[Token], position: &mut usize) -> Vec<Statement> {
             }
             Token::Open(at) => {
                 let begin = start.take().unwrap_or(*at);
-                let children = block(tokens, position);
+                let children = if depth < MAX_DEPTH {
+                    block(tokens, position, depth + 1)
+                } else {
+                    skip_block(tokens, position);
+                    Vec::new()
+                };
                 let end = match tokens.get(*position - 1) {
                     Some(Token::Close(close)) => close + 1,
                     _ => *at + 1,
@@ -546,6 +551,20 @@ fn block(tokens: &[Token], position: &mut usize) -> Vec<Statement> {
     }
 
     statements
+}
+
+/// Moves past the `}` that closes the block that is open at `position`.
+fn skip_block(tokens: &[Token], position: &mut usize) {
+    let mut open = 1;
+    while let Some(token) = tokens.get(*position) {
+        *position += 1;
+        match token {
+            Token::Open(_) => open += 1,
+            Token::Close(_) if open == 1 => return,
+            Token::Close(_) => open -= 1,
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
