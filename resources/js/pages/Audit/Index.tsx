@@ -1,0 +1,75 @@
+import { Pagination } from '@/components/pagination';
+import { PageHeader } from '@/components/page-header';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import type { AuditEntry, Paginated } from '@/types';
+
+type Props = { entries: Paginated<AuditEntry> };
+
+const actions: Record<string, string> = {
+    'auth.login': 'Logged in',
+    'auth.logout': 'Logged out',
+    'account.password': 'Changed own password',
+    'emulator.start': 'Started the emulator',
+    'emulator.stop': 'Stopped the emulator',
+    'emulator.restart': 'Restarted the emulator',
+    'emulator.reload': 'Reloaded emulator data',
+    'plugins.enable': 'Switched a plugin on',
+    'plugins.disable': 'Switched a plugin off',
+    'admins.create': 'Added an admin',
+    'admins.update': 'Changed an admin',
+    'admins.delete': 'Deleted an admin',
+    'roles.create': 'Added a role',
+    'roles.update': 'Changed a role',
+    'roles.delete': 'Deleted a role',
+};
+
+const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+
+function formatTime(value: string) {
+    const date = new Date(value);
+
+    return Number.isNaN(date.getTime()) ? value : timeFormat.format(date);
+}
+
+export default function Index({ entries }: Props) {
+    return (
+        <>
+            <PageHeader title="Audit log" description="Every change made in this panel, newest first." />
+            {entries.data.length === 0 ? (
+                <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+                    Nothing is logged yet.
+                </section>
+            ) : (
+                <div className="rounded-xl border bg-card">
+                    <Table>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Time</TableHead>
+                                <TableHead>Admin</TableHead>
+                                <TableHead>Action</TableHead>
+                                <TableHead>Target</TableHead>
+                                <TableHead>IP address</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {entries.data.map((entry) => (
+                                <TableRow key={entry.id}>
+                                    <TableCell className="text-muted-foreground tabular-nums">
+                                        <time dateTime={entry.created_at}>{formatTime(entry.created_at)}</time>
+                                    </TableCell>
+                                    <TableCell className="font-medium">{entry.username}</TableCell>
+                                    <TableCell title={entry.action}>{actions[entry.action] ?? entry.action}</TableCell>
+                                    <TableCell className="text-muted-foreground">{entry.target ?? '-'}</TableCell>
+                                    <TableCell className="text-muted-foreground tabular-nums">
+                                        {entry.ip ?? '-'}
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </div>
+            )}
+            <Pagination paginator={entries} noun="entries" />
+        </>
+    );
+}

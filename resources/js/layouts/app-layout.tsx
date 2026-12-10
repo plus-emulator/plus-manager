@@ -1,0 +1,184 @@
+import { Link, router, usePage } from '@inertiajs/react';
+import {
+    ChevronsUpDownIcon,
+    HotelIcon,
+    LayoutDashboardIcon,
+    LogOutIcon,
+    PuzzleIcon,
+    ScrollTextIcon,
+    ServerIcon,
+    ShieldCheckIcon,
+    UserCogIcon,
+    UsersIcon,
+    type LucideIcon,
+} from 'lucide-react';
+import type { ReactNode } from 'react';
+
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+    Sidebar,
+    SidebarContent,
+    SidebarFooter,
+    SidebarGroup,
+    SidebarGroupContent,
+    SidebarHeader,
+    SidebarInset,
+    SidebarMenu,
+    SidebarMenuButton,
+    SidebarMenuItem,
+    SidebarProvider,
+    SidebarTrigger,
+} from '@/components/ui/sidebar';
+import { setAppearance, useAppearance, type Appearance } from '@/hooks/use-appearance';
+import { useCan } from '@/hooks/use-can';
+import type { AuthUser, Permission } from '@/types';
+
+type NavItem = { title: string; href: string; icon: LucideIcon; permission?: Permission };
+
+const navigation: NavItem[] = [
+    { title: 'Dashboard', href: '/', icon: LayoutDashboardIcon },
+    { title: 'Emulator', href: '/emulator', icon: ServerIcon, permission: 'emulator.view' },
+    { title: 'Plugins', href: '/plugins', icon: PuzzleIcon, permission: 'plugins.view' },
+    { title: 'Admins', href: '/admins', icon: UsersIcon, permission: 'admins.view' },
+    { title: 'Roles', href: '/roles', icon: ShieldCheckIcon, permission: 'roles.manage' },
+    { title: 'Audit log', href: '/audit', icon: ScrollTextIcon, permission: 'audit.view' },
+];
+
+function isCurrent(url: string, href: string) {
+    const path = url.split('?')[0];
+
+    return href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`);
+}
+
+export default function AppLayout({ children }: { children: ReactNode }) {
+    const { url, props } = usePage();
+    const can = useCan();
+    const items = navigation.filter((item) => item.permission === undefined || can(item.permission));
+
+    return (
+        <SidebarProvider>
+            <Sidebar variant="inset" collapsible="icon">
+                <SidebarHeader>
+                    <SidebarMenu>
+                        <SidebarMenuItem>
+                            <SidebarMenuButton size="lg" asChild>
+                                <Link href="/">
+                                    <span className="flex size-8 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
+                                        <HotelIcon className="size-4" />
+                                    </span>
+                                    <span className="grid leading-tight">
+                                        <span className="truncate font-semibold">{props.name}</span>
+                                        <span className="truncate text-xs text-sidebar-foreground/70">
+                                            Hotel control panel
+                                        </span>
+                                    </span>
+                                </Link>
+                            </SidebarMenuButton>
+                        </SidebarMenuItem>
+                    </SidebarMenu>
+                </SidebarHeader>
+                <SidebarContent>
+                    <SidebarGroup>
+                        <SidebarGroupContent>
+                            <SidebarMenu>
+                                {items.map((item) => (
+                                    <SidebarMenuItem key={item.href}>
+                                        <SidebarMenuButton
+                                            asChild
+                                            isActive={isCurrent(url, item.href)}
+                                            tooltip={item.title}
+                                        >
+                                            <Link href={item.href} prefetch>
+                                                <item.icon />
+                                                <span>{item.title}</span>
+                                            </Link>
+                                        </SidebarMenuButton>
+                                    </SidebarMenuItem>
+                                ))}
+                            </SidebarMenu>
+                        </SidebarGroupContent>
+                    </SidebarGroup>
+                </SidebarContent>
+                <SidebarFooter>{props.auth.user && <AccountMenu user={props.auth.user} />}</SidebarFooter>
+            </Sidebar>
+            <SidebarInset>
+                <header className="flex h-12 shrink-0 items-center px-3 md:px-4">
+                    <SidebarTrigger className="-ml-1 text-muted-foreground" />
+                </header>
+                <div className="mx-auto w-full max-w-5xl flex-1 px-4 pb-12 md:px-8">{children}</div>
+            </SidebarInset>
+        </SidebarProvider>
+    );
+}
+
+function initials(name: string) {
+    return name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase())
+        .join('');
+}
+
+function AccountMenu({ user }: { user: AuthUser }) {
+    const appearance = useAppearance();
+
+    return (
+        <SidebarMenu>
+            <SidebarMenuItem>
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-accent text-xs font-semibold text-sidebar-accent-foreground">
+                                {initials(user.name)}
+                            </span>
+                            <span className="grid flex-1 leading-tight">
+                                <span className="truncate font-medium">{user.name}</span>
+                                <span className="truncate text-xs text-sidebar-foreground/70">{user.username}</span>
+                            </span>
+                            <ChevronsUpDownIcon className="ml-auto" />
+                        </SidebarMenuButton>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                        side="top"
+                        align="start"
+                        className="w-(--radix-dropdown-menu-trigger-width) min-w-56"
+                    >
+                        <DropdownMenuItem asChild>
+                            <Link href="/account">
+                                <UserCogIcon />
+                                Account
+                            </Link>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                            Appearance
+                        </DropdownMenuLabel>
+                        <DropdownMenuRadioGroup
+                            value={appearance}
+                            onValueChange={(value) => setAppearance(value as Appearance)}
+                        >
+                            <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="system">Same as my device</DropdownMenuRadioItem>
+                        </DropdownMenuRadioGroup>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => router.post('/logout')}>
+                            <LogOutIcon />
+                            Log out
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </SidebarMenuItem>
+        </SidebarMenu>
+    );
+}
