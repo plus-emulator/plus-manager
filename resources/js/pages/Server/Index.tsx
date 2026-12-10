@@ -1,15 +1,16 @@
 import { Link, router, usePoll } from '@inertiajs/react';
 import { FileTextIcon, LoaderCircleIcon, PlayIcon, RotateCwIcon, SquareIcon } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { PageHeader } from '@/components/page-header';
+import { ServerResources } from '@/components/server-resources';
 import { ServiceStateLabel } from '@/components/status-dot';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { UsageBar } from '@/components/usage-bar';
 import { useCan } from '@/hooks/use-can';
-import { formatBytes, formatUptime } from '@/lib/format';
+import { formatBytes } from '@/lib/format';
 import type { HotelService, Resources } from '@/types';
 
 type Props = { services: HotelService[]; resources: Resources };
@@ -20,7 +21,7 @@ export default function Index({ services, resources }: Props) {
     const can = useCan();
     const [busy, setBusy] = useState<{ name: string; action: PowerAction } | null>(null);
 
-    usePoll(10_000, { only: ['services', 'resources'] });
+    usePoll(5_000, { only: ['services', 'resources'] });
 
     function power(service: HotelService, action: PowerAction) {
         router.post(
@@ -34,43 +35,11 @@ export default function Index({ services, resources }: Props) {
         );
     }
 
-    const usedMemory = resources.memory.total - resources.memory.available;
-
     return (
         <>
             <PageHeader title="Server" description="See how busy the server is, and start or stop hotel services." />
             <div className="grid gap-8">
-                <section aria-label="Resources" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <Tile label="Load" detail={`${resources.cpus} CPU cores`}>
-                        <span className="tabular-nums">{resources.load[0].toFixed(2)}</span>
-                        <span className="text-sm font-normal text-muted-foreground tabular-nums">
-                            {' '}
-                            {resources.load[1].toFixed(2)} · {resources.load[2].toFixed(2)}
-                        </span>
-                    </Tile>
-                    <Tile
-                        label="Memory"
-                        detail={`${formatBytes(resources.memory.available)} free of ${formatBytes(resources.memory.total)}`}
-                        meter={<UsageBar used={usedMemory} total={resources.memory.total} label="Memory used" />}
-                    >
-                        <span className="tabular-nums">{formatBytes(usedMemory)}</span>
-                    </Tile>
-                    {resources.disks
-                        .filter((disk) => disk.mount === '/')
-                        .map((disk) => (
-                            <Tile
-                                key={disk.mount}
-                                label="Disk"
-                                detail={`${formatBytes(disk.available)} free of ${formatBytes(disk.size)}`}
-                                meter={<UsageBar used={disk.used} total={disk.size} label="Disk used" />}
-                            >
-                                <span className="tabular-nums">{formatBytes(disk.used)}</span>
-                            </Tile>
-                        ))}
-                    <Tile label="Uptime" detail="Since the last server start">
-                        <span className="tabular-nums">{formatUptime(resources.uptime)}</span>
-                    </Tile>
-                </section>
+                <ServerResources resources={resources} />
 
                 {resources.disks.length > 1 && (
                     <section className="grid gap-3">
@@ -217,27 +186,6 @@ export default function Index({ services, resources }: Props) {
                 </section>
             </div>
         </>
-    );
-}
-
-function Tile({
-    label,
-    detail,
-    meter,
-    children,
-}: {
-    label: string;
-    detail: string;
-    meter?: ReactNode;
-    children: ReactNode;
-}) {
-    return (
-        <div className="grid content-start gap-2 rounded-xl border bg-card px-4 py-3.5 shadow-xs">
-            <p className="text-sm text-muted-foreground">{label}</p>
-            <p className="text-xl font-semibold tracking-tight">{children}</p>
-            {meter}
-            <p className="text-xs text-muted-foreground">{detail}</p>
-        </div>
     );
 }
 

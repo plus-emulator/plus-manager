@@ -69,31 +69,72 @@ pub struct Disk {
 
 impl Resources {
     pub async fn read() -> Self {
-        let (loadavg, meminfo, uptime, disks) = tokio::join!(
-            tokio::fs::read_to_string("/proc/loadavg"),
-            tokio::fs::read_to_string("/proc/meminfo"),
-            tokio::fs::read_to_string("/proc/uptime"),
+        let (stat_before, dev_before) = (read("/proc/stat").await, read("/proc/net/dev").await);
+        tokio::time::sleep(SAMPLE).await;
+
+        let (stat_after, dev_after, loadavg, meminfo, uptime, cpuinfo, tcp, tcp6, hostname, kernel, os_release, disks) = tokio::join!(
+            read("/proc/stat"),
+            read("/proc/net/dev"),
+            read("/proc/loadavg"),
+            read("/proc/meminfo"),
+            read("/proc/uptime"),
+            read("/proc/cpuinfo"),
+            read("/proc/net/tcp"),
+            read("/proc/net/tcp6"),
+            read("/proc/sys/kernel/hostname"),
+            read("/proc/sys/kernel/osrelease"),
+            read("/etc/os-release"),
             disks(),
         );
 
+        let before = cpu_times(&stat_before);
+        let after = cpu_times(&stat_after);
+        let usages: Vec<f64> = before
+            .iter()
+            .zip(&after)
+            .map(|(before, after)| cpu_usage(*before, *after))
+            .collect();
+
+        let (received_before, sent_before) = network_totals(&dev_before);
+        let (received, sent) = network_totals(&dev_after);
+        let per_second = |now: u64, then: u64| (now.saturating_sub(then) as f64 / SAMPLE.as_secs_f64()) as u64;
+
         Self {
-            host: Host::default(),
-            cpu: Cpu {
-                cores: std::thread::available_parallelism().map_or(1, usize::from),
-                ..Cpu::default()
+            host: Host {
+                name: hostname.trim().to_owned(),
+                os: os_name(&os_release),
+                kernel: kernel.trim().to_owned(),
             },
-            network: Network::default(),
-            processes: Processes::default(),
-            connections: 0,
-            load: loadavg.map(|text| parse_load(&text)).unwrap_or_default(),
-            memory: meminfo.map(|text| parse_memory(&text)).unwrap_or_default(),
+            cpu: Cpu {
+                model: cpu_model(&cpuinfo),
+                cores: usages.len().saturating_sub(1).max(1),
+                usage: usages.first().copied().unwrap_or(0.0),
+                per_core: usages.into_iter().skip(1).collect(),
+            },
+            load: parse_load(&loadavg),
+            memory: parse_memory(&meminfo),
             uptime: uptime
-                .ok()
-                .and_then(|text| text.split_whitespace().next()?.parse::<f64>().ok())
+                .split_whitespace()
+                .next()
+                .and_then(|seconds| seconds.parse::<f64>().ok())
                 .map_or(0, |seconds| seconds as u64),
             disks,
+            network: Network {
+                received,
+                sent,
+                receive_rate: per_second(received, received_before),
+                send_rate: per_second(sent, sent_before),
+            },
+            processes: parse_processes(&loadavg),
+            connections: established(&tcp) + established(&tcp6),
         }
     }
+}
+
+const SAMPLE: std::time::Duration = std::time::Duration::from_millis(250);
+
+async fn read(path: &str) -> String {
+    tokio::fs::read_to_string(path).await.unwrap_or_default()
 }
 
 async fn disks() -> Vec<Disk> {
@@ -142,7 +183,9 @@ fn parse_memory(text: &str) -> Memory {
     Memory {
         total: kilobytes("MemTotal:"),
         available: kilobytes("MemAvailable:"),
-        ..Memory::default()
+        cached: kilobytes("Buffers:") + kilobytes("Cached:"),
+        swap_total: kilobytes("SwapTotal:"),
+        swap_free: kilobytes("SwapFree:"),
     }
 }
 
@@ -166,32 +209,89 @@ fn parse_df(output: &str) -> Vec<Disk> {
         .collect()
 }
 
-fn cpu_times(_stat: &str) -> Vec<CpuTimes> {
-    Vec::new()
+fn cpu_times(stat: &str) -> Vec<CpuTimes> {
+    stat.lines()
+        .take_while(|line| line.starts_with("cpu"))
+        .map(|line| {
+            let values: Vec<u64> = line
+                .split_whitespace()
+                .skip(1)
+                .filter_map(|value| value.parse().ok())
+                .collect();
+            // Guest time is already counted in user time, so only the first eight columns add up.
+            let total = values.iter().take(8).sum();
+            let idle = values.get(3).copied().unwrap_or(0) + values.get(4).copied().unwrap_or(0);
+
+            CpuTimes {
+                busy: total - idle,
+                total,
+            }
+        })
+        .collect()
 }
 
-fn cpu_usage(_before: CpuTimes, _after: CpuTimes) -> f64 {
-    0.0
+fn cpu_usage(before: CpuTimes, after: CpuTimes) -> f64 {
+    let total = after.total.saturating_sub(before.total);
+    if total == 0 {
+        return 0.0;
+    }
+
+    let busy = after.busy.saturating_sub(before.busy) as f64 / total as f64 * 100.0;
+
+    (busy * 10.0).round() / 10.0
 }
 
-fn cpu_model(_cpuinfo: &str) -> Option<String> {
-    None
+fn cpu_model(cpuinfo: &str) -> Option<String> {
+    cpuinfo.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+
+        (key.trim() == "model name").then(|| value.trim().to_owned())
+    })
 }
 
-fn network_totals(_dev: &str) -> (u64, u64) {
-    (0, 0)
+fn network_totals(dev: &str) -> (u64, u64) {
+    dev.lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.trim() != "lo")
+        .fold((0, 0), |(received, sent), (_, counters)| {
+            let values: Vec<u64> = counters
+                .split_whitespace()
+                .filter_map(|value| value.parse().ok())
+                .collect();
+
+            (
+                received + values.first().copied().unwrap_or(0),
+                sent + values.get(8).copied().unwrap_or(0),
+            )
+        })
 }
 
-fn established(_tcp: &str) -> usize {
-    0
+fn established(tcp: &str) -> usize {
+    tcp.lines()
+        .skip(1)
+        .filter(|line| line.split_whitespace().nth(3) == Some("01"))
+        .count()
 }
 
-fn os_name(_os_release: &str) -> Option<String> {
-    None
+fn os_name(os_release: &str) -> Option<String> {
+    os_release.lines().find_map(|line| {
+        let value = line.strip_prefix("PRETTY_NAME=")?;
+
+        Some(value.trim().trim_matches('"').to_owned())
+    })
 }
 
-fn parse_processes(_loadavg: &str) -> Processes {
-    Processes::default()
+fn parse_processes(loadavg: &str) -> Processes {
+    let (running, total) = loadavg
+        .split_whitespace()
+        .nth(3)
+        .and_then(|field| field.split_once('/'))
+        .unwrap_or_default();
+
+    Processes {
+        running: running.parse().unwrap_or(0),
+        total: total.parse().unwrap_or(0),
+    }
 }
 
 #[cfg(test)]

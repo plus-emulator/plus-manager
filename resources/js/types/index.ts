@@ -38,11 +38,15 @@ export type ServiceState = EmulatorStatus['service'];
 export type HotelService = { name: string; label: string; state: ServiceState };
 
 export type Resources = {
+    host: { name: string; os: string | null; kernel: string };
+    cpu: { model: string | null; cores: number; usage: number; per_core: number[] };
     load: [number, number, number];
-    cpus: number;
-    memory: { total: number; available: number };
+    memory: { total: number; available: number; cached: number; swap_total: number; swap_free: number };
     uptime: number;
     disks: { mount: string; size: number; used: number; available: number }[];
+    network: { received: number; sent: number; receive_rate: number; send_rate: number };
+    processes: { running: number; total: number };
+    connections: number;
 };
 
 export type Site = {

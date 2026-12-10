@@ -3,6 +3,7 @@ use laravel::prelude::*;
 
 use crate::models::User;
 use crate::services::rcon::Rcon;
+use crate::services::resources::Resources;
 use crate::services::system::{EmulatorStatus, ServiceManager};
 use crate::support::permissions::Permission;
 
@@ -12,11 +13,18 @@ pub async fn show(
     service: Inject<ServiceManager>,
     rcon: Inject<Rcon>,
 ) -> laravel::Result<Page> {
-    let emulator = if user.permissions().await?.contains(&Permission::EmulatorView) {
+    let permissions = user.permissions().await?;
+    let emulator = if permissions.contains(&Permission::EmulatorView) {
         Some(EmulatorStatus::check(&service, &rcon).await)
     } else {
         None
     };
 
-    Ok(inertia::render("Dashboard", props! { emulator }))
+    let resources = if permissions.contains(&Permission::ServerView) {
+        Some(Resources::read().await)
+    } else {
+        None
+    };
+
+    Ok(inertia::render("Dashboard", props! { emulator, resources }))
 }
