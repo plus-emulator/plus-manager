@@ -6,6 +6,7 @@ use std::time::UNIX_EPOCH;
 use laravel::config::Section;
 use laravel::container::singleton;
 use serde::Serialize;
+use tokio::io::AsyncWriteExt;
 
 use crate::config::server::AssetsConfig;
 
@@ -112,15 +113,12 @@ impl Assets {
         let prefix = clean(path).ok_or(AssetError::NotFound)?;
         let search = search.map(str::to_lowercase).filter(|search| !search.is_empty());
 
-        let entries = tokio::task::spawn_blocking(move || read_entries(&dir, &prefix, search.as_deref()))
+        let page = page.max(1);
+        let (total, data) = tokio::task::spawn_blocking(move || read_page(&dir, &prefix, search.as_deref(), page))
             .await
             .map_err(|error| AssetError::Io(error.to_string()))?
             .map_err(|error| AssetError::Io(format!("The folder could not be read: {error}")))?;
-
-        let total = entries.len();
         let last_page = total.div_ceil(PER_PAGE).max(1);
-        let page = page.max(1);
-        let data = entries.into_iter().skip((page - 1) * PER_PAGE).take(PER_PAGE).collect();
 
         Ok(Listing {
             data,
@@ -155,7 +153,10 @@ impl Assets {
         let partial = folder.join(format!(".{name}.upload"));
         let failed = |error: io::Error| AssetError::Io(format!("{name} could not be saved: {error}"));
 
-        tokio::fs::copy(source, &partial).await.map_err(failed)?;
+        if let Err(error) = copy_new(source, &partial).await {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(failed(error));
+        }
         if let Err(error) = tokio::fs::rename(&partial, &target).await {
             let _ = tokio::fs::remove_file(&partial).await;
             return Err(failed(error));
@@ -201,7 +202,7 @@ pub fn join_path(folder: &str, name: &str) -> String {
     }
 }
 
-/// Normalizes a request path to `a/b`, or `None` when it leaves the folder or is absolute.
+/// Normalizes a request path to `a/b`, or `None` when it leaves the folder, is absolute or names a hidden file.
 pub fn clean(path: &str) -> Option<String> {
     if path.contains(['\\', '\0']) {
         return None;
@@ -210,7 +211,7 @@ pub fn clean(path: &str) -> Option<String> {
     let mut parts = Vec::new();
     for component in Path::new(path).components() {
         match component {
-            Component::Normal(part) => parts.push(part.to_str()?),
+            Component::Normal(part) => parts.push(part.to_str().filter(|part| !part.starts_with('.'))?),
             Component::CurDir => {}
             _ => return None,
         }
@@ -231,9 +232,25 @@ fn resolve(root: &AssetRoot, path: &str) -> Result<PathBuf, AssetError> {
     }
 }
 
-fn read_entries(dir: &Path, prefix: &str, search: Option<&str>) -> io::Result<Vec<Entry>> {
-    let mut entries = Vec::new();
+/// Writes into a new file, so a leftover partial that is a link cannot send the bytes elsewhere.
+async fn copy_new(source: &Path, partial: &Path) -> io::Result<()> {
+    match tokio::fs::remove_file(partial).await {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(partial)
+        .await?;
+    tokio::io::copy(&mut tokio::fs::File::open(source).await?, &mut file).await?;
 
+    file.flush().await
+}
+
+/// Sorts the names first and reads the size and time only for the entries of `page`.
+fn read_page(dir: &Path, prefix: &str, search: Option<&str>, page: usize) -> io::Result<(usize, Vec<Entry>)> {
+    let mut found = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let Ok(name) = entry.file_name().into_string() else {
@@ -242,30 +259,51 @@ fn read_entries(dir: &Path, prefix: &str, search: Option<&str>) -> io::Result<Ve
         if name.starts_with('.') || search.is_some_and(|search| !name.to_lowercase().contains(search)) {
             continue;
         }
-        let Ok(metadata) = fs::metadata(entry.path()) else {
+        let Some(folder) = is_folder(&entry) else {
             continue;
         };
-        let folder = metadata.is_dir();
-
-        entries.push(Entry {
-            path: join_path(prefix, &name),
-            kind: if folder { "folder" } else { "file" },
-            size: (!folder).then_some(metadata.len()),
-            modified: metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|since| since.as_secs()),
-            preview: !folder && is_preview(&name),
-            name,
-        });
+        found.push((name, folder));
     }
 
-    entries.sort_by(|a, b| {
-        (a.kind != "folder", a.name.to_lowercase(), &a.name).cmp(&(b.kind != "folder", b.name.to_lowercase(), &b.name))
+    found.sort_by(|(a, a_folder), (b, b_folder)| {
+        (!a_folder, a.to_lowercase(), a).cmp(&(!b_folder, b.to_lowercase(), b))
     });
 
-    Ok(entries)
+    let total = found.len();
+    let entries = found
+        .into_iter()
+        .skip((page - 1).saturating_mul(PER_PAGE))
+        .take(PER_PAGE)
+        .map(|(name, folder)| entry(dir, prefix, name, folder))
+        .collect();
+
+    Ok((total, entries))
+}
+
+/// Follows a link to see what it points to. `None` for a broken link.
+fn is_folder(entry: &fs::DirEntry) -> Option<bool> {
+    let kind = entry.file_type().ok()?;
+    if kind.is_symlink() {
+        return fs::metadata(entry.path()).ok().map(|metadata| metadata.is_dir());
+    }
+
+    Some(kind.is_dir())
+}
+
+fn entry(dir: &Path, prefix: &str, name: String, folder: bool) -> Entry {
+    let metadata = fs::metadata(dir.join(&name)).ok();
+
+    Entry {
+        path: join_path(prefix, &name),
+        kind: if folder { "folder" } else { "file" },
+        size: metadata.as_ref().filter(|_| !folder).map(fs::Metadata::len),
+        modified: metadata
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|since| since.as_secs()),
+        preview: !folder && is_preview(&name),
+        name,
+    }
 }
 
 fn slug(label: &str) -> String {
