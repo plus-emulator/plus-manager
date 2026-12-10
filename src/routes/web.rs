@@ -4,12 +4,17 @@ use laravel::prelude::*;
 use laravel::http::middleware::LimitUploads;
 
 use crate::http::handlers::{
-    account, account_passwords, admins, asset_files, assets, audit, dashboard, emulator, emulator_power,
-    emulator_reloads, firewall, firewall_rules, firewall_switch, plugins, roles, server, service_logs, service_power,
-    sessions, web_server, web_server_config, web_server_restores, web_server_sites,
+    account, account_passwords, admins, asset_files, assets, audit, client_plugins, dashboard, emulator,
+    emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch, plugins, roles, server, service_logs,
+    service_power, sessions, theme_settings, themes, web_server, web_server_config, web_server_restores,
+    web_server_sites,
 };
 use crate::http::middleware::require_permission;
 use crate::support::permissions::Permission;
+
+/// The form limit for package uploads. `PACKAGE_MAX_UPLOAD_MB` is checked in the app, so a refusal names the
+/// package field, and must stay below this.
+const PACKAGE_FORM_MB: usize = 256;
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -40,6 +45,34 @@ pub fn routes(route: &mut Router) {
         route
             .put("/plugins/{id}", plugins::update)
             .middleware(require_permission(Permission::PluginsToggle));
+        route
+            .put("/client-plugins/{id}", client_plugins::update)
+            .middleware(require_permission(Permission::PluginsToggle));
+        route
+            .middleware(require_permission(Permission::PluginsInstall))
+            .group(|route| {
+                route
+                    .post("/plugins", plugins::store)
+                    .middleware(LimitUploads::megabytes(PACKAGE_FORM_MB));
+                route.delete("/plugins/{id}", plugins::destroy);
+                route
+                    .post("/client-plugins", client_plugins::store)
+                    .middleware(LimitUploads::megabytes(PACKAGE_FORM_MB));
+                route.delete("/client-plugins/{id}", client_plugins::destroy);
+            });
+
+        route
+            .get("/themes", themes::index)
+            .middleware(require_permission(Permission::ThemesView));
+        route
+            .middleware(require_permission(Permission::ThemesManage))
+            .group(|route| {
+                route
+                    .post("/themes", themes::store)
+                    .middleware(LimitUploads::megabytes(PACKAGE_FORM_MB));
+                route.put("/themes/settings", theme_settings::update);
+                route.delete("/themes/{id}", themes::destroy);
+            });
 
         route
             .get("/admins", admins::index)

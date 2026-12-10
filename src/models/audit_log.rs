@@ -47,6 +47,15 @@ pub enum AuditAction {
     FirewallRuleDelete,
     AssetUpload,
     AssetDelete,
+    ThemeUpload,
+    ThemeDelete,
+    ThemeSettings,
+    ClientPluginUpload,
+    ClientPluginDelete,
+    ClientPluginEnable,
+    ClientPluginDisable,
+    PluginsUpload,
+    PluginsDelete,
 }
 
 impl AuditAction {
@@ -80,6 +89,15 @@ impl AuditAction {
             Self::FirewallRuleDelete => "firewall.rule_delete",
             Self::AssetUpload => "asset.upload",
             Self::AssetDelete => "asset.delete",
+            Self::ThemeUpload => "theme.upload",
+            Self::ThemeDelete => "theme.delete",
+            Self::ThemeSettings => "theme.settings",
+            Self::ClientPluginUpload => "client_plugin.upload",
+            Self::ClientPluginDelete => "client_plugin.delete",
+            Self::ClientPluginEnable => "client_plugin.enable",
+            Self::ClientPluginDisable => "client_plugin.disable",
+            Self::PluginsUpload => "plugins.upload",
+            Self::PluginsDelete => "plugins.delete",
         }
     }
 }
