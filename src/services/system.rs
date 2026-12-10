@@ -1,5 +1,8 @@
+use laravel::Enum;
 use laravel::config::Section;
 use laravel::container::singleton;
+use laravel::process::Process;
+use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 
 use crate::config::emulator::EmulatorConfig;
@@ -13,12 +16,22 @@ pub enum ServiceState {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "lowercase")]
 pub enum PowerAction {
     Start,
     Stop,
     Restart,
+}
+
+impl PowerAction {
+    pub fn verb(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -58,11 +71,44 @@ impl ServiceManager {
         &self.config.service
     }
 
+    /// `systemctl is-active` exits with 3 for a stopped unit, so the exit code is not checked.
     pub async fn state(&self) -> ServiceState {
-        ServiceState::Unknown
+        let result = Process::new(["systemctl", "is-active", self.unit()])
+            .timeout(5.seconds())
+            .run()
+            .await;
+
+        match result {
+            Ok(result) => match result.output().trim() {
+                "active" | "activating" => ServiceState::Running,
+                "inactive" | "failed" | "deactivating" => ServiceState::Stopped,
+                _ => ServiceState::Unknown,
+            },
+            Err(error) => {
+                tracing::warn!(%error, "could not read the emulator service state");
+
+                ServiceState::Unknown
+            }
+        }
     }
 
     pub async fn run(&self, action: PowerAction) -> Result<(), ServiceError> {
-        Err(ServiceError(format!("{action:?} is not implemented yet")))
+        let result = Process::new(["systemctl", action.verb(), self.unit()])
+            .timeout(2.minutes())
+            .run()
+            .await
+            .map_err(|error| ServiceError(format!("systemctl could not run: {error}")))?;
+
+        if result.successful() {
+            return Ok(());
+        }
+
+        let output = result.error_output();
+        let output = output.trim();
+        Err(ServiceError(if output.is_empty() {
+            format!("systemctl {} failed.", action.verb())
+        } else {
+            output.to_owned()
+        }))
     }
 }
