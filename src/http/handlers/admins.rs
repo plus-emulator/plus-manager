@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 use serde::Serialize;
 
-use crate::models::{AdminPolicy, AuditAction, AuditLog, Role, User};
+use crate::models::{AdminPolicy, AuditAction, AuditLog, Role, User, Username};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -16,7 +16,7 @@ pub struct NewAdmin {
     #[validate(required, max_length(255))]
     name: String,
     #[transform(lowercase)]
-    #[validate(required, max_length(255), unique(User::username))]
+    #[validate(required, Username, unique(User::username))]
     username: String,
     #[validate(required, password(min = 12), confirmed)]
     password: Password,
@@ -33,7 +33,7 @@ pub struct EditAdmin {
     #[validate(required, max_length(255))]
     name: String,
     #[transform(lowercase)]
-    #[validate(required, max_length(255), unique(User::username, ignore = route("user")))]
+    #[validate(required, Username, unique(User::username, ignore = route("user")))]
     username: String,
     #[validate(password(min = 12), confirmed)]
     password: Option<Password>,

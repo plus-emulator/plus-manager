@@ -5,6 +5,7 @@ use laravel::db::{self, col};
 use laravel::hash::PasswordHash;
 use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use laravel::validation::{Field, RuleError, ValidationRule};
 use serde::Serialize;
 
 use crate::models::Role;
@@ -79,6 +80,19 @@ impl User {
             name: self.name.clone(),
             username: self.username.clone(),
             is_super_admin: self.is_super_admin,
+        }
+    }
+}
+
+pub struct Username;
+
+impl ValidationRule for Username {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        match field.value.and_then(|value| value.as_str()) {
+            Some(username) if User::is_valid_username(username) => Ok(()),
+            _ => Err(field.reject(
+                "The :attribute must be 3 to 32 characters: letters a-z, numbers, dots, underscores or dashes.",
+            )),
         }
     }
 }
