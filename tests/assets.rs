@@ -416,3 +416,135 @@ async fn changes_need_the_manage_permission(app: Application) -> laravel::Result
 
     Ok(())
 }
+
+#[laravel::test]
+async fn hidden_files_and_folders_give_404(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&[Permission::AssetsView]).await?;
+    let manager = admin_with(&[Permission::AssetsManage]).await?;
+    let roots = assets(&app);
+    let badges = roots.badges();
+    fs::write(badges.join(".env"), "APP_KEY=secret")?;
+    fs::create_dir_all(badges.join(".git"))?;
+    fs::write(badges.join(".git").join("config"), "[core]")?;
+    fs::write(badges.join(".ADM.gif.upload"), GIF)?;
+    fs::write(badges.join("sub").join(".secret.gif"), GIF)?;
+
+    for url in [
+        "/assets/badges?path=.git",
+        "/assets/badges/file?path=.env",
+        "/assets/badges/file?path=.%2F.env",
+        "/assets/badges/file?path=.git%2Fconfig",
+        "/assets/badges/file?path=.ADM.gif.upload",
+        "/assets/badges/file?path=sub%2F.secret.gif",
+    ] {
+        app.get(url).acting_as(&viewer).await.assert_not_found();
+    }
+
+    for path in [".env", ".git/config", ".ADM.gif.upload", "sub/.secret.gif"] {
+        app.delete("/assets/badges/files")
+            .acting_as(&manager)
+            .form([("path", path)])
+            .await
+            .assert_not_found();
+    }
+
+    app.post("/assets/badges/files")
+        .acting_as(&manager)
+        .attach("files[]", Attachment::from_data(GIF.to_vec(), "X.gif"))
+        .form([("path", ".git")])
+        .await
+        .assert_not_found();
+
+    assert!(badges.join(".env").exists());
+    assert!(badges.join(".git").join("config").exists());
+    assert!(badges.join(".ADM.gif.upload").exists());
+    assert!(badges.join("sub").join(".secret.gif").exists());
+    assert!(!badges.join(".git").join("X.gif").exists());
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_upload_does_not_write_through_a_leftover_partial_link(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AssetsManage]).await?;
+    let roots = assets(&app);
+    let secret = roots.dir.path().join("outside").join("secret.txt");
+    std::os::unix::fs::symlink(&secret, roots.badges().join(".NEW.gif.upload"))?;
+
+    app.post("/assets/badges/files")
+        .acting_as(&user)
+        .from("/assets/badges")
+        .attach("files[]", Attachment::from_data(GIF.to_vec(), "NEW.gif"))
+        .form([("path", "")])
+        .await
+        .assert_redirect_to("/assets/badges")
+        .assert_session_present("status");
+
+    assert_eq!(fs::read(&secret)?, b"secret", "the file behind the link is unchanged");
+    let stored = roots.badges().join("NEW.gif");
+    assert!(
+        !fs::symlink_metadata(&stored)?.file_type().is_symlink(),
+        "the upload is a plain file"
+    );
+    assert_eq!(fs::read(&stored)?, GIF);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_past_the_end_is_an_empty_list(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AssetsView]).await?;
+    let _roots = assets(&app);
+
+    for url in ["/assets/badges?page=9", "/assets/badges?page=18446744073709551615"] {
+        app.get(url)
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("entries.total", 5)
+            .has_count("entries.data", 0);
+    }
+
+    Ok(())
+}
+
+/// Regression guard: the listing JSON stays the same when only the shown page reads file details.
+#[laravel::test]
+async fn links_inside_the_root_list_as_what_they_point_to(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AssetsView]).await?;
+    let roots = assets(&app);
+    let badges = roots.badges();
+    std::os::unix::fs::symlink(badges.join("sub"), badges.join("linked"))?;
+    std::os::unix::fs::symlink(badges.join("ADM.gif"), badges.join("alias.gif"))?;
+    std::os::unix::fs::symlink(badges.join("missing.gif"), badges.join("broken.gif"))?;
+
+    let response = app.get("/assets/badges").acting_as(&user).await;
+    let page = response.assert_ok().assert_inertia();
+    page.equals("entries.total", 7)
+        .equals("entries.data.0.name", "escape")
+        .equals("entries.data.1.name", "linked")
+        .equals("entries.data.1.path", "linked")
+        .equals("entries.data.1.kind", "folder")
+        .equals("entries.data.1.size", Value::Null)
+        .equals("entries.data.1.preview", false)
+        .equals("entries.data.2.name", "sub")
+        .equals("entries.data.3.name", "ADM.gif")
+        .equals("entries.data.4.name", "alias.gif")
+        .equals("entries.data.4.kind", "file")
+        .equals("entries.data.4.size", GIF.len())
+        .equals("entries.data.4.preview", true)
+        .has("entries.data.4.modified")
+        .equals("entries.data.5.name", "notes.txt")
+        .equals("entries.data.5.size", 5)
+        .equals("entries.data.6.name", "vip.png");
+
+    let modified = page
+        .prop("entries.data.1.modified")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    assert!(modified > 0, "a linked folder has a modified time");
+
+    Ok(())
+}
