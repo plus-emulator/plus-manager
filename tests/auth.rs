@@ -181,6 +181,50 @@ async fn the_login_throttle_counts_per_username_and_ip(app: Application) -> lara
 }
 
 #[laravel::test]
+async fn one_ip_gets_twenty_login_tries_a_minute_over_all_usernames(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { username: "mia" }).await?;
+    create!(User::factory() { username: "noah" }).await?;
+
+    for number in 0..19 {
+        let username = format!("guess{number}");
+        app.post("/login")
+            .form([("username", username.as_str()), ("password", "wrong-password")])
+            .await
+            .assert_invalid(&["username"]);
+    }
+
+    app.post("/login")
+        .form([("username", "mia"), ("password", "password")])
+        .await
+        .assert_redirect_to("/")
+        .assert_authenticated();
+
+    app.post("/login")
+        .from("/login")
+        .form([("username", "noah"), ("password", "password")])
+        .await
+        .assert_invalid_messages(&[("username", "Too many")])
+        .assert_guest();
+
+    app.post("/login")
+        .with_ip([203, 0, 113, 7])
+        .form([("username", "noah"), ("password", "password")])
+        .await
+        .assert_redirect_to("/")
+        .assert_authenticated();
+
+    app.travel(2.minutes());
+
+    app.post("/login")
+        .form([("username", "noah"), ("password", "password")])
+        .await
+        .assert_redirect_to("/")
+        .assert_authenticated();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn logging_out_ends_the_session(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
@@ -467,4 +511,87 @@ fn all_keys() -> Vec<String> {
 fn sorted(mut keys: Vec<String>) -> Vec<String> {
     keys.sort();
     keys
+}
+
+fn app_with_reverb() -> Application {
+    app::testing::configure()
+        .with_envs([
+            ("BROADCAST_CONNECTION", "reverb"),
+            ("REVERB_APP_ID", "plus"),
+            ("REVERB_APP_KEY", "plus-key"),
+            ("REVERB_APP_SECRET", "plus-secret"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = app_with_reverb)]
+async fn the_example_broadcast_channel_is_gone(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.post("/broadcasting/auth")
+        .acting_as(&user)
+        .form([("socket_id", "1234.5678"), ("channel_name", "private-example-channel")])
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+fn script_nonce(policy: &str) -> String {
+    policy
+        .split("'nonce-")
+        .nth(1)
+        .and_then(|rest| rest.split('\'').next())
+        .filter(|nonce| !nonce.is_empty())
+        .unwrap_or_else(|| panic!("the policy `{policy}` has a script nonce"))
+        .to_owned()
+}
+
+#[laravel::test]
+async fn a_page_sends_a_content_security_policy_with_the_nonce_of_its_inline_script(app: Application) {
+    let response = app.get("/login").await;
+    response.assert_ok();
+    let policy = response
+        .header("content-security-policy")
+        .expect("the page has a content-security-policy header")
+        .to_owned();
+
+    for directive in [
+        "default-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ] {
+        assert!(policy.contains(directive), "`{policy}` has `{directive}`");
+    }
+    let nonce = script_nonce(&policy);
+    assert!(
+        policy.contains(&format!("script-src 'self' 'nonce-{nonce}'")),
+        "`{policy}` allows scripts from the app and with the nonce"
+    );
+
+    let html = response.text();
+    let theme = html
+        .find("localStorage.getItem('appearance')")
+        .expect("the theme script is inline");
+    let start = html[..theme]
+        .rfind("<script")
+        .expect("the theme script has a script tag");
+    let tag = &html[start..theme];
+    let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
+    assert!(
+        tag.contains(&format!("nonce=\"{nonce}\"")),
+        "the theme script `{tag}` carries the nonce of the header"
+    );
+
+    let next = app.get("/login").await;
+    let next_policy = next
+        .header("content-security-policy")
+        .expect("every page has a content-security-policy header");
+    assert_ne!(script_nonce(next_policy), nonce, "each response has its own nonce");
 }
