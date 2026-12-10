@@ -34,6 +34,9 @@ pub struct Rule {
     /// The host address the rule applies to, when it is not every address.
     #[serde(skip)]
     pub to: Option<String>,
+    /// The network interface the rule is limited to.
+    #[serde(skip)]
+    pub interface: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -316,13 +319,18 @@ impl Firewall {
 impl Rule {
     /// Lets everyone reach `port` over TCP.
     pub fn opens(&self, port: u16) -> bool {
-        self.allows(port, "tcp") && self.from == "Anywhere" && self.to.is_none()
+        self.allows(port, "tcp") && self.from == "Anywhere" && self.to.is_none() && self.interface.is_none()
     }
 
-    /// Blocks `port` over TCP for everyone or for a large network.
+    /// Blocks `port` over TCP for everyone or for a large network. A rule without a port, or with an app
+    /// profile whose ports the panel cannot see, may block every port.
     pub fn closes(&self, port: u16) -> bool {
         matches!(self.action.as_str(), "deny" | "reject")
-            && self.covers(port, "tcp")
+            && self.incoming_over("tcp")
+            && self
+                .port
+                .as_deref()
+                .is_none_or(|ports| names_app(ports) || port_covers(ports, port))
             && self.to.is_none()
             && (self.from == "Anywhere" || broad_source(&self.from))
     }
@@ -333,9 +341,11 @@ impl Rule {
     }
 
     fn covers(&self, port: u16, protocol: &str) -> bool {
-        !self.outgoing
-            && (self.protocol == "any" || self.protocol == protocol)
-            && self.port.as_deref().is_some_and(|ports| port_covers(ports, port))
+        self.incoming_over(protocol) && self.port.as_deref().is_some_and(|ports| port_covers(ports, port))
+    }
+
+    fn incoming_over(&self, protocol: &str) -> bool {
+        !self.outgoing && (self.protocol == "any" || self.protocol == protocol)
     }
 }
 
@@ -361,6 +371,11 @@ fn broad_source(source: &str) -> bool {
 
 fn join(words: &[String]) -> String {
     shlex::try_join(words.iter().map(String::as_str)).unwrap_or_else(|_| words.join(" "))
+}
+
+/// ufw takes an app profile, such as `OpenSSH`, where a port can go.
+fn names_app(ports: &str) -> bool {
+    !ports.chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | ':'))
 }
 
 /// `22`, `6000:6007` and `80,443` all name ports.
@@ -457,6 +472,7 @@ pub fn parse_rule(spec: &str) -> Option<Rule> {
         protected: false,
         outgoing: false,
         to: None,
+        interface: None,
     };
     let mut after_from = false;
     let mut words = words.iter().skip(1).peekable();
@@ -466,9 +482,7 @@ pub fn parse_rule(spec: &str) -> Option<Rule> {
         match word.as_str() {
             "out" => rule.outgoing = true,
             "in" | "log" | "log-all" => {}
-            "on" => {
-                words.next();
-            }
+            "on" => rule.interface = words.next().cloned(),
             "proto" => {
                 simple = false;
                 if let Some(protocol) = words.next() {
