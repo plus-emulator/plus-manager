@@ -4,10 +4,13 @@ import {
     HotelIcon,
     LayoutDashboardIcon,
     LogOutIcon,
+    MonitorIcon,
+    MoonIcon,
     PuzzleIcon,
     ScrollTextIcon,
     ServerIcon,
     ShieldCheckIcon,
+    SunIcon,
     UserCogIcon,
     UsersIcon,
     type LucideIcon,
@@ -71,7 +74,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                     <SidebarMenu>
                         <SidebarMenuItem>
                             <SidebarMenuButton size="lg" render={<Link href="/" />}>
-                                <span className="flex size-8 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
+                                <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
                                     <HotelIcon className="size-4" />
                                 </span>
                                 <span className="grid leading-tight">
@@ -157,9 +160,18 @@ function AccountMenu({ user }: { user: AuthUser }) {
                             <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
                                 Appearance
                             </DropdownMenuLabel>
-                            <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="system">Same as my device</DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="light">
+                                <SunIcon />
+                                Light
+                            </DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="dark">
+                                <MoonIcon />
+                                Dark
+                            </DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="system">
+                                <MonitorIcon />
+                                Same as my device
+                            </DropdownMenuRadioItem>
                         </DropdownMenuRadioGroup>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => router.post('/logout')}>

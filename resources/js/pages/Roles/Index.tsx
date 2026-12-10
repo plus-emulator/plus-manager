@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactElement } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FieldError } from '@/components/field-error';
+import { PendingLabel } from '@/components/pending-label';
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -49,11 +50,11 @@ export default function Index({ roles, permissions }: Props) {
                 }
             />
             {roles.length === 0 ? (
-                <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+                <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground shadow-xs">
                     There are no roles yet. Add a role to give admins access to parts of the panel.
                 </section>
             ) : (
-                <div className="rounded-xl border bg-card">
+                <div className="rounded-xl border bg-card shadow-xs">
                     <Table>
                         <TableHeader>
                             <TableRow>
@@ -76,7 +77,7 @@ export default function Index({ roles, permissions }: Props) {
                                     </TableCell>
                                     <TableCell className="text-right">
                                         {role.editable && (
-                                            <div className="flex justify-end gap-1">
+                                            <div className="-mr-2 flex justify-end gap-1">
                                                 <RoleDialog
                                                     role={role}
                                                     permissions={permissions}
@@ -182,7 +183,7 @@ function RoleForm({ role, permissions, onSaved }: FormProps) {
                 </DialogDescription>
             </DialogHeader>
 
-            <div className="grid gap-2">
+            <div className="grid content-start gap-1.5">
                 <Label htmlFor="role-name">Name</Label>
                 <Input
                     id="role-name"
@@ -210,13 +211,17 @@ function RoleForm({ role, permissions, onSaved }: FormProps) {
                         ))}
                     </fieldset>
                 ))}
-                <FieldError message={form.errors.permissions} />
+                {form.errors.permissions && <FieldError message={form.errors.permissions} />}
             </div>
 
             <DialogFooter>
                 <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
                 <Button type="submit" disabled={form.processing}>
-                    {form.processing ? 'Saving...' : role ? 'Save changes' : 'Add role'}
+                    <PendingLabel
+                        pending={form.processing}
+                        idle={role ? 'Save changes' : 'Add role'}
+                        busy="Saving..."
+                    />
                 </Button>
             </DialogFooter>
         </form>

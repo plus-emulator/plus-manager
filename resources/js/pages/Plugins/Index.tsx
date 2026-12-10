@@ -89,18 +89,18 @@ export default function Index({ plugins, available }: Props) {
                 </Alert>
             )}
             {available && plugins.length === 0 ? (
-                <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+                <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground shadow-xs">
                     There are no plugins in the plugins folder.
                 </section>
             ) : (
                 plugins.length > 0 && (
-                    <div className="rounded-xl border bg-card">
+                    <div className="rounded-xl border bg-card shadow-xs">
                         <Table>
                             <TableHeader>
                                 <TableRow>
                                     <TableHead>Plugin</TableHead>
                                     <TableHead className="hidden sm:table-cell">Version</TableHead>
-                                    <TableHead>State</TableHead>
+                                    <TableHead className="w-32">State</TableHead>
                                     <TableHead className="hidden md:table-cell">Detail</TableHead>
                                     <TableHead className="text-right">On</TableHead>
                                 </TableRow>
@@ -136,23 +136,25 @@ export default function Index({ plugins, available }: Props) {
                                             <TableCell className="hidden max-w-xs text-sm whitespace-normal text-muted-foreground md:table-cell">
                                                 {plugin.detail || '-'}
                                             </TableCell>
-                                            <TableCell className="text-right">
-                                                {canToggle ? (
-                                                    <Switch
-                                                        checked={on}
-                                                        disabled={
-                                                            !plugin.can_toggle || plugin.id === null || !available
-                                                        }
-                                                        onCheckedChange={(enabled) =>
-                                                            plugin.id !== null && toggle(plugin.id, enabled)
-                                                        }
-                                                        aria-label={`Switch ${plugin.name} ${on ? 'off' : 'on'}`}
-                                                    />
-                                                ) : (
-                                                    <span className="text-sm text-muted-foreground">
-                                                        {on ? 'On' : 'Off'}
-                                                    </span>
-                                                )}
+                                            <TableCell>
+                                                <div className="flex justify-end">
+                                                    {canToggle ? (
+                                                        <Switch
+                                                            checked={on}
+                                                            disabled={
+                                                                !plugin.can_toggle || plugin.id === null || !available
+                                                            }
+                                                            onCheckedChange={(enabled) =>
+                                                                plugin.id !== null && toggle(plugin.id, enabled)
+                                                            }
+                                                            aria-label={`Switch ${plugin.name} ${on ? 'off' : 'on'}`}
+                                                        />
+                                                    ) : (
+                                                        <span className="text-sm text-muted-foreground">
+                                                            {on ? 'On' : 'Off'}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </TableCell>
                                         </TableRow>
                                     );

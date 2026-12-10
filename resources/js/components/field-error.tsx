@@ -1,7 +1,3 @@
 export function FieldError({ message }: { message?: string }) {
-    if (!message) {
-        return null;
-    }
-
-    return <p className="text-sm text-destructive">{message}</p>;
+    return <p className="min-h-5 text-[0.8125rem] leading-5 text-destructive">{message}</p>;
 }

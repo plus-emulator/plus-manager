@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactElement } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FieldError } from '@/components/field-error';
+import { PendingLabel } from '@/components/pending-label';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -52,7 +53,7 @@ export default function Index({ admins, roles }: Props) {
                     )
                 }
             />
-            <div className="rounded-xl border bg-card">
+            <div className="rounded-xl border bg-card shadow-xs">
                 <Table>
                     <TableHeader>
                         <TableRow>
@@ -95,7 +96,7 @@ export default function Index({ admins, roles }: Props) {
                                     {manage && (
                                         <TableCell className="text-right">
                                             {canChange && (
-                                                <div className="flex justify-end gap-1">
+                                                <div className="-mr-2 flex justify-end gap-1">
                                                     <AdminDialog
                                                         admin={admin}
                                                         roles={roles}
@@ -203,8 +204,8 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                 </DialogDescription>
             </DialogHeader>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-                <div className="grid gap-2">
+            <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                <div className="grid content-start gap-1.5">
                     <Label htmlFor="admin-name">Name</Label>
                     <Input
                         id="admin-name"
@@ -215,7 +216,7 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                     />
                     <FieldError message={form.errors.name} />
                 </div>
-                <div className="grid gap-2">
+                <div className="grid content-start gap-1.5">
                     <Label htmlFor="admin-username">Username</Label>
                     <Input
                         id="admin-username"
@@ -226,7 +227,7 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                     />
                     <FieldError message={form.errors.username} />
                 </div>
-                <div className="grid gap-2">
+                <div className="grid content-start gap-1.5">
                     <Label htmlFor="admin-password">Password</Label>
                     <Input
                         id="admin-password"
@@ -238,7 +239,7 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                     />
                     <FieldError message={form.errors.password} />
                 </div>
-                <div className="grid gap-2">
+                <div className="grid content-start gap-1.5">
                     <Label htmlFor="admin-password-confirmation">Repeat password</Label>
                     <Input
                         id="admin-password-confirmation"
@@ -271,7 +272,7 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                         </span>
                     </Label>
                 )}
-                <FieldError message={form.errors.is_super_admin} />
+                {form.errors.is_super_admin && <FieldError message={form.errors.is_super_admin} />}
                 {roles.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                         There are no roles yet. Create one on the Roles page.
@@ -296,13 +297,17 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                         ))}
                     </div>
                 )}
-                <FieldError message={form.errors.roles} />
+                {form.errors.roles && <FieldError message={form.errors.roles} />}
             </fieldset>
 
             <DialogFooter>
                 <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
                 <Button type="submit" disabled={form.processing}>
-                    {form.processing ? 'Saving...' : admin ? 'Save changes' : 'Add admin'}
+                    <PendingLabel
+                        pending={form.processing}
+                        idle={admin ? 'Save changes' : 'Add admin'}
+                        busy="Saving..."
+                    />
                 </Button>
             </DialogFooter>
         </form>

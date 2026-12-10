@@ -1,5 +1,5 @@
 import { router, usePoll } from '@inertiajs/react';
-import { PlayIcon, RefreshCwIcon, RotateCwIcon, SquareIcon } from 'lucide-react';
+import { LoaderCircleIcon, PlayIcon, RefreshCwIcon, RotateCwIcon, SquareIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -49,14 +49,14 @@ export default function Show({ emulator, reloads }: Props) {
     const powerActions = can('emulator.power') && (
         <>
             <Button onClick={() => power('start')} disabled={powering !== null || emulator.service === 'running'}>
-                <PlayIcon />
-                {powering === 'start' ? 'Starting...' : 'Start'}
+                {powering === 'start' ? <Spinner /> : <PlayIcon />}
+                Start
             </Button>
             <ConfirmDialog
                 trigger={
                     <Button variant="outline" disabled={powering !== null}>
-                        <RotateCwIcon />
-                        {powering === 'restart' ? 'Restarting...' : 'Restart'}
+                        {powering === 'restart' ? <Spinner /> : <RotateCwIcon />}
+                        Restart
                     </Button>
                 }
                 title="Restart the emulator?"
@@ -67,8 +67,8 @@ export default function Show({ emulator, reloads }: Props) {
             <ConfirmDialog
                 trigger={
                     <Button variant="outline" disabled={powering !== null || emulator.service === 'stopped'}>
-                        <SquareIcon />
-                        {powering === 'stop' ? 'Stopping...' : 'Stop'}
+                        {powering === 'stop' ? <Spinner /> : <SquareIcon />}
+                        Stop
                     </Button>
                 }
                 title="Stop the emulator?"
@@ -88,29 +88,29 @@ export default function Show({ emulator, reloads }: Props) {
                 {can('emulator.reload') && (
                     <section className="grid gap-3">
                         <div className="grid gap-1">
-                            <h2 className="font-semibold">Reload data</h2>
-                            <p className="text-sm text-muted-foreground">
-                                Load changes from the database into the running hotel. Players stay connected.
+                            <h2 className="font-semibold tracking-tight">Reload data</h2>
+                            <p className="max-w-prose text-sm text-muted-foreground">
+                                {emulator.rcon
+                                    ? 'Load changes from the database into the running hotel. Players stay connected.'
+                                    : 'Reloads need the control port. It does not answer right now.'}
                             </p>
                         </div>
-                        {!emulator.rcon && (
-                            <p className="text-sm text-muted-foreground">
-                                Reloads need the control port. It does not answer right now.
-                            </p>
-                        )}
-                        <ul className="divide-y rounded-xl border bg-card">
+                        <ul className="divide-y rounded-xl border bg-card shadow-xs">
                             {reloads.map((target) => (
                                 <li key={target.key} className="flex items-center justify-between gap-4 px-4 py-2.5">
                                     <span className="text-sm font-medium">{target.label}</span>
                                     <Button
                                         variant="ghost"
                                         size="sm"
+                                        className="-mr-2"
                                         disabled={!emulator.rcon}
                                         onClick={() => reload(target.key)}
                                         aria-label={`Reload ${target.label}`}
                                     >
                                         <RefreshCwIcon
-                                            className={reloading.includes(target.key) ? 'animate-spin' : undefined}
+                                            className={
+                                                reloading.includes(target.key) ? 'motion-safe:animate-spin' : undefined
+                                            }
                                         />
                                         Reload
                                     </Button>
@@ -122,4 +122,8 @@ export default function Show({ emulator, reloads }: Props) {
             </div>
         </>
     );
+}
+
+function Spinner() {
+    return <LoaderCircleIcon className="motion-safe:animate-spin" role="status" aria-label="Working" />;
 }

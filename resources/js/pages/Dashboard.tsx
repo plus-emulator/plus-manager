@@ -31,9 +31,11 @@ export default function Dashboard({ emulator }: Props) {
                     }
                 />
             ) : (
-                <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
-                    Use the menu on the left to open the parts of the panel you have access to. Ask a super admin if you
-                    need more access.
+                <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground shadow-xs">
+                    <p className="max-w-prose">
+                        Use the menu on the left to open the parts of the panel you have access to. Ask a super admin if
+                        you need more access.
+                    </p>
                 </section>
             )}
         </>

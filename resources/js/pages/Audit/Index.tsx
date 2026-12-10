@@ -36,11 +36,11 @@ export default function Index({ entries }: Props) {
         <>
             <PageHeader title="Audit log" description="Every change made in this panel, newest first." />
             {entries.data.length === 0 ? (
-                <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+                <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground shadow-xs">
                     Nothing is logged yet.
                 </section>
             ) : (
-                <div className="rounded-xl border bg-card">
+                <div className="rounded-xl border bg-card shadow-xs">
                     <Table>
                         <TableHeader>
                             <TableRow>

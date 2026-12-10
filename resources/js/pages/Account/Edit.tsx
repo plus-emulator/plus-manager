@@ -1,6 +1,7 @@
 import { Form, usePage } from '@inertiajs/react';
 
 import { FieldError } from '@/components/field-error';
+import { PendingLabel } from '@/components/pending-label';
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,7 +21,7 @@ export default function Edit() {
             <PageHeader title="Account" description="Your own login details." />
             <div className="grid gap-6">
                 {user && (
-                    <dl className="grid max-w-xl gap-3 rounded-xl border bg-card p-6 text-sm sm:grid-cols-[10rem_1fr]">
+                    <dl className="grid max-w-xl gap-3 rounded-xl border bg-card p-6 text-sm shadow-xs sm:grid-cols-[10rem_1fr]">
                         <dt className="text-muted-foreground">Name</dt>
                         <dd className="font-medium">{user.name}</dd>
                         <dt className="text-muted-foreground">Username</dt>
@@ -33,18 +34,18 @@ export default function Edit() {
                     options={{ preserveScroll: true }}
                     resetOnSuccess
                     resetOnError
-                    className="grid max-w-xl gap-5 rounded-xl border bg-card p-6"
+                    className="grid max-w-xl gap-3 rounded-xl border bg-card p-6 shadow-xs"
                 >
                     {({ errors, processing }) => (
                         <>
-                            <div className="grid gap-1">
+                            <div className="grid gap-1 pb-2">
                                 <h2 className="font-semibold">Change password</h2>
                                 <p className="text-sm text-muted-foreground">
                                     Choose a strong password that you do not use anywhere else.
                                 </p>
                             </div>
                             {fields.map((field) => (
-                                <div key={field.name} className="grid gap-2">
+                                <div key={field.name} className="grid content-start gap-1.5">
                                     <Label htmlFor={field.name}>{field.label}</Label>
                                     <Input
                                         id={field.name}
@@ -58,7 +59,7 @@ export default function Edit() {
                             ))}
                             <div>
                                 <Button type="submit" disabled={processing}>
-                                    {processing ? 'Saving...' : 'Change password'}
+                                    <PendingLabel pending={processing} idle="Change password" busy="Saving..." />
                                 </Button>
                             </div>
                         </>

@@ -27,24 +27,24 @@ export function StatusDot({ className }: { className: string }) {
 
 export function EmulatorStatusPanel({ emulator, actions }: { emulator: EmulatorStatus; actions?: ReactNode }) {
     const service = services[emulator.service];
+    // The control port can lag behind a start, so this case swaps the summary instead of adding a line.
+    const summary =
+        emulator.service === 'running' && !emulator.rcon
+            ? 'The emulator is on, but its control port does not answer yet.'
+            : service.summary;
 
     return (
         <section
             aria-label="Emulator status"
-            className="overflow-hidden rounded-xl border bg-card text-card-foreground"
+            className="overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xs"
         >
             <div className="flex flex-wrap items-start justify-between gap-4 px-6 py-5">
                 <div className="grid gap-1">
                     <p className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
-                        <span className="relative flex size-2.5">
-                            {emulator.service === 'running' && (
-                                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-50 motion-reduce:hidden" />
-                            )}
-                            <StatusDot className={cn('size-2.5', service.dot)} />
-                        </span>
+                        <StatusDot className={cn('size-2.5', service.dot)} />
                         {service.label}
                     </p>
-                    <p className="text-sm text-muted-foreground">{service.summary}</p>
+                    <p className="text-sm text-muted-foreground">{summary}</p>
                 </div>
                 {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
             </div>
@@ -64,12 +64,6 @@ export function EmulatorStatusPanel({ emulator, actions }: { emulator: EmulatorS
                     </dd>
                 </div>
             </dl>
-            {emulator.service === 'running' && !emulator.rcon && (
-                <p className="border-t bg-muted/50 px-6 py-3 text-sm text-muted-foreground">
-                    The emulator runs, but its control port does not answer. Reloads and plugin changes do not work
-                    until it answers. It can take a moment after a start.
-                </p>
-            )}
         </section>
     );
 }
