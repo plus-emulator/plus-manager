@@ -11,6 +11,7 @@ use crate::config::emulator::RconConfig;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_REPLY_BYTES: u64 = 64 * 1024;
 const PLUGINS_COMMAND: &str = "plugins";
 
@@ -352,8 +353,19 @@ async fn exchange(config: &RconConfig, command: &str, parameters: &[&str]) -> Re
 
     let mut stream = connect(config).await?;
     let unreachable = |error: std::io::Error| RconError::Unreachable(error.to_string());
-    stream.write_all(&payload).await.map_err(unreachable)?;
-    stream.shutdown().await.map_err(unreachable)?;
+    let send = async {
+        stream.write_all(&payload).await?;
+        stream.shutdown().await
+    };
+    match tokio::time::timeout(WRITE_TIMEOUT, send).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return Err(unreachable(error)),
+        Err(_) => {
+            return Err(RconError::Unreachable(
+                "the command could not be sent in time".to_owned(),
+            ));
+        }
+    }
 
     let mut reply = Vec::new();
     match tokio::time::timeout(
