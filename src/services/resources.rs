@@ -4,17 +4,59 @@ use serde::Serialize;
 
 #[derive(Debug, Serialize)]
 pub struct Resources {
+    pub host: Host,
+    pub cpu: Cpu,
     pub load: [f64; 3],
-    pub cpus: usize,
     pub memory: Memory,
     pub uptime: u64,
     pub disks: Vec<Disk>,
+    pub network: Network,
+    pub processes: Processes,
+    pub connections: usize,
 }
 
 #[derive(Debug, Default, Serialize)]
+pub struct Host {
+    pub name: String,
+    pub os: Option<String>,
+    pub kernel: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Cpu {
+    pub model: Option<String>,
+    pub cores: usize,
+    pub usage: f64,
+    pub per_core: Vec<f64>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Memory {
     pub total: u64,
     pub available: u64,
+    pub cached: u64,
+    pub swap_total: u64,
+    pub swap_free: u64,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Network {
+    pub received: u64,
+    pub sent: u64,
+    pub receive_rate: u64,
+    pub send_rate: u64,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Processes {
+    pub running: u64,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct CpuTimes {
+    busy: u64,
+    total: u64,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -35,8 +77,15 @@ impl Resources {
         );
 
         Self {
+            host: Host::default(),
+            cpu: Cpu {
+                cores: std::thread::available_parallelism().map_or(1, usize::from),
+                ..Cpu::default()
+            },
+            network: Network::default(),
+            processes: Processes::default(),
+            connections: 0,
             load: loadavg.map(|text| parse_load(&text)).unwrap_or_default(),
-            cpus: std::thread::available_parallelism().map_or(1, usize::from),
             memory: meminfo.map(|text| parse_memory(&text)).unwrap_or_default(),
             uptime: uptime
                 .ok()
@@ -93,6 +142,7 @@ fn parse_memory(text: &str) -> Memory {
     Memory {
         total: kilobytes("MemTotal:"),
         available: kilobytes("MemAvailable:"),
+        ..Memory::default()
     }
 }
 
@@ -114,4 +164,32 @@ fn parse_df(output: &str) -> Vec<Disk> {
             })
         })
         .collect()
+}
+
+fn cpu_times(_stat: &str) -> Vec<CpuTimes> {
+    Vec::new()
+}
+
+fn cpu_usage(_before: CpuTimes, _after: CpuTimes) -> f64 {
+    0.0
+}
+
+fn cpu_model(_cpuinfo: &str) -> Option<String> {
+    None
+}
+
+fn network_totals(_dev: &str) -> (u64, u64) {
+    (0, 0)
+}
+
+fn established(_tcp: &str) -> usize {
+    0
+}
+
+fn os_name(_os_release: &str) -> Option<String> {
+    None
+}
+
+fn parse_processes(_loadavg: &str) -> Processes {
+    Processes::default()
 }
