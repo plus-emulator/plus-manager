@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactElement } from 'react';
 
 import {
     AlertDialog,
@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/alert-dialog';
 
 type Props = {
-    trigger: ReactNode;
+    trigger: ReactElement;
     title: string;
     description: string;
     confirmLabel: string;
@@ -21,9 +21,11 @@ type Props = {
 };
 
 export function ConfirmDialog({ trigger, title, description, confirmLabel, onConfirm }: Props) {
+    const [open, setOpen] = useState(false);
+
     return (
-        <AlertDialog>
-            <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
+        <AlertDialog open={open} onOpenChange={setOpen}>
+            <AlertDialogTrigger render={trigger} />
             <AlertDialogContent>
                 <AlertDialogHeader>
                     <AlertDialogTitle>{title}</AlertDialogTitle>
@@ -31,7 +33,13 @@ export function ConfirmDialog({ trigger, title, description, confirmLabel, onCon
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction variant="destructive" onClick={onConfirm}>
+                    <AlertDialogAction
+                        variant="destructive"
+                        onClick={() => {
+                            setOpen(false);
+                            onConfirm();
+                        }}
+                    >
                         {confirmLabel}
                     </AlertDialogAction>
                 </AlertDialogFooter>

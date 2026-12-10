@@ -30,8 +30,8 @@ export default function Error({ error }: Props) {
                     <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
                     <p className="text-sm text-muted-foreground">{error.message}</p>
                     <div>
-                        <Button asChild variant="outline">
-                            <Link href="/">Go to the dashboard</Link>
+                        <Button variant="outline" nativeButton={false} render={<Link href="/" />}>
+                            Go to the dashboard
                         </Button>
                     </div>
                 </div>

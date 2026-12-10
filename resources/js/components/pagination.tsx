@@ -29,18 +29,13 @@ export function Pagination<T>({ paginator, noun }: { paginator: Paginated<T>; no
                         ) : (
                             <Button
                                 key={link.url}
-                                asChild
                                 size="icon"
                                 variant={link.active ? 'secondary' : 'ghost'}
                                 className="tabular-nums"
+                                nativeButton={false}
+                                render={<Link href={link.url} aria-current={link.active ? 'page' : undefined} />}
                             >
-                                <Link
-                                    href={link.url}
-
-                                    aria-current={link.active ? 'page' : undefined}
-                                >
-                                    {link.label}
-                                </Link>
+                                {link.label}
                             </Button>
                         ),
                     )}
@@ -63,10 +58,8 @@ function PageButton({ href, label, children }: { href: string | null; label: str
     }
 
     return (
-        <Button asChild size="icon" variant="ghost">
-            <Link href={href} aria-label={label}>
-                {children}
-            </Link>
+        <Button size="icon" variant="ghost" nativeButton={false} render={<Link href={href} aria-label={label} />}>
+            {children}
         </Button>
     );
 }

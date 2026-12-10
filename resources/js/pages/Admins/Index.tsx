@@ -1,6 +1,6 @@
 import { router, useForm, usePage } from '@inertiajs/react';
 import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent, type ReactElement } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FieldError } from '@/components/field-error';
@@ -145,14 +145,14 @@ export default function Index({ admins, roles }: Props) {
     );
 }
 
-type DialogProps = { admin?: Admin; roles: RoleOption[]; viewerIsSuperAdmin: boolean; trigger: ReactNode };
+type DialogProps = { admin?: Admin; roles: RoleOption[]; viewerIsSuperAdmin: boolean; trigger: ReactElement };
 
 function AdminDialog({ admin, roles, viewerIsSuperAdmin, trigger }: DialogProps) {
     const [open, setOpen] = useState(false);
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>{trigger}</DialogTrigger>
+            <DialogTrigger render={trigger} />
             <DialogContent className="sm:max-w-lg">
                 <AdminForm
                     admin={admin}
@@ -300,11 +300,7 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
             </fieldset>
 
             <DialogFooter>
-                <DialogClose asChild>
-                    <Button type="button" variant="outline">
-                        Cancel
-                    </Button>
-                </DialogClose>
+                <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
                 <Button type="submit" disabled={form.processing}>
                     {form.processing ? 'Saving...' : admin ? 'Save changes' : 'Add admin'}
                 </Button>

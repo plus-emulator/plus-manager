@@ -1,6 +1,6 @@
 import { router, useForm } from '@inertiajs/react';
 import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent, type ReactElement } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FieldError } from '@/components/field-error';
@@ -120,14 +120,14 @@ export default function Index({ roles, permissions }: Props) {
     );
 }
 
-type DialogProps = { role?: Role; permissions: PermissionOption[]; trigger: ReactNode };
+type DialogProps = { role?: Role; permissions: PermissionOption[]; trigger: ReactElement };
 
 function RoleDialog({ role, permissions, trigger }: DialogProps) {
     const [open, setOpen] = useState(false);
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>{trigger}</DialogTrigger>
+            <DialogTrigger render={trigger} />
             <DialogContent className="sm:max-w-lg">
                 <RoleForm role={role} permissions={permissions} onSaved={() => setOpen(false)} />
             </DialogContent>
@@ -214,11 +214,7 @@ function RoleForm({ role, permissions, onSaved }: FormProps) {
             </div>
 
             <DialogFooter>
-                <DialogClose asChild>
-                    <Button type="button" variant="outline">
-                        Cancel
-                    </Button>
-                </DialogClose>
+                <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
                 <Button type="submit" disabled={form.processing}>
                     {form.processing ? 'Saving...' : role ? 'Save changes' : 'Add role'}
                 </Button>

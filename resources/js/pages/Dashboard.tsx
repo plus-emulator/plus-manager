@@ -25,8 +25,8 @@ export default function Dashboard({ emulator }: Props) {
                 <EmulatorStatusPanel
                     emulator={emulator}
                     actions={
-                        <Button asChild variant="outline">
-                            <Link href="/emulator">Open emulator</Link>
+                        <Button variant="outline" nativeButton={false} render={<Link href="/emulator" />}>
+                            Open emulator
                         </Button>
                     }
                 />

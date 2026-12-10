@@ -70,18 +70,16 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 <SidebarHeader>
                     <SidebarMenu>
                         <SidebarMenuItem>
-                            <SidebarMenuButton size="lg" asChild>
-                                <Link href="/">
-                                    <span className="flex size-8 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
-                                        <HotelIcon className="size-4" />
+                            <SidebarMenuButton size="lg" render={<Link href="/" />}>
+                                <span className="flex size-8 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
+                                    <HotelIcon className="size-4" />
+                                </span>
+                                <span className="grid leading-tight">
+                                    <span className="truncate font-semibold">{props.name}</span>
+                                    <span className="truncate text-xs text-sidebar-foreground/70">
+                                        Hotel control panel
                                     </span>
-                                    <span className="grid leading-tight">
-                                        <span className="truncate font-semibold">{props.name}</span>
-                                        <span className="truncate text-xs text-sidebar-foreground/70">
-                                            Hotel control panel
-                                        </span>
-                                    </span>
-                                </Link>
+                                </span>
                             </SidebarMenuButton>
                         </SidebarMenuItem>
                     </SidebarMenu>
@@ -93,14 +91,12 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                                 {items.map((item) => (
                                     <SidebarMenuItem key={item.href}>
                                         <SidebarMenuButton
-                                            asChild
                                             isActive={isCurrent(url, item.href)}
                                             tooltip={item.title}
+                                            render={<Link href={item.href} prefetch />}
                                         >
-                                            <Link href={item.href} prefetch>
-                                                <item.icon />
-                                                <span>{item.title}</span>
-                                            </Link>
+                                            <item.icon />
+                                            <span>{item.title}</span>
                                         </SidebarMenuButton>
                                     </SidebarMenuItem>
                                 ))}
@@ -136,43 +132,37 @@ function AccountMenu({ user }: { user: AuthUser }) {
         <SidebarMenu>
             <SidebarMenuItem>
                 <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
-                            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-accent text-xs font-semibold text-sidebar-accent-foreground">
-                                {initials(user.name)}
-                            </span>
-                            <span className="grid flex-1 leading-tight">
-                                <span className="truncate font-medium">{user.name}</span>
-                                <span className="truncate text-xs text-sidebar-foreground/70">{user.username}</span>
-                            </span>
-                            <ChevronsUpDownIcon className="ml-auto" />
-                        </SidebarMenuButton>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                        side="top"
-                        align="start"
-                        className="w-(--radix-dropdown-menu-trigger-width) min-w-56"
+                    <DropdownMenuTrigger
+                        render={<SidebarMenuButton size="lg" className="data-popup-open:bg-sidebar-accent" />}
                     >
-                        <DropdownMenuItem asChild>
-                            <Link href="/account">
-                                <UserCogIcon />
-                                Account
-                            </Link>
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-accent text-xs font-semibold text-sidebar-accent-foreground">
+                            {initials(user.name)}
+                        </span>
+                        <span className="grid flex-1 leading-tight">
+                            <span className="truncate font-medium">{user.name}</span>
+                            <span className="truncate text-xs text-sidebar-foreground/70">{user.username}</span>
+                        </span>
+                        <ChevronsUpDownIcon className="ml-auto" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="top" align="start" className="w-(--anchor-width) min-w-56">
+                        <DropdownMenuItem render={<Link href="/account" />}>
+                            <UserCogIcon />
+                            Account
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
-                        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                            Appearance
-                        </DropdownMenuLabel>
                         <DropdownMenuRadioGroup
                             value={appearance}
                             onValueChange={(value) => setAppearance(value as Appearance)}
                         >
+                            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                                Appearance
+                            </DropdownMenuLabel>
                             <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
                             <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
                             <DropdownMenuRadioItem value="system">Same as my device</DropdownMenuRadioItem>
                         </DropdownMenuRadioGroup>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onSelect={() => router.post('/logout')}>
+                        <DropdownMenuItem onClick={() => router.post('/logout')}>
                             <LogOutIcon />
                             Log out
                         </DropdownMenuItem>
