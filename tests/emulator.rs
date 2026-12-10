@@ -1,6 +1,7 @@
 use std::io;
 
 use app::config::emulator::EmulatorConfig;
+use app::config::server::ServicesConfig;
 use app::models::{Role, User};
 use app::services::rcon::Rcon;
 use app::services::system::ServiceManager;
@@ -382,10 +383,15 @@ async fn a_reload_without_an_answer_flashes_the_error_and_writes_no_audit_row(ap
 }
 
 fn control_command(app: &Application) {
-    app.swap(ServiceManager::new(EmulatorConfig {
-        service: "plusemu".to_owned(),
-        control_command: Some("sudo /opt/hotel/emulator-ctl".to_owned()),
-    }));
+    app.swap(ServiceManager::new(
+        ServicesConfig {
+            control_command: Some("sudo /opt/hotel/emulator-ctl".to_owned()),
+            services: String::new(),
+        },
+        EmulatorConfig {
+            service: "plusemu".to_owned(),
+        },
+    ));
 }
 
 #[laravel::test]

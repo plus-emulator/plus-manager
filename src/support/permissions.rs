@@ -25,6 +25,24 @@ pub enum Permission {
     RolesManage,
     #[serde(rename = "audit.view")]
     AuditView,
+    #[serde(rename = "server.view")]
+    ServerView,
+    #[serde(rename = "services.power")]
+    ServicesPower,
+    #[serde(rename = "services.logs")]
+    ServicesLogs,
+    #[serde(rename = "webserver.view")]
+    WebServerView,
+    #[serde(rename = "webserver.manage")]
+    WebServerManage,
+    #[serde(rename = "firewall.view")]
+    FirewallView,
+    #[serde(rename = "firewall.manage")]
+    FirewallManage,
+    #[serde(rename = "assets.view")]
+    AssetsView,
+    #[serde(rename = "assets.manage")]
+    AssetsManage,
 }
 
 pub struct PermissionInfo {
@@ -35,7 +53,7 @@ pub struct PermissionInfo {
 }
 
 impl Permission {
-    pub const ALL: [PermissionInfo; 9] = [
+    pub const ALL: [PermissionInfo; 18] = [
         PermissionInfo {
             permission: Self::EmulatorView,
             key: "emulator.view",
@@ -89,6 +107,60 @@ impl Permission {
             key: "audit.view",
             group: "Audit",
             label: "See the audit log",
+        },
+        PermissionInfo {
+            permission: Self::ServerView,
+            key: "server.view",
+            group: "Server",
+            label: "See the server resources and services",
+        },
+        PermissionInfo {
+            permission: Self::ServicesPower,
+            key: "services.power",
+            group: "Server",
+            label: "Start, stop and restart hotel services",
+        },
+        PermissionInfo {
+            permission: Self::ServicesLogs,
+            key: "services.logs",
+            group: "Server",
+            label: "Read service logs",
+        },
+        PermissionInfo {
+            permission: Self::WebServerView,
+            key: "webserver.view",
+            group: "Web server",
+            label: "See the web server sites and config",
+        },
+        PermissionInfo {
+            permission: Self::WebServerManage,
+            key: "webserver.manage",
+            group: "Web server",
+            label: "Change the web server config",
+        },
+        PermissionInfo {
+            permission: Self::FirewallView,
+            key: "firewall.view",
+            group: "Firewall",
+            label: "See the firewall rules",
+        },
+        PermissionInfo {
+            permission: Self::FirewallManage,
+            key: "firewall.manage",
+            group: "Firewall",
+            label: "Change the firewall rules and switch it on and off",
+        },
+        PermissionInfo {
+            permission: Self::AssetsView,
+            key: "assets.view",
+            group: "Assets",
+            label: "Browse the hotel assets",
+        },
+        PermissionInfo {
+            permission: Self::AssetsManage,
+            key: "assets.manage",
+            group: "Assets",
+            label: "Upload and delete hotel assets",
         },
     ];
 

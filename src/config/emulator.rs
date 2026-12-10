@@ -26,6 +26,4 @@ impl fmt::Debug for RconConfig {
 pub struct EmulatorConfig {
     #[env("EMULATOR_SERVICE", default = "plusemu")]
     pub service: String,
-    #[env("EMULATOR_CONTROL_COMMAND")]
-    pub control_command: Option<String>,
 }

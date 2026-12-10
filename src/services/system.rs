@@ -6,6 +6,7 @@ use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 
 use crate::config::emulator::EmulatorConfig;
+use crate::config::server::ServicesConfig;
 use crate::services::rcon::Rcon;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -55,21 +56,28 @@ pub struct ServiceError(pub String);
 /// Controls the emulator through `laravel::process`, so tests fake it with `process::fake()`.
 /// A host without a systemd unit sets a control command that takes `status`, `start`, `stop` or `restart`.
 pub struct ServiceManager {
+    services: ServicesConfig,
     config: EmulatorConfig,
 }
 
 #[singleton]
-async fn service_manager(config: Section<EmulatorConfig>) -> laravel::Result<ServiceManager> {
-    Ok(ServiceManager::new(EmulatorConfig::clone(&config)))
+async fn service_manager(
+    services: Section<ServicesConfig>,
+    config: Section<EmulatorConfig>,
+) -> laravel::Result<ServiceManager> {
+    Ok(ServiceManager::new(
+        ServicesConfig::clone(&services),
+        EmulatorConfig::clone(&config),
+    ))
 }
 
 impl ServiceManager {
-    pub fn new(config: EmulatorConfig) -> Self {
-        Self { config }
+    pub fn new(services: ServicesConfig, config: EmulatorConfig) -> Self {
+        Self { services, config }
     }
 
     fn control_command(&self) -> Option<Vec<&str>> {
-        let command: Vec<&str> = self.config.control_command.as_deref()?.split_whitespace().collect();
+        let command: Vec<&str> = self.services.control_command.as_deref()?.split_whitespace().collect();
 
         (!command.is_empty()).then_some(command)
     }

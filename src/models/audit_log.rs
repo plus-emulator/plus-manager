@@ -34,6 +34,19 @@ pub enum AuditAction {
     RolesCreate,
     RolesUpdate,
     RolesDelete,
+    ServiceStart,
+    ServiceStop,
+    ServiceRestart,
+    WebServerUpdate,
+    WebServerSiteCreate,
+    WebServerSiteDelete,
+    WebServerRestore,
+    FirewallEnable,
+    FirewallDisable,
+    FirewallRuleCreate,
+    FirewallRuleDelete,
+    AssetUpload,
+    AssetDelete,
 }
 
 impl AuditAction {
@@ -54,6 +67,19 @@ impl AuditAction {
             Self::RolesCreate => "roles.create",
             Self::RolesUpdate => "roles.update",
             Self::RolesDelete => "roles.delete",
+            Self::ServiceStart => "service.start",
+            Self::ServiceStop => "service.stop",
+            Self::ServiceRestart => "service.restart",
+            Self::WebServerUpdate => "webserver.update",
+            Self::WebServerSiteCreate => "webserver.site_create",
+            Self::WebServerSiteDelete => "webserver.site_delete",
+            Self::WebServerRestore => "webserver.restore",
+            Self::FirewallEnable => "firewall.enable",
+            Self::FirewallDisable => "firewall.disable",
+            Self::FirewallRuleCreate => "firewall.rule_create",
+            Self::FirewallRuleDelete => "firewall.rule_delete",
+            Self::AssetUpload => "asset.upload",
+            Self::AssetDelete => "asset.delete",
         }
     }
 }
