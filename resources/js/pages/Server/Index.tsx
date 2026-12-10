@@ -134,29 +134,31 @@ export default function Index({ services, resources }: Props) {
                                                                     confirmLabel="Restart"
                                                                     onConfirm={() => power(service, 'restart')}
                                                                 />
-                                                                <ConfirmDialog
-                                                                    trigger={
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            disabled={
-                                                                                busy !== null ||
-                                                                                service.state === 'stopped'
-                                                                            }
-                                                                        >
-                                                                            {working === 'stop' ? (
-                                                                                <Spinner />
-                                                                            ) : (
-                                                                                <SquareIcon />
-                                                                            )}
-                                                                            Stop
-                                                                        </Button>
-                                                                    }
-                                                                    title={`Stop ${service.label}?`}
-                                                                    description={`Everything that needs ${service.label} stops working until you start it again.`}
-                                                                    confirmLabel="Stop"
-                                                                    onConfirm={() => power(service, 'stop')}
-                                                                />
+                                                                {service.can_stop && (
+                                                                    <ConfirmDialog
+                                                                        trigger={
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                disabled={
+                                                                                    busy !== null ||
+                                                                                    service.state === 'stopped'
+                                                                                }
+                                                                            >
+                                                                                {working === 'stop' ? (
+                                                                                    <Spinner />
+                                                                                ) : (
+                                                                                    <SquareIcon />
+                                                                                )}
+                                                                                Stop
+                                                                            </Button>
+                                                                        }
+                                                                        title={`Stop ${service.label}?`}
+                                                                        description={`Everything that needs ${service.label} stops working until you start it again.`}
+                                                                        confirmLabel="Stop"
+                                                                        onConfirm={() => power(service, 'stop')}
+                                                                    />
+                                                                )}
                                                             </>
                                                         )}
                                                         {can('services.logs') && (

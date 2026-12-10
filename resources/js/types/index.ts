@@ -35,7 +35,7 @@ export type ReloadTarget = { key: string; label: string };
 
 export type ServiceState = EmulatorStatus['service'];
 
-export type HotelService = { name: string; label: string; state: ServiceState };
+export type HotelService = { name: string; label: string; state: ServiceState; can_stop: boolean };
 
 export type Resources = {
     host: { name: string; os: string | null; kernel: string };

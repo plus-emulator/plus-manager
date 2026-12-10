@@ -1,5 +1,5 @@
 use laravel::prelude::*;
-use laravel::validation::ValidRequest;
+use laravel::validation::{ValidRequest, invalid};
 
 use crate::models::{AuditAction, AuditLog, User};
 use crate::services::system::{PowerAction, ServiceManager};
@@ -19,6 +19,12 @@ pub async fn store(
     let Some(service) = manager.find(&name) else {
         laravel::abort!(404);
     };
+    if input.action == PowerAction::Stop && !service.can_stop {
+        invalid!(action => format!(
+            "{} cannot be stopped from the panel, because the panel needs it. Restart it instead.",
+            service.label
+        ));
+    }
 
     if let Err(error) = manager.run(&service.name, input.action).await {
         return Ok(Redirect::back().with("error", error.to_string()));

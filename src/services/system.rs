@@ -55,6 +55,9 @@ impl EmulatorStatus {
 pub struct Service {
     pub name: String,
     pub label: String,
+    /// False when the panel needs the service, so it may only be started and restarted.
+    #[serde(skip)]
+    pub can_stop: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -87,9 +90,11 @@ impl ServiceManager {
             .map(|command| command.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
             .filter(|command| !command.is_empty());
 
+        let keep_running: Vec<&str> = services.keep_running.split(',').map(str::trim).collect();
+
         Self {
+            services: parse_services(&services.services, &keep_running),
             control_command,
-            services: parse_services(&services.services),
             emulator: emulator.service,
         }
     }
@@ -201,7 +206,7 @@ fn failure(error_output: &str, fallback: String) -> String {
     if output.is_empty() { fallback } else { output.to_owned() }
 }
 
-fn parse_services(list: &str) -> Vec<Service> {
+fn parse_services(list: &str, keep_running: &[&str]) -> Vec<Service> {
     list.split(',')
         .filter_map(|pair| {
             let (name, label) = pair.split_once('=')?;
@@ -216,6 +221,7 @@ fn parse_services(list: &str) -> Vec<Service> {
             valid.then(|| Service {
                 name: name.to_owned(),
                 label: label.to_owned(),
+                can_stop: !keep_running.contains(&name),
             })
         })
         .collect()
