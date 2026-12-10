@@ -1,18 +1,206 @@
-use laravel::inertia::Page;
+use std::collections::BTreeSet;
+
+use laravel::db;
+use laravel::hash::Password;
+use laravel::inertia::{self, Page, props};
+use laravel::model::create;
 use laravel::prelude::*;
+use laravel::validation::{ValidRequest, invalid};
+use serde::Serialize;
 
-pub async fn index() -> laravel::Result<Page> {
-    laravel::abort!(501)
+use crate::models::{AdminPolicy, AuditAction, AuditLog, Role, User};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct NewAdmin {
+    #[validate(required, max_length(255))]
+    name: String,
+    #[transform(lowercase)]
+    #[validate(required, max_length(255), unique(User::username))]
+    username: String,
+    #[validate(required, password(min = 12), confirmed)]
+    password: Password,
+    #[serde(default)]
+    is_super_admin: bool,
+    #[serde(default)]
+    #[validate(bail, max_items(100), each(exists(Role::id)))]
+    roles: Vec<u64>,
 }
 
-pub async fn store() -> laravel::Result<Redirect> {
-    laravel::abort!(501)
+#[laravel::input]
+#[validate(authenticated)]
+pub struct EditAdmin {
+    #[validate(required, max_length(255))]
+    name: String,
+    #[transform(lowercase)]
+    #[validate(required, max_length(255), unique(User::username, ignore = route("user")))]
+    username: String,
+    #[validate(password(min = 12), confirmed)]
+    password: Option<Password>,
+    #[serde(default)]
+    is_super_admin: bool,
+    #[serde(default)]
+    #[validate(bail, max_items(100), each(exists(Role::id)))]
+    roles: Vec<u64>,
 }
 
-pub async fn update() -> laravel::Result<Redirect> {
-    laravel::abort!(501)
+#[derive(Serialize)]
+struct Admin {
+    id: u64,
+    name: String,
+    username: String,
+    is_super_admin: bool,
+    roles: Vec<RoleName>,
 }
 
-pub async fn destroy() -> laravel::Result<Redirect> {
-    laravel::abort!(501)
+#[derive(Serialize)]
+struct RoleName {
+    id: u64,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct RoleOption {
+    id: u64,
+    name: String,
+    assignable: bool,
+}
+
+pub async fn index(Authenticated(actor): Authenticated<User>) -> laravel::Result<Page> {
+    let permissions = actor.permissions().await?;
+
+    let admins: Vec<Admin> = User::query()
+        .with(User::roles)
+        .order_by(User::username)
+        .get()
+        .await?
+        .into_iter()
+        .map(|user| Admin {
+            id: user.id,
+            name: user.name,
+            username: user.username,
+            is_super_admin: user.is_super_admin,
+            roles: user
+                .roles
+                .iter()
+                .map(|role| RoleName {
+                    id: role.id,
+                    name: role.name.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+
+    let roles = Role::query().order_by(Role::name).get().await?;
+    let ids: Vec<u64> = roles.iter().map(|role| role.id).collect();
+    let role_permissions = Role::permissions_of(&ids).await?;
+    let roles: Vec<RoleOption> = roles
+        .into_iter()
+        .map(|role| RoleOption {
+            assignable: AdminPolicy::can_assign(&permissions, &role_permissions[&role.id]),
+            id: role.id,
+            name: role.name,
+        })
+        .collect();
+
+    Ok(inertia::render("Admins/Index", props! { admins, roles }))
+}
+
+pub async fn store(
+    Authenticated(actor): Authenticated<User>,
+    input: ValidRequest<NewAdmin>,
+) -> laravel::Result<Redirect> {
+    let roles: BTreeSet<u64> = input.roles.iter().copied().collect();
+
+    if !AdminPolicy::can_create(&actor, input.is_super_admin)
+        || !AdminPolicy::can_change_roles(&actor.permissions().await?, &BTreeSet::new(), &roles).await?
+    {
+        laravel::abort!(403);
+    }
+
+    let admin = db::transaction(async |_| {
+        let admin = create!(User {
+            name: &input.name,
+            username: &input.username,
+            password: &input.password,
+            is_super_admin: input.is_super_admin,
+        })
+        .await?;
+        admin.roles().attach(&input.roles).await?;
+
+        Ok(admin)
+    })
+    .await?;
+
+    AuditLog::record(
+        &actor,
+        AuditAction::AdminsCreate,
+        Some(&admin.username),
+        input.request().ip(),
+    )
+    .await?;
+
+    Ok(Redirect::back().with("status", "The admin is created."))
+}
+
+pub async fn update(
+    Authenticated(actor): Authenticated<User>,
+    mut admin: User,
+    input: ValidRequest<EditAdmin>,
+) -> laravel::Result<Redirect> {
+    let before: BTreeSet<u64> = admin.roles().get().await?.iter().map(|role| role.id).collect();
+    let after: BTreeSet<u64> = input.roles.iter().copied().collect();
+
+    if !AdminPolicy::can_update(&actor, &admin, input.is_super_admin)
+        || !AdminPolicy::can_change_roles(&actor.permissions().await?, &before, &after).await?
+    {
+        laravel::abort!(403);
+    }
+
+    if !input.is_super_admin && admin.is_last_super_admin().await? {
+        invalid!(is_super_admin => "The last super admin must stay a super admin.");
+    }
+
+    db::transaction(async |_| {
+        let mut update = admin
+            .update()
+            .name(&input.name)
+            .username(&input.username)
+            .is_super_admin(input.is_super_admin);
+        if let Some(password) = &input.password {
+            update = update.password(password);
+        }
+        update.await?;
+        admin.roles().sync(&input.roles).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    AuditLog::record(
+        &actor,
+        AuditAction::AdminsUpdate,
+        Some(&admin.username),
+        input.request().ip(),
+    )
+    .await?;
+
+    Ok(Redirect::back().with("status", "The admin is saved."))
+}
+
+pub async fn destroy(
+    Authenticated(actor): Authenticated<User>,
+    admin: User,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    if !AdminPolicy::can_delete(&actor, &admin) {
+        laravel::abort!(403);
+    }
+
+    let username = admin.username.clone();
+    admin.delete().await?;
+
+    AuditLog::record(&actor, AuditAction::AdminsDelete, Some(&username), request.ip()).await?;
+
+    Ok(Redirect::back().with("status", "The admin is deleted."))
 }

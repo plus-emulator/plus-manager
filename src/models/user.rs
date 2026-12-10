@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::db::{self, col};
 use laravel::hash::PasswordHash;
@@ -79,6 +81,18 @@ pub struct AdminPolicy;
 impl AdminPolicy {
     pub fn can_assign(actor: &Permissions, role: &Permissions) -> bool {
         role.is_subset(actor)
+    }
+
+    /// Keeping a role the actor cannot assign is allowed, so only added and removed roles count.
+    pub async fn can_change_roles(
+        actor: &Permissions,
+        before: &BTreeSet<u64>,
+        after: &BTreeSet<u64>,
+    ) -> laravel::Result<bool> {
+        let changed: Vec<u64> = before.symmetric_difference(after).copied().collect();
+        let roles = Role::permissions_of(&changed).await?;
+
+        Ok(roles.values().all(|role| Self::can_assign(actor, role)))
     }
 
     pub fn can_create(actor: &User, is_super_admin: bool) -> bool {
