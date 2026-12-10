@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use app::config::server::WebServerConfig;
 use app::models::{Role, User};
-use app::services::nginx::WebServer;
+use app::services::nginx::{WebServer, WebServerError};
 use app::support::permissions::Permission;
 use laravel::process;
 use laravel::testing::prelude::*;
@@ -500,6 +500,37 @@ async fn changes_need_the_manage_permission(app: Application) -> laravel::Result
 
     assert_eq!(site.read(), CONFIG);
     processes.assert_nothing_ran();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn adding_a_site_checks_the_domain_under_the_lock(app: Application) -> laravel::Result<()> {
+    let site = web_server(&app, Some("nginxctl"));
+    let processes = process::fake();
+    let server = WebServer::new(WebServerConfig {
+        config: Some(path(&site.config)),
+        control_command: Some("nginxctl".to_owned()),
+        site_listen: "127.0.0.1:8081".to_owned(),
+        backups: path(&site.backups),
+    });
+
+    let result = server.add_site("old.example.com", 8200).await;
+    assert!(matches!(result, Err(WebServerError::Exists)), "got {result:?}");
+    assert_eq!(site.read(), CONFIG);
+    processes.assert_nothing_ran();
+
+    let (first, second) = tokio::join!(
+        server.add_site("new.example.com", 8200),
+        server.add_site("new.example.com", 8201),
+    );
+    assert_eq!(
+        usize::from(first.is_ok()) + usize::from(second.is_ok()),
+        1,
+        "only one of two adds at once goes through"
+    );
+    assert!(matches!(first.err().or(second.err()), Some(WebServerError::Exists)));
+    assert_eq!(site.read().matches("server_name new.example.com;").count(), 1);
 
     Ok(())
 }
