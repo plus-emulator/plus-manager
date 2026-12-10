@@ -52,7 +52,8 @@ impl EmulatorStatus {
 #[error("{0}")]
 pub struct ServiceError(pub String);
 
-/// Controls the emulator's systemd unit through `laravel::process`, so tests fake it with `process::fake()`.
+/// Controls the emulator through `laravel::process`, so tests fake it with `process::fake()`.
+/// A host without a systemd unit sets a control command that takes `status`, `start`, `stop` or `restart`.
 pub struct ServiceManager {
     config: EmulatorConfig,
 }
@@ -67,18 +68,37 @@ impl ServiceManager {
         Self { config }
     }
 
-    pub fn unit(&self) -> &str {
-        &self.config.service
+    fn control_command(&self) -> Option<Vec<&str>> {
+        let command: Vec<&str> = self.config.control_command.as_deref()?.split_whitespace().collect();
+
+        (!command.is_empty()).then_some(command)
     }
 
-    /// `systemctl is-active` exits with 3 for a stopped unit, so the exit code is not checked.
+    fn command<'a>(&'a self, verb: &'a str) -> Vec<&'a str> {
+        match self.control_command() {
+            Some(mut command) => {
+                command.push(verb);
+                command
+            }
+            None => vec!["systemctl", verb, &self.config.service],
+        }
+    }
+
+    /// A control command reports a running emulator with exit code 0.
+    /// `systemctl is-active` exits with 3 for a stopped unit, so its output is read instead.
     pub async fn state(&self) -> ServiceState {
-        let result = Process::new(["systemctl", "is-active", self.unit()])
-            .timeout(5.seconds())
-            .run()
-            .await;
+        let custom = self.control_command().is_some();
+        let verb = if custom { "status" } else { "is-active" };
+        let result = Process::new(self.command(verb)).timeout(5.seconds()).run().await;
 
         match result {
+            Ok(result) if custom => {
+                if result.successful() {
+                    ServiceState::Running
+                } else {
+                    ServiceState::Stopped
+                }
+            }
             Ok(result) => match result.output().trim() {
                 "active" | "activating" => ServiceState::Running,
                 "inactive" | "failed" | "deactivating" => ServiceState::Stopped,
@@ -93,11 +113,11 @@ impl ServiceManager {
     }
 
     pub async fn run(&self, action: PowerAction) -> Result<(), ServiceError> {
-        let result = Process::new(["systemctl", action.verb(), self.unit()])
+        let result = Process::new(self.command(action.verb()))
             .timeout(2.minutes())
             .run()
             .await
-            .map_err(|error| ServiceError(format!("systemctl could not run: {error}")))?;
+            .map_err(|error| ServiceError(format!("The emulator {} command could not run: {error}", action.verb())))?;
 
         if result.successful() {
             return Ok(());
@@ -106,7 +126,7 @@ impl ServiceManager {
         let output = result.error_output();
         let output = output.trim();
         Err(ServiceError(if output.is_empty() {
-            format!("systemctl {} failed.", action.verb())
+            format!("The emulator {} command failed.", action.verb())
         } else {
             output.to_owned()
         }))

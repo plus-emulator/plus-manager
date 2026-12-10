@@ -26,5 +26,5 @@ pub async fn store(
     };
     AuditLog::record(&user, action, None, input.request().ip()).await?;
 
-    Ok(Redirect::back().with("status", format!("systemctl {} is done.", input.action.verb())))
+    Ok(Redirect::back().with("status", format!("The emulator {} is done.", input.action.verb())))
 }
