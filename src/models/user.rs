@@ -5,7 +5,7 @@ use laravel::db::{self, col};
 use laravel::hash::PasswordHash;
 use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::validation::{Field, RuleError, ValidationRule};
+use laravel::validation::{Field, RuleError, ValidationRule, invalid};
 use serde::Serialize;
 
 use crate::models::Role;
@@ -58,12 +58,14 @@ impl User {
         Ok(keys.iter().filter_map(|key| Permission::from_key(key)).collect())
     }
 
-    pub async fn is_last_super_admin(&self) -> laravel::Result<bool> {
-        if !self.is_super_admin {
-            return Ok(false);
+    /// Rule A7. Call it inside the write transaction, after the write. SQLite runs one write
+    /// transaction at a time, so a request that runs second sees the change of the first.
+    pub async fn ensure_a_super_admin_remains() -> laravel::Result<()> {
+        if !User::query().filter(User::is_super_admin.eq(true)).exists().await? {
+            invalid!(is_super_admin => "The last super admin must stay a super admin.");
         }
 
-        Ok(User::query().filter(User::is_super_admin.eq(true)).count().await? == 1)
+        Ok(())
     }
 
     /// A login name is 3 to 32 characters of `a-z`, `0-9`, `.`, `_` and `-`.

@@ -5,7 +5,7 @@ use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::{ValidRequest, invalid};
+use laravel::validation::ValidRequest;
 use serde::Serialize;
 
 use crate::models::{AdminPolicy, AuditAction, AuditLog, Role, User, Username};
@@ -118,7 +118,7 @@ pub async fn store(
         laravel::abort!(403);
     }
 
-    let admin = db::transaction(async |_| {
+    db::transaction(async |_| {
         let admin = create!(User {
             name: &input.name,
             username: &input.username,
@@ -128,16 +128,14 @@ pub async fn store(
         .await?;
         admin.roles().attach(roles.iter().copied().collect::<Vec<_>>()).await?;
 
-        Ok(admin)
+        AuditLog::record(
+            &actor,
+            AuditAction::AdminsCreate,
+            Some(&admin.username),
+            input.request().ip(),
+        )
+        .await
     })
-    .await?;
-
-    AuditLog::record(
-        &actor,
-        AuditAction::AdminsCreate,
-        Some(&admin.username),
-        input.request().ip(),
-    )
     .await?;
 
     Ok(Redirect::back().with("status", "The admin is created."))
@@ -161,9 +159,7 @@ pub async fn update(
         laravel::abort!(403);
     }
 
-    if !input.is_super_admin && admin.is_last_super_admin().await? {
-        invalid!(is_super_admin => "The last super admin must stay a super admin.");
-    }
+    let was_super_admin = admin.is_super_admin;
 
     db::transaction(async |_| {
         let mut update = admin
@@ -177,16 +173,18 @@ pub async fn update(
         update.await?;
         admin.roles().sync(after.iter().copied().collect::<Vec<_>>()).await?;
 
-        Ok(())
-    })
-    .await?;
+        if was_super_admin {
+            User::ensure_a_super_admin_remains().await?;
+        }
 
-    AuditLog::record(
-        &actor,
-        AuditAction::AdminsUpdate,
-        Some(&admin.username),
-        input.request().ip(),
-    )
+        AuditLog::record(
+            &actor,
+            AuditAction::AdminsUpdate,
+            Some(&admin.username),
+            input.request().ip(),
+        )
+        .await
+    })
     .await?;
 
     Ok(Redirect::back().with("status", "The admin is saved."))
@@ -203,10 +201,18 @@ pub async fn destroy(
         laravel::abort!(403);
     }
 
-    let username = admin.username.clone();
-    admin.delete().await?;
+    db::transaction(async |_| {
+        let username = admin.username.clone();
+        let was_super_admin = admin.is_super_admin;
+        admin.delete().await?;
 
-    AuditLog::record(&actor, AuditAction::AdminsDelete, Some(&username), request.ip()).await?;
+        if was_super_admin {
+            User::ensure_a_super_admin_remains().await?;
+        }
+
+        AuditLog::record(&actor, AuditAction::AdminsDelete, Some(&username), request.ip()).await
+    })
+    .await?;
 
     Ok(Redirect::back().with("status", "The admin is deleted."))
 }
