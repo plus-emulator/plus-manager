@@ -1,6 +1,7 @@
 pub mod assets;
 mod config_file;
 pub mod firewall;
+pub mod maintenance;
 pub mod nginx;
 pub mod packages;
 pub mod rcon;

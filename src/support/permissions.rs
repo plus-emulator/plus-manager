@@ -53,6 +53,10 @@ permissions! {
     AssetsManage, "assets.manage", "Assets", "Upload and delete hotel assets";
     ThemesView, "themes.view", "Themes", "See the themes";
     ThemesManage, "themes.manage", "Themes", "Upload, delete and choose themes";
+    MaintenanceView, "maintenance.view", "Maintenance", "See updates and backups";
+    UpdatesManage, "updates.manage", "Maintenance", "Check, install and roll back updates";
+    BackupsCreate, "backups.create", "Maintenance", "Create backups";
+    BackupsRestore, "backups.restore", "Maintenance", "Restore the hotel database or assets";
 }
 
 impl Permission {
