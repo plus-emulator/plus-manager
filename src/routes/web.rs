@@ -4,9 +4,9 @@ use laravel::prelude::*;
 use laravel::http::middleware::LimitUploads;
 
 use crate::http::handlers::{
-    account, account_passwords, admins, asset_files, assets, audit, client_plugins, dashboard, emulator,
-    emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch, plugins, roles, server, service_logs,
-    service_power, sessions, theme_settings, themes, web_server, web_server_config, web_server_restores,
+    account, account_passwords, admins, asset_files, assets, audit, client_plugins, clothing, clothing_sync, dashboard,
+    emulator, emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch, plugins, roles, server,
+    service_logs, service_power, sessions, theme_settings, themes, web_server, web_server_config, web_server_restores,
     web_server_sites,
 };
 use crate::http::middleware::require_permission;
@@ -57,6 +57,19 @@ pub fn routes(route: &mut Router) {
                     .post("/client-plugins", client_plugins::store)
                     .middleware(LimitUploads::megabytes(PACKAGE_FORM_MB));
                 route.delete("/client-plugins/{id}", client_plugins::destroy);
+            });
+
+        route
+            .get("/clothing", clothing::index)
+            .middleware(require_permission(Permission::ClothingView));
+        route
+            .middleware(require_permission(Permission::ClothingManage))
+            .group(|route| {
+                route
+                    .post("/clothing", clothing::store)
+                    .middleware(LimitUploads::megabytes(17));
+                route.post("/clothing/sync", clothing_sync::store);
+                route.put("/clothing/{kind}/{id}", clothing::update);
             });
 
         route
