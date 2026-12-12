@@ -46,3 +46,14 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `testing-laravel-rust-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
 - `inertia-frontend` — Building Inertia v3 + React + TypeScript pages, forms, shared props, and Vite Plus assets.
 - `upgrading-laravel-rust` — Upgrading `laravel-rust` to the latest release and applying applicable changes from the bundled `docs/upgrade.md`.
+
+## Laravel Boost guidelines for Plus Manager
+
+Use Poteto Mode with these rules adapted from [Laravel Boost](https://github.com/laravel/boost/tree/1caa4f209ed16a0d0cee120813db9f9af078c522/.ai). This project runs Laravel for Rust. The PHP package and Artisan commands do not apply.
+
+- Check `Cargo.lock` and `package-lock.json` before choosing an API. Use the installed framework docs and the relevant project skills above.
+- Name types and functions after the behavior they own. Check neighboring modules for reusable components and inputs. Keep each permission check at the boundary that enforces it.
+- Write code that explains itself through names, types and short functions. Do not add code comments or suppress lint warnings. Keep user-facing help in command attributes.
+- For React and Inertia 3, use `inertia-frontend`. For styling, use the bundled Boost `tailwindcss-development` skill for Tailwind 4.
+- For backend changes, first reproduce the behavior in a focused Rust test. Run the existing suite, format check and Clippy before handoff.
+- For frontend changes, run the three frontend commands above. Check the actual app in a browser at desktop and mobile sizes. Do not write or run frontend tests unless requested.

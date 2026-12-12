@@ -1,34 +1,45 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Plus Manager
 
-## About Laravel
+Plus Manager controls hotel services, emulator plugins, themes, assets, nginx and firewall rules. It stores manager accounts, roles and the audit log in its own SQLite database.
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+## First local run
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+Use Rust 1.99 or later and Node.js 24 on Linux. Run these commands from the project root on a new installation. Keep the existing application key when updating an installation.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+```sh
+cp -n .env.example .env
+npm ci
+npm run build
+cargo build
+target/debug/plus-manager key:generate
+target/debug/plus-manager migrate
+target/debug/plus-manager manager:install
+target/debug/plus-manager serve --host 127.0.0.1 --port 8000
+```
 
-## Learning Laravel
+Open [the login page](http://127.0.0.1:8000/login). Save the first admin password when the installer displays it. The installer only creates an account if the database has no users.
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+## Production settings
 
-## Code of Conduct
+Set `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_ENCRYPT=true` and `APP_URL` to the public HTTPS address. The framework enables secure cookies for HTTPS URLs. If a reverse proxy handles HTTPS, set `TRUSTED_PROXIES` to its addresses or networks, separated by commas. Check that the audit log records the client address. Apply the site's HTTPS policy at the proxy.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+| Setting | Purpose |
+| --- | --- |
+| `EMULATOR_SERVICE` | Use the same service name here and in the server list. |
+| `SERVICES` | List comma-separated pairs such as `plusemu=Emulator,web=Web server`. |
+| `SERVICES_KEEP_RUNNING` | List services the panel must never stop, including its web server. Restart stays available. |
+| `SERVICE_CONTROL_COMMAND` | Leave empty for systemd. A custom command receives the action and service name. Support start, stop, restart, logs and status. Return exit code zero when the service is running. |
+| `NGINX_CONFIG` | Path to the file the panel may edit. The service needs permission to replace it in its directory. |
+| `NGINX_CONTROL_COMMAND` | A custom command receives `test` or `reload`. The defaults are `nginx -t` and `nginx -s reload`. |
+| `FIREWALL_PROTECTED_PORTS` | List management ports separated by commas. Include the port you use for remote access. Invalid entries disable firewall commands. |
+| `ASSET_ROOTS` | List comma-separated folders such as `Badges=/srv/badges,Audio=/srv/audio`. |
+| `CLIENT_PATH` | Volt directory containing `themes/` and `plugins/`. |
+| `CLIENT_UI_CONFIG` | Defaults to `ui-config.json` in the Volt directory. |
+| `EMULATOR_PLUGINS_PATH` | Emulator plugin directory. Leave empty to disable server plugin uploads and deletions. |
+| `NGINX_BACKUPS` and `PACKAGE_BACKUPS` | Private directories outside the web root and asset folders. The latter includes client settings backups. |
 
-## Security Vulnerabilities
+Grant plugin installation and web server management only to trusted administrators. Uploaded plugins can run code. Check the package limits in `.env.example`. The upload form accepts up to 256 MB including form data. The unpacked size and individual file limits apply separately.
 
-Please review [our security policy](https://github.com/laravel/rust/security/policy) on how to report security vulnerabilities.
+## Development
 
-## License
-
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Read [the project conventions](AGENTS.md) for framework guidance and verification commands. This application uses [Laravel for Rust](https://laravel.com/rust/docs) and the [MIT license](LICENSE.md).
