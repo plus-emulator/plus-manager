@@ -209,6 +209,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                         />
                         {rollback && (
                             <ConfirmJob
+                                key={rollback}
                                 action="rollback"
                                 target={rollback}
                                 disabled={disabled}
@@ -263,7 +264,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                                                 target={entry.id}
                                                 disabled={disabled}
                                                 submit={submit}
-                                                description="This replaces the saved clothing and furniture files, their game data and the emulator’s clothing settings. It leaves newer files and the database in place."
+                                                description="This replaces the saved clothing and furniture files, their game data and the emulator clothing settings. It leaves newer files and the database in place."
                                             />
                                         )}
                                     </div>

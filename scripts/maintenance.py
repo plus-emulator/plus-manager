@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 import fcntl
+import gzip
 import json
 import os
 import re
@@ -20,6 +21,9 @@ BACKUPS = Path("/var/backups/plusemu")
 LOCK = Path("/run/plusemu-update.lock")
 STATE = Path("/var/lib/plus-manager-maintenance")
 OWNER = 0
+HOTEL_ENV = Path("/etc/plusemu/hotel.env")
+VERSIONS = Path("/etc/plusemu/versions.env")
+MINIMUM_FREE_BYTES = 2 * 1024 ** 3
 UNIT = "plus-manager-maintenance.service"
 HELPER = "/usr/local/sbin/plus-manager-maintenance"
 UPDATE = "/usr/local/sbin/plusemu-update"
@@ -57,6 +61,15 @@ def size(path):
     if stat.S_ISREG(info.st_mode) and info.st_uid == OWNER and not info.st_mode & 0o022:
         return info.st_size
     return 0
+
+
+def trusted_file(path):
+    if not size(path):
+        raise PermissionError("Untrusted installer file")
+    for parent in path.parents:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != OWNER or info.st_mode & 0o022:
+            raise PermissionError("Untrusted installer directory")
 
 
 def snapshots(directory):
@@ -105,6 +118,7 @@ def allowed(directory, name):
 
 
 def save_assets(archive):
+    available = shutil.disk_usage(archive.parent).free - MINIMUM_FREE_BYTES
     with zipfile.ZipFile(archive, "x") as output:
         for directory, fixed in DIRECTORIES.items():
             with asset_directory(directory) as parent:
@@ -116,6 +130,9 @@ def save_assets(archive):
                         info = os.fstat(descriptor)
                         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                             raise ValueError("Expected a regular asset")
+                        available -= info.st_size + 1024
+                        if available < 0:
+                            raise OSError("Insufficient space for the asset backup")
                         with output.open(f"{directory}/{name}", "w", force_zip64=True) as destination:
                             shutil.copyfileobj(source, destination)
 
@@ -156,9 +173,18 @@ def restore_assets(archive):
                 replace_asset(parent, name, content)
 
 
-def command(args, *, capture=False, stdin=subprocess.DEVNULL):
+def command(args, *, capture=False, stdin=subprocess.DEVNULL, snapshot=None):
+    if args[0] in (UPDATE, BACKUP):
+        trusted_file(Path(args[0]))
+        trusted_file(HOTEL_ENV)
+        if VERSIONS.exists() or VERSIONS.is_symlink():
+            trusted_file(VERSIONS)
+    environment = os.environ.copy()
+    if snapshot:
+        environment["PLUSEMU_ROLLBACK_SNAPSHOT"] = snapshot
     return subprocess.run(
-        args, check=True, stdin=stdin, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+        env=environment, umask=0o022 if args[0] == UPDATE else 0o077,
+        args=args, check=True, stdin=stdin, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ).stdout
 
@@ -187,8 +213,21 @@ def create_backup():
         return folder
 
 
+def verify_database(dump):
+    with gzip.open(dump, "rb") as stream:
+        first = stream.read(1024)
+        if b"Database: plus" not in first:
+            raise ValueError("Unexpected database dump")
+        trailer = first
+        while chunk := stream.read(1024 * 1024):
+            trailer = (trailer[-512:] + chunk)[-512:]
+    if b"-- Dump completed on " not in trailer:
+        raise ValueError("Incomplete database backup")
+
+
 def recover_database(dump):
-    settings = Path("/etc/plusemu/hotel.env").read_text()
+    trusted_file(HOTEL_ENV)
+    settings = HOTEL_ENV.read_text()
     password = re.search(r"^DB_PASSWORD='([A-Za-z0-9]+)'$", settings, re.MULTILINE)
     if not password:
         raise ValueError("Unknown installer database configuration")
@@ -218,7 +257,7 @@ def recover(action, target):
             require_target(action, target)
             os.link(BACKUPS / "nightly" / target / name, selected)
         if action == "restore":
-            command(["gzip", "-t", selected])
+            verify_database(selected)
         services = ["plusemu"]
         if Path("/etc/systemd/system/atom-rust.service").exists():
             services.extend(["atom-rust", "atom-nuxt"])
@@ -232,7 +271,7 @@ def recover(action, target):
                 if not size(safety):
                     raise ValueError("Missing recovery copy")
                 if action == "restore":
-                    command(["gzip", "-t", safety])
+                    verify_database(safety)
                 try:
                     restore(selected)
                 except Exception:
@@ -275,7 +314,7 @@ def run_job(action, target):
             command([UPDATE, "--yes"])
         elif action == "rollback":
             require_target(action, target)
-            command([UPDATE, "--yes", "--rollback"])
+            command([UPDATE, "--yes", "--rollback"], snapshot=target)
     return "succeeded"
 
 
@@ -322,7 +361,10 @@ def worker():
     if job["state"] != "running":
         raise ValueError("Job already finished")
     try:
-        result = run_job(job["action"], job["target"])
+        with asset_directory("hotel-files") as directory:
+            if job["action"] != "check":
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = run_job(job["action"], job["target"])
     except Exception:
         write_job({**job, "state": "failed"})
         raise
@@ -336,6 +378,7 @@ def main(args):
     os.umask(0o077)
     os.environ.clear()
     os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", HOME="/root", LANG="C.UTF-8", BACKUP_LOCK_WAIT="0")
+    trusted_file(Path(HELPER))
     STATE.mkdir(mode=0o700, exist_ok=True)
     private(STATE)
     if args == ["status"]:
