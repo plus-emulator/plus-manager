@@ -20,7 +20,6 @@ function showFlash(page: Page) {
 }
 
 if (typeof window !== 'undefined') {
-    // `success` skips back and forward navigation, so a message is not shown twice.
     router.on('success', (event) => showFlash(event.detail.page));
 
     const stopInitial = router.on('navigate', (event) => {

@@ -1,4 +1,4 @@
-import { router, useForm, usePage } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { useState, type FormEvent, type ReactElement } from 'react';
 
@@ -69,7 +69,6 @@ export default function Index({ admins, roles }: Props) {
                     <TableBody>
                         {admins.map((admin) => {
                             const isSelf = admin.id === auth.user?.id;
-                            const canChange = viewerIsSuperAdmin || !admin.is_super_admin;
 
                             return (
                                 <TableRow key={admin.id}>
@@ -95,7 +94,7 @@ export default function Index({ admins, roles }: Props) {
                                     </TableCell>
                                     {manage && (
                                         <TableCell className="text-right">
-                                            {canChange && (
+                                            {admin.editable && (
                                                 <div className="-mr-2 flex justify-end gap-1">
                                                     <AdminDialog
                                                         admin={admin}
@@ -111,7 +110,7 @@ export default function Index({ admins, roles }: Props) {
                                                             </Button>
                                                         }
                                                     />
-                                                    {!isSelf && (
+                                                    {admin.deletable && (
                                                         <ConfirmDialog
                                                             trigger={
                                                                 <Button
@@ -169,6 +168,9 @@ function AdminDialog({ admin, roles, viewerIsSuperAdmin, trigger }: DialogProps)
 type FormProps = Omit<DialogProps, 'trigger'> & { onSaved: () => void };
 
 function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
+    const viewer = usePage().props.auth.user;
+    const isSelf = admin !== undefined && admin.id === viewer?.id;
+    const loginEditable = admin?.login_editable ?? true;
     const form = useForm({
         name: admin?.name ?? '',
         username: admin?.username ?? '',
@@ -220,6 +222,7 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                     <Label htmlFor="admin-username">Username</Label>
                     <Input
                         id="admin-username"
+                        readOnly={!loginEditable}
                         value={form.data.username}
                         onChange={(event) => form.setData('username', event.target.value)}
                         aria-invalid={form.errors.username ? true : undefined}
@@ -227,33 +230,49 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                     />
                     <FieldError message={form.errors.username} />
                 </div>
-                <div className="grid content-start gap-1.5">
-                    <Label htmlFor="admin-password">Password</Label>
-                    <Input
-                        id="admin-password"
-                        type="password"
-                        value={form.data.password}
-                        onChange={(event) => form.setData('password', event.target.value)}
-                        aria-invalid={form.errors.password ? true : undefined}
-                        autoComplete="new-password"
-                    />
-                    <FieldError message={form.errors.password} />
-                </div>
-                <div className="grid content-start gap-1.5">
-                    <Label htmlFor="admin-password-confirmation">Repeat password</Label>
-                    <Input
-                        id="admin-password-confirmation"
-                        type="password"
-                        value={form.data.password_confirmation}
-                        onChange={(event) => form.setData('password_confirmation', event.target.value)}
-                        aria-invalid={form.errors.password_confirmation ? true : undefined}
-                        autoComplete="new-password"
-                    />
-                    <FieldError message={form.errors.password_confirmation} />
-                </div>
+                {loginEditable && !isSelf && (
+                    <>
+                        <div className="grid content-start gap-1.5">
+                            <Label htmlFor="admin-password">Password</Label>
+                            <Input
+                                id="admin-password"
+                                type="password"
+                                value={form.data.password}
+                                onChange={(event) => form.setData('password', event.target.value)}
+                                aria-invalid={form.errors.password ? true : undefined}
+                                autoComplete="new-password"
+                            />
+                            <FieldError message={form.errors.password} />
+                        </div>
+                        <div className="grid content-start gap-1.5">
+                            <Label htmlFor="admin-password-confirmation">Repeat password</Label>
+                            <Input
+                                id="admin-password-confirmation"
+                                type="password"
+                                value={form.data.password_confirmation}
+                                onChange={(event) => form.setData('password_confirmation', event.target.value)}
+                                aria-invalid={form.errors.password_confirmation ? true : undefined}
+                                autoComplete="new-password"
+                            />
+                            <FieldError message={form.errors.password_confirmation} />
+                        </div>
+                    </>
+                )}
                 {admin && (
                     <p className="text-sm text-muted-foreground sm:col-span-2">
-                        Leave the password empty to keep the current password.
+                        {isSelf ? (
+                            <>
+                                Change your password on the{' '}
+                                <Link href="/account" className="underline underline-offset-4">
+                                    Account page
+                                </Link>
+                                .
+                            </>
+                        ) : loginEditable ? (
+                            'Leave the password empty to keep the current password.'
+                        ) : (
+                            'To change the username or password, you need every permission this admin has.'
+                        )}
                     </p>
                 )}
             </div>
@@ -264,11 +283,16 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                     <Label className="items-start font-normal">
                         <Checkbox
                             checked={form.data.is_super_admin}
+                            disabled={admin && !admin.super_admin_editable}
                             onCheckedChange={(checked) => form.setData('is_super_admin', checked === true)}
                         />
                         <span className="grid gap-1">
                             <span className="font-medium">Super admin</span>
-                            <span className="text-muted-foreground">Can do everything, whatever the roles say.</span>
+                            <span className="text-muted-foreground">
+                                {admin && !admin.super_admin_editable
+                                    ? 'The last super admin must stay a super admin.'
+                                    : 'Can do everything, whatever the roles say.'}
+                            </span>
                         </span>
                     </Label>
                 )}

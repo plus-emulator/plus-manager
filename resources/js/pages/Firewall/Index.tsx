@@ -29,16 +29,23 @@ import type { FirewallRule, FirewallStatus, ListeningPort } from '@/types';
 
 type Props = {
     configured: boolean;
-    status: FirewallStatus | null;
+    firewall_status: FirewallStatus | null;
     rules: FirewallRule[];
     ports: ListeningPort[];
     protected_ports: number[];
-    error: string | null;
+    read_error: string | null;
 };
 
 const actionLabels: Record<string, string> = { allow: 'Allow', deny: 'Block', reject: 'Reject', limit: 'Limit' };
 
-export default function Index({ configured, status, rules, ports, protected_ports, error }: Props) {
+export default function Index({
+    configured,
+    firewall_status: status,
+    rules,
+    ports,
+    protected_ports,
+    read_error,
+}: Props) {
     const can = useCan();
     const manage = configured && status !== null && can('firewall.manage');
     const blocked = ports.filter((port) => !port.allowed && !protected_ports.includes(port.port));
@@ -57,10 +64,10 @@ export default function Index({ configured, status, rules, ports, protected_port
                         No firewall command is set. Set <code className="font-mono">FIREWALL_COMMAND</code> in the panel
                         settings, for example to <code className="font-mono">sudo -n ufw</code>.
                     </section>
-                ) : error || status === null ? (
+                ) : read_error || status === null ? (
                     <Alert variant="destructive">
                         <AlertTitle>The firewall could not be read</AlertTitle>
-                        <AlertDescription>{error}</AlertDescription>
+                        <AlertDescription>{read_error}</AlertDescription>
                     </Alert>
                 ) : (
                     <section

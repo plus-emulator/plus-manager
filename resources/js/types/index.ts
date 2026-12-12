@@ -23,7 +23,7 @@ export type Permission =
 
 export type AuthUser = { id: number; name: string; username: string; is_super_admin: boolean };
 
-export type Auth = { user: AuthUser | null; permissions: string[] };
+export type Auth = { user: AuthUser | null; permissions: Permission[] };
 
 export type SharedProps = {
     name: string;
@@ -38,7 +38,13 @@ export type ReloadTarget = { key: string; label: string };
 
 export type ServiceState = EmulatorStatus['service'];
 
-export type HotelService = { name: string; label: string; state: ServiceState; can_stop: boolean };
+export type HotelService = {
+    name: string;
+    label: string;
+    state: ServiceState;
+    can_stop: boolean;
+    is_emulator: boolean;
+};
 
 export type Resources = {
     host: { name: string; os: string | null; kernel: string };
@@ -130,14 +136,18 @@ export type Admin = {
     name: string;
     username: string;
     is_super_admin: boolean;
+    editable: boolean;
+    login_editable: boolean;
+    super_admin_editable: boolean;
+    deletable: boolean;
     roles: { id: number; name: string }[];
 };
 
 export type RoleOption = { id: number; name: string; assignable: boolean };
 
-export type Role = { id: number; name: string; permissions: string[]; editable: boolean };
+export type Role = { id: number; name: string; permissions: Permission[]; editable: boolean };
 
-export type PermissionOption = { key: string; group: string; label: string; grantable: boolean };
+export type PermissionOption = { key: Permission; group: string; label: string; grantable: boolean };
 
 export type AuditEntry = {
     id: number;

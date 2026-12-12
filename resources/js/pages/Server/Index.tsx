@@ -87,6 +87,8 @@ export default function Index({ services, resources }: Props) {
                                 <TableBody>
                                     {services.map((service) => {
                                         const working = busy?.name === service.name ? busy.action : null;
+                                        const canPower =
+                                            can('services.power') && (!service.is_emulator || can('emulator.power'));
 
                                         return (
                                             <TableRow key={service.name}>
@@ -101,7 +103,7 @@ export default function Index({ services, resources }: Props) {
                                                 </TableCell>
                                                 <TableCell className="text-right">
                                                     <div className="-mr-2 flex justify-end gap-1">
-                                                        {can('services.power') && (
+                                                        {canPower && (
                                                             <>
                                                                 <Button
                                                                     variant="ghost"

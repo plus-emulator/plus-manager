@@ -54,7 +54,6 @@ export default function Index({
     const sent = useRef(new Map<string, boolean>());
     const sending = useRef(false);
 
-    // One request at a time, so the emulator ends in the state of the last click.
     function sendNext() {
         if (sending.current) {
             return;

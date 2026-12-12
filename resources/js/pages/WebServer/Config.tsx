@@ -1,6 +1,6 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowLeftIcon, HistoryIcon } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FieldError } from '@/components/field-error';
@@ -12,26 +12,12 @@ import { useCan } from '@/hooks/use-can';
 import { formatBytes, formatUnixTime } from '@/lib/format';
 import type { ConfigBackup } from '@/types';
 
-type Props = { configured: boolean; config: string; backups: ConfigBackup[]; error: string | null };
+type Props = { configured: boolean; config: string; backups: ConfigBackup[]; read_error: string | null };
 
-export default function Config({ configured, config, backups, error }: Props) {
+export default function Config({ configured, config, backups, read_error }: Props) {
     const can = useCan();
     const editable = configured && can('webserver.manage');
-    const flashError = usePage().props.error;
-    const form = useForm({ config });
     const [restoring, setRestoring] = useState<string | null>(null);
-
-    useEffect(() => {
-        form.setDefaults({ config });
-        form.setData('config', config);
-        // Only a new config from the server resets the editor.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [config]);
-
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        form.put('/web-server/config', { preserveScroll: true });
-    }
 
     function restore(name: string) {
         router.post(
@@ -62,53 +48,14 @@ export default function Config({ configured, config, backups, error }: Props) {
                     No web server config is set. Set <code className="font-mono">NGINX_CONFIG</code> in the panel
                     settings.
                 </section>
-            ) : error ? (
+            ) : read_error ? (
                 <Alert variant="destructive">
                     <AlertTitle>The config could not be read</AlertTitle>
-                    <AlertDescription>{error}</AlertDescription>
+                    <AlertDescription>{read_error}</AlertDescription>
                 </Alert>
             ) : (
                 <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
-                    <form onSubmit={submit} className="grid content-start gap-3" noValidate>
-                        {flashError && (
-                            <Alert variant="destructive">
-                                <AlertTitle>The change was not saved</AlertTitle>
-                                <AlertDescription>
-                                    <pre className="font-mono text-xs whitespace-pre-wrap">{flashError}</pre>
-                                </AlertDescription>
-                            </Alert>
-                        )}
-                        <label htmlFor="config" className="sr-only">
-                            nginx config
-                        </label>
-                        <textarea
-                            id="config"
-                            value={form.data.config}
-                            onChange={(event) => form.setData('config', event.target.value)}
-                            readOnly={!editable}
-                            spellCheck={false}
-                            autoCapitalize="off"
-                            autoComplete="off"
-                            aria-invalid={form.errors.config ? true : undefined}
-                            className="min-h-[60vh] w-full resize-y rounded-xl border bg-card p-4 font-mono text-xs leading-5 shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive"
-                        />
-                        <FieldError message={form.errors.config} />
-                        {editable && (
-                            <div className="flex justify-end gap-2">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={!form.isDirty || form.processing}
-                                    onClick={() => form.reset()}
-                                >
-                                    Undo changes
-                                </Button>
-                                <Button type="submit" disabled={!form.isDirty || form.processing}>
-                                    <PendingLabel pending={form.processing} idle="Test and save" busy="Testing" />
-                                </Button>
-                            </div>
-                        )}
-                    </form>
+                    <ConfigEditor key={config} config={config} editable={editable} />
 
                     <section className="grid content-start gap-3">
                         <div className="grid gap-1">
@@ -158,5 +105,63 @@ export default function Config({ configured, config, backups, error }: Props) {
                 </div>
             )}
         </>
+    );
+}
+
+function ConfigEditor({ config, editable }: { config: string; editable: boolean }) {
+    const flashError = usePage().props.error;
+    const form = useForm({ config });
+
+    function submit(event: FormEvent) {
+        event.preventDefault();
+        form.put('/web-server/config', {
+            preserveScroll: true,
+            onSuccess: ({ props }) => {
+                if (props.error) form.setDefaults({ config });
+            },
+        });
+    }
+
+    return (
+        <form onSubmit={submit} className="grid content-start gap-3" noValidate>
+            {flashError && (
+                <Alert variant="destructive">
+                    <AlertTitle>The change was not saved</AlertTitle>
+                    <AlertDescription>
+                        <pre className="font-mono text-xs whitespace-pre-wrap">{flashError}</pre>
+                    </AlertDescription>
+                </Alert>
+            )}
+            <label htmlFor="config" className="sr-only">
+                nginx config
+            </label>
+            <textarea
+                id="config"
+                value={form.data.config}
+                onChange={(event) => form.setData('config', event.target.value)}
+                readOnly={!editable}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoComplete="off"
+                aria-invalid={form.errors.config ? true : undefined}
+                className="min-h-[60vh] w-full resize-y rounded-xl border bg-card p-4 font-mono text-xs leading-5 shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive"
+            />
+            <FieldError message={form.errors.config} />
+            {editable && (
+                <div className="flex justify-end gap-2">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!form.isDirty || form.processing}
+                        onClick={() => form.reset()}
+                    >
+                        Undo changes
+                    </Button>
+                    <Button type="submit" disabled={!form.isDirty || form.processing}>
+                        <PendingLabel pending={form.processing} idle="Test and save" busy="Testing" />
+                    </Button>
+                </div>
+            )}
+        </form>
     );
 }

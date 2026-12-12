@@ -1,6 +1,6 @@
 import { router, useForm } from '@inertiajs/react';
 import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
-import { useState, type FormEvent, type ReactElement } from 'react';
+import { useRef, useState, type FormEvent, type ReactElement } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FieldError } from '@/components/field-error';
@@ -21,7 +21,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import type { PermissionOption, Role } from '@/types';
+import type { Permission, PermissionOption, Role } from '@/types';
 
 type Props = { roles: Role[]; permissions: PermissionOption[] };
 
@@ -129,7 +129,7 @@ function RoleDialog({ role, permissions, trigger }: DialogProps) {
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger render={trigger} />
-            <DialogContent className="sm:max-w-lg">
+            <DialogContent className="grid-rows-1 sm:max-w-lg">
                 <RoleForm role={role} permissions={permissions} onSaved={() => setOpen(false)} />
             </DialogContent>
         </Dialog>
@@ -149,6 +149,7 @@ function groupPermissions(permissions: PermissionOption[]) {
 type FormProps = Omit<DialogProps, 'trigger'> & { onSaved: () => void };
 
 function RoleForm({ role, permissions, onSaved }: FormProps) {
+    const nameInput = useRef<HTMLInputElement>(null);
     const form = useForm({
         name: role?.name ?? '',
         permissions: role?.permissions ?? [],
@@ -156,7 +157,13 @@ function RoleForm({ role, permissions, onSaved }: FormProps) {
 
     function submit(event: FormEvent) {
         event.preventDefault();
-        const options = { preserveScroll: true, onSuccess: onSaved };
+        const options = {
+            preserveScroll: true,
+            onSuccess: onSaved,
+            onError: (errors: Record<string, string>) => {
+                if (errors.name) nameInput.current?.focus();
+            },
+        };
 
         if (role) {
             form.put(`/roles/${role.id}`, options);
@@ -165,7 +172,7 @@ function RoleForm({ role, permissions, onSaved }: FormProps) {
         }
     }
 
-    function togglePermission(key: string, checked: boolean) {
+    function togglePermission(key: Permission, checked: boolean) {
         form.setData(
             'permissions',
             checked
@@ -175,46 +182,55 @@ function RoleForm({ role, permissions, onSaved }: FormProps) {
     }
 
     return (
-        <form onSubmit={submit} className="grid gap-5" noValidate>
-            <DialogHeader>
+        <form onSubmit={submit} className="grid min-h-0 grid-cols-1 grid-rows-[auto_minmax(5rem,1fr)_auto]" noValidate>
+            <DialogHeader className="pb-4">
                 <DialogTitle>{role ? `Change ${role.name}` : 'Add role'}</DialogTitle>
+            </DialogHeader>
+
+            <div className="-mx-4 grid content-start gap-5 overflow-y-auto overscroll-contain border-t px-4 py-4">
                 <DialogDescription>
                     Choose what admins with this role can do. You can only give permissions that you have yourself.
                 </DialogDescription>
-            </DialogHeader>
 
-            <div className="grid content-start gap-1.5">
-                <Label htmlFor="role-name">Name</Label>
-                <Input
-                    id="role-name"
-                    value={form.data.name}
-                    onChange={(event) => form.setData('name', event.target.value)}
-                    aria-invalid={form.errors.name ? true : undefined}
-                    autoComplete="off"
-                />
-                <FieldError message={form.errors.name} />
+                <div className="grid content-start gap-1.5">
+                    <Label htmlFor="role-name">Name</Label>
+                    <Input
+                        id="role-name"
+                        ref={nameInput}
+                        value={form.data.name}
+                        onChange={(event) => form.setData('name', event.target.value)}
+                        aria-invalid={form.errors.name ? true : undefined}
+                        autoComplete="off"
+                    />
+                    <FieldError message={form.errors.name} />
+                </div>
+
+                <div className="grid gap-4">
+                    {groupPermissions(permissions).map(([group, options]) => (
+                        <fieldset key={group} className="grid min-w-0">
+                            <legend className="mb-1 text-sm font-medium">{group}</legend>
+                            {options.map((permission) => (
+                                <Label
+                                    key={permission.key}
+                                    className="min-h-8 cursor-pointer py-1 font-normal leading-5 has-disabled:cursor-default max-sm:min-h-11 pointer-coarse:min-h-11"
+                                >
+                                    <Checkbox
+                                        checked={form.data.permissions.includes(permission.key)}
+                                        disabled={!permission.grantable}
+                                        onCheckedChange={(checked) =>
+                                            togglePermission(permission.key, checked === true)
+                                        }
+                                    />
+                                    {permission.label}
+                                </Label>
+                            ))}
+                        </fieldset>
+                    ))}
+                    {form.errors.permissions && <FieldError message={form.errors.permissions} />}
+                </div>
             </div>
 
-            <div className="grid gap-4">
-                {groupPermissions(permissions).map(([group, options]) => (
-                    <fieldset key={group} className="grid gap-2">
-                        <legend className="mb-2 text-sm font-medium">{group}</legend>
-                        {options.map((permission) => (
-                            <Label key={permission.key} className="font-normal">
-                                <Checkbox
-                                    checked={form.data.permissions.includes(permission.key)}
-                                    disabled={!permission.grantable}
-                                    onCheckedChange={(checked) => togglePermission(permission.key, checked === true)}
-                                />
-                                {permission.label}
-                            </Label>
-                        ))}
-                    </fieldset>
-                ))}
-                {form.errors.permissions && <FieldError message={form.errors.permissions} />}
-            </div>
-
-            <DialogFooter>
+            <DialogFooter className="flex-row flex-wrap justify-end max-sm:*:grow">
                 <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
                 <Button type="submit" disabled={form.processing}>
                     <PendingLabel

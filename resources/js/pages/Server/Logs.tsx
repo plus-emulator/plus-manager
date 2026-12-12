@@ -6,9 +6,9 @@ import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 
-type Props = { service: { name: string; label: string }; log: string; error: string | null };
+type Props = { service: { name: string; label: string }; log: string; read_error: string | null };
 
-export default function Logs({ service, log, error }: Props) {
+export default function Logs({ service, log, read_error }: Props) {
     const [loading, setLoading] = useState(false);
     const output = useRef<HTMLPreElement>(null);
 
@@ -17,7 +17,11 @@ export default function Logs({ service, log, error }: Props) {
     }, [log]);
 
     function refresh() {
-        router.reload({ only: ['log', 'error'], onStart: () => setLoading(true), onFinish: () => setLoading(false) });
+        router.reload({
+            only: ['log', 'read_error'],
+            onStart: () => setLoading(true),
+            onFinish: () => setLoading(false),
+        });
     }
 
     return (
@@ -38,10 +42,10 @@ export default function Logs({ service, log, error }: Props) {
                     </>
                 }
             />
-            {error ? (
+            {read_error ? (
                 <Alert variant="destructive">
                     <AlertTitle>The log could not be read</AlertTitle>
-                    <AlertDescription>{error}</AlertDescription>
+                    <AlertDescription>{read_error}</AlertDescription>
                 </Alert>
             ) : (
                 <pre

@@ -1,6 +1,6 @@
 import { Link, router } from '@inertiajs/react';
 import { ChevronRightIcon, DownloadIcon, FileIcon, FolderIcon, SearchIcon, Trash2Icon, UploadIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { PageHeader } from '@/components/page-header';
@@ -22,7 +22,6 @@ import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useCan } from '@/hooks/use-can';
 import { formatBytes, formatUnixTime } from '@/lib/format';
-import { cn } from '@/lib/utils';
 import type { AssetEntry, AssetListing, AssetRoot } from '@/types';
 
 type Props = {
@@ -50,30 +49,7 @@ function fileUrl(root: AssetRoot, path: string) {
 
 export default function Show({ root, roots, path, search, entries, max_upload_mb }: Props) {
     const can = useCan();
-    const [query, setQuery] = useState(search ?? '');
-    const first = useRef(true);
     const parts = path === '' ? [] : path.split('/');
-
-    useEffect(() => {
-        setQuery(search ?? '');
-    }, [search, path]);
-
-    useEffect(() => {
-        if (first.current) {
-            first.current = false;
-            return;
-        }
-        if (query === (search ?? '')) {
-            return;
-        }
-        const timer = setTimeout(() => {
-            router.get(browseUrl(root, path, query), {}, { preserveState: true, preserveScroll: true, replace: true });
-        }, 300);
-
-        return () => clearTimeout(timer);
-        // The search follows the typed text only.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [query]);
 
     return (
         <>
@@ -125,17 +101,7 @@ export default function Show({ root, roots, path, search, entries, max_upload_mb
                             );
                         })}
                     </nav>
-                    <div className="relative w-full sm:w-64">
-                        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            type="search"
-                            value={query}
-                            onChange={(event) => setQuery(event.target.value)}
-                            placeholder="Search this folder"
-                            aria-label="Search this folder"
-                            className="pl-8"
-                        />
-                    </div>
+                    <FolderSearch key={browseUrl(root, path)} root={root} path={path} search={search} />
                 </div>
 
                 {entries.data.length === 0 ? (
@@ -297,6 +263,14 @@ function UploadDialog({ root, path, maxMb }: { root: AssetRoot; path: string; ma
     const [uploading, setUploading] = useState(false);
     const [progress, setProgress] = useState<number | null>(null);
 
+    function changeOpen(next: boolean) {
+        setOpen(next);
+        if (!next) {
+            setFiles([]);
+            setOverwrite(false);
+        }
+    }
+
     function submit(event: FormEvent) {
         event.preventDefault();
         const data = new FormData();
@@ -314,16 +288,14 @@ function UploadDialog({ root, path, maxMb }: { root: AssetRoot; path: string; ma
             },
             onSuccess: (page) => {
                 if (!page.props.error) {
-                    setOpen(false);
-                    setFiles([]);
-                    setOverwrite(false);
+                    changeOpen(false);
                 }
             },
         });
     }
 
     return (
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog open={open} onOpenChange={changeOpen}>
             <DialogTrigger
                 render={
                     <Button>
@@ -363,10 +335,7 @@ function UploadDialog({ root, path, maxMb }: { root: AssetRoot; path: string; ma
                     </label>
                     {progress !== null && (
                         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                            <div
-                                className={cn('h-full bg-primary transition-[width]')}
-                                style={{ width: `${progress}%` }}
-                            />
+                            <div className="h-full bg-primary transition-[width]" style={{ width: `${progress}%` }} />
                         </div>
                     )}
                     <DialogFooter>
@@ -378,5 +347,33 @@ function UploadDialog({ root, path, maxMb }: { root: AssetRoot; path: string; ma
                 </form>
             </DialogContent>
         </Dialog>
+    );
+}
+
+function FolderSearch({ root, path, search }: Pick<Props, 'root' | 'path' | 'search'>) {
+    const [query, setQuery] = useState(search ?? '');
+    const url = browseUrl(root, path, query);
+
+    useEffect(() => {
+        if (query === (search ?? '')) return;
+        const timer = setTimeout(() => {
+            router.get(url, {}, { preserveState: true, preserveScroll: true, replace: true });
+        }, 300);
+
+        return () => clearTimeout(timer);
+    }, [query, search, url]);
+
+    return (
+        <div className="relative w-full sm:w-64">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search this folder"
+                aria-label="Search this folder"
+                className="pl-8"
+            />
+        </div>
     );
 }

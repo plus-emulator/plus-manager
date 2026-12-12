@@ -30,7 +30,6 @@ type Props = {
 export default function Index({ configured, standard, settings_error, themes, max_upload_mb }: Props) {
     const can = useCan();
     const manage = can('themes.manage');
-    // A new key starts the settings form again from the saved settings after each save.
     const settingsKey = [
         standard,
         ...themes.filter((theme) => theme.active).map((theme) => `active:${theme.id}`),

@@ -24,7 +24,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useCan } from '@/hooks/use-can';
 import type { Site } from '@/types';
 
-type Props = { configured: boolean; sites: Site[]; error: string | null };
+type Props = { configured: boolean; sites: Site[]; read_error: string | null };
 
 const kinds: Record<NonNullable<Site['kind']>, string> = {
     proxy: 'Sends to',
@@ -33,7 +33,7 @@ const kinds: Record<NonNullable<Site['kind']>, string> = {
     files: 'Serves files from',
 };
 
-export default function Index({ configured, sites, error }: Props) {
+export default function Index({ configured, sites, read_error }: Props) {
     const can = useCan();
 
     return (
@@ -58,10 +58,10 @@ export default function Index({ configured, sites, error }: Props) {
                     No web server config is set. Set <code className="font-mono">NGINX_CONFIG</code> in the panel
                     settings to the nginx file that holds your sites.
                 </section>
-            ) : error ? (
+            ) : read_error ? (
                 <Alert variant="destructive">
                     <AlertTitle>The config could not be read</AlertTitle>
-                    <AlertDescription>{error}</AlertDescription>
+                    <AlertDescription>{read_error}</AlertDescription>
                 </Alert>
             ) : sites.length === 0 ? (
                 <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground shadow-xs">

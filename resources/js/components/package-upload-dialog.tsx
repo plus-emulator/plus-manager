@@ -27,20 +27,9 @@ type Props = {
     warning: string;
     accept: string;
     maxMb: number;
-    triggerLabel?: string;
-    triggerVariant?: 'default' | 'outline';
 };
 
-export function PackageUploadDialog({
-    url,
-    title,
-    description,
-    warning,
-    accept,
-    maxMb,
-    triggerLabel = 'Upload',
-    triggerVariant = 'default',
-}: Props) {
+export function PackageUploadDialog({ url, title, description, warning, accept, maxMb }: Props) {
     const [open, setOpen] = useState(false);
     const form = useForm<{ package: File | null; replace: boolean }>({ package: null, replace: false });
 
@@ -68,9 +57,9 @@ export function PackageUploadDialog({
         <Dialog open={open} onOpenChange={changeOpen}>
             <DialogTrigger
                 render={
-                    <Button variant={triggerVariant}>
+                    <Button>
                         <UploadIcon />
-                        {triggerLabel}
+                        Upload
                     </Button>
                 }
             />

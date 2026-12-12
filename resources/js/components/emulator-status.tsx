@@ -27,7 +27,6 @@ export function StatusDot({ className }: { className: string }) {
 
 export function EmulatorStatusPanel({ emulator, actions }: { emulator: EmulatorStatus; actions?: ReactNode }) {
     const service = services[emulator.service];
-    // The control port can lag behind a start, so this case swaps the summary instead of adding a line.
     const summary =
         emulator.service === 'running' && !emulator.rcon
             ? 'The emulator is on, but its control port does not answer yet.'
