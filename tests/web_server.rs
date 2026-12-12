@@ -557,3 +557,30 @@ async fn deleting_an_inline_site_preserves_sibling_blocks_and_directives(app: Ap
     assert_eq!(site.read(), format!("{before}{after}"));
     Ok(())
 }
+
+#[laravel::test]
+async fn saving_replaces_the_complete_config_and_preserves_its_link_and_mode(app: Application) -> laravel::Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let user = admin_with(&[Permission::WebServerManage]).await?;
+    let site = web_server(&app, Some("nginxctl"));
+    let _processes = process::fake();
+    let target = site.config.with_extension("target");
+    fs::rename(&site.config, &target)?;
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640))?;
+    symlink(&target, &site.config)?;
+    let previous = fs::File::open(&target)?;
+
+    app.put("/web-server/config")
+        .acting_as(&user)
+        .from("/web-server/config")
+        .form([("config", "server { listen 8080; }")])
+        .await
+        .assert_session_present("status");
+
+    assert_eq!(std::io::read_to_string(previous)?, CONFIG);
+    assert_eq!(fs::read_link(&site.config)?, target);
+    assert_eq!(fs::metadata(&target)?.permissions().mode() & 0o777, 0o640);
+    assert_eq!(site.read().trim(), "server { listen 8080; }");
+    Ok(())
+}
