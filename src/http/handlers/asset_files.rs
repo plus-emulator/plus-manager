@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use laravel::http::{File, UploadedFile};
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
@@ -49,7 +51,7 @@ pub async fn show(
         File::download(file)
     };
 
-    Ok(file.with_header("x-content-type-options", "nosniff"))
+    Ok(file)
 }
 
 pub async fn store(
@@ -68,6 +70,7 @@ pub async fn store(
     let overwrite = input.overwrite.unwrap_or(false);
     let limit = assets.max_upload_mb() * 1024 * 1024;
 
+    let mut names = HashSet::new();
     let mut problems = Vec::new();
     for file in &input.files {
         let name = file.client_name();
@@ -75,7 +78,9 @@ pub async fn store(
             problems.push(format!("{name} has a name or type that is not allowed"));
         } else if file.size() > limit {
             problems.push(format!("{name} is larger than {} MB", assets.max_upload_mb()));
-        } else if !overwrite && folder.join(name).exists() {
+        } else if !overwrite && !names.insert(name) {
+            problems.push(format!("{name} appears more than once"));
+        } else if !overwrite && folder.join(name).symlink_metadata().is_ok() {
             problems.push(format!("{name} already exists"));
         }
     }
@@ -85,7 +90,7 @@ pub async fn store(
 
     for file in &input.files {
         let name = file.client_name();
-        if let Err(error) = assets.store(&folder, name, file.path()).await {
+        if let Err(error) = assets.store(&folder, name, file.path(), overwrite).await {
             return Ok(Redirect::back().with("error", error.to_string()));
         }
         let target = format!("{}/{}", root.key, join_path(&folder_path, name));

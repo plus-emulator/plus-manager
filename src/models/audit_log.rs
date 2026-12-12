@@ -121,7 +121,14 @@ impl AuditLog {
             target: target.map(str::to_owned),
             ip: Some(ip.to_string()),
         })
-        .await?;
+        .await
+        .inspect_err(|_| {
+            tracing::error!(
+                actor_id = actor.id,
+                action = action.key(),
+                "could not record audit event"
+            )
+        })?;
 
         Ok(())
     }

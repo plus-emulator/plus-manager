@@ -12,8 +12,6 @@ use crate::http::handlers::{
 use crate::http::middleware::require_permission;
 use crate::support::permissions::Permission;
 
-/// The form limit for package uploads. `PACKAGE_MAX_UPLOAD_MB` is checked in the app, so a refusal names the
-/// package field, and must stay below this.
 const PACKAGE_FORM_MB: usize = 256;
 
 pub fn routes(route: &mut Router) {

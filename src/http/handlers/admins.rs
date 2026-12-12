@@ -9,6 +9,7 @@ use laravel::validation::ValidRequest;
 use serde::Serialize;
 
 use crate::models::{AdminPolicy, AuditAction, AuditLog, Role, User, Username};
+use crate::support::permissions::Permission;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -50,6 +51,10 @@ struct Admin {
     name: String,
     username: String,
     is_super_admin: bool,
+    editable: bool,
+    login_editable: bool,
+    super_admin_editable: bool,
+    deletable: bool,
     roles: Vec<RoleName>,
 }
 
@@ -68,32 +73,45 @@ struct RoleOption {
 
 pub async fn index(Authenticated(actor): Authenticated<User>) -> laravel::Result<Page> {
     let permissions = actor.permissions().await?;
-
-    let admins: Vec<Admin> = User::query()
-        .with(User::roles)
-        .order_by(User::username)
-        .get()
-        .await?
-        .into_iter()
-        .map(|user| Admin {
-            id: user.id,
-            name: user.name,
-            username: user.username,
-            is_super_admin: user.is_super_admin,
-            roles: user
-                .roles
-                .iter()
-                .map(|role| RoleName {
-                    id: role.id,
-                    name: role.name.clone(),
-                })
-                .collect(),
-        })
-        .collect();
-
+    let manage = permissions.contains(&Permission::AdminsManage);
+    let users = User::query().with(User::roles).order_by(User::username).get().await?;
+    let super_admins = users.iter().filter(|user| user.is_super_admin).count();
     let roles = Role::query().order_by(Role::name).get().await?;
     let ids: Vec<u64> = roles.iter().map(|role| role.id).collect();
     let role_permissions = Role::permissions_of(&ids).await?;
+
+    let admins: Vec<Admin> = users
+        .into_iter()
+        .map(|user| {
+            let editable = manage && AdminPolicy::can_update(&actor, &user, user.is_super_admin);
+            let login_editable = editable
+                && user.roles.iter().all(|role| {
+                    role_permissions
+                        .get(&role.id)
+                        .is_some_and(|role| AdminPolicy::can_take_over(&permissions, role))
+                });
+
+            Admin {
+                editable,
+                login_editable,
+                super_admin_editable: editable && actor.is_super_admin && (!user.is_super_admin || super_admins > 1),
+                deletable: login_editable && AdminPolicy::can_delete(&actor, &user),
+                id: user.id,
+                name: user.name,
+                username: user.username,
+                is_super_admin: user.is_super_admin,
+                roles: user
+                    .roles
+                    .iter()
+                    .map(|role| RoleName {
+                        id: role.id,
+                        name: role.name.clone(),
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+
     let roles: Vec<RoleOption> = roles
         .into_iter()
         .map(|role| RoleOption {
@@ -112,13 +130,14 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let roles: BTreeSet<u64> = input.roles.iter().copied().collect();
 
-    if !AdminPolicy::can_create(&actor, input.is_super_admin)
-        || !AdminPolicy::can_change_roles(&actor.permissions().await?, &BTreeSet::new(), &roles).await?
-    {
-        laravel::abort!(403);
-    }
-
     db::transaction(async |_| {
+        let (actor, actor_permissions) = super::authorize_write(actor.id, Permission::AdminsManage).await?;
+        if !AdminPolicy::can_create(&actor, input.is_super_admin)
+            || !AdminPolicy::can_change_roles(&actor_permissions, &BTreeSet::new(), &roles).await?
+        {
+            laravel::abort!(403);
+        }
+
         let admin = create!(User {
             name: &input.name,
             username: &input.username,
@@ -143,25 +162,30 @@ pub async fn store(
 
 pub async fn update(
     Authenticated(actor): Authenticated<User>,
-    mut admin: User,
+    admin: User,
     input: ValidRequest<EditAdmin>,
 ) -> laravel::Result<Redirect> {
-    let before: BTreeSet<u64> = admin.roles().get().await?.iter().map(|role| role.id).collect();
-    let after: BTreeSet<u64> = input.roles.iter().copied().collect();
-
-    let permissions = actor.permissions().await?;
-    let changes_login = input.username != admin.username || input.password.is_some();
-
-    if !AdminPolicy::can_update(&actor, &admin, input.is_super_admin)
-        || !AdminPolicy::can_change_roles(&permissions, &before, &after).await?
-        || (changes_login && !AdminPolicy::can_take_over(&permissions, &admin).await?)
-    {
-        laravel::abort!(403);
-    }
-
-    let was_super_admin = admin.is_super_admin;
-
     db::transaction(async |_| {
+        let (actor, actor_permissions) = super::authorize_write(actor.id, Permission::AdminsManage).await?;
+        let mut admin = User::find_or_fail(admin.id).await?;
+        let before: BTreeSet<u64> = admin.roles().get().await?.iter().map(|role| role.id).collect();
+        let after: BTreeSet<u64> = input.roles.iter().copied().collect();
+
+        let is_self = actor.id == admin.id;
+        let changes_login = input.username != admin.username || input.password.is_some();
+
+        if !AdminPolicy::can_update(&actor, &admin, input.is_super_admin)
+            || (is_self && input.password.is_some())
+            || !AdminPolicy::can_change_roles(&actor_permissions, &before, &after).await?
+            || (changes_login
+                && !is_self
+                && !AdminPolicy::can_take_over(&actor_permissions, &admin.permissions().await?))
+        {
+            laravel::abort!(403);
+        }
+
+        let was_super_admin = admin.is_super_admin;
+
         let mut update = admin
             .update()
             .name(&input.name)
@@ -195,13 +219,15 @@ pub async fn destroy(
     admin: User,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    if !AdminPolicy::can_delete(&actor, &admin)
-        || !AdminPolicy::can_take_over(&actor.permissions().await?, &admin).await?
-    {
-        laravel::abort!(403);
-    }
-
     db::transaction(async |_| {
+        let (actor, actor_permissions) = super::authorize_write(actor.id, Permission::AdminsManage).await?;
+        let admin = User::find_or_fail(admin.id).await?;
+        if !AdminPolicy::can_delete(&actor, &admin)
+            || !AdminPolicy::can_take_over(&actor_permissions, &admin.permissions().await?)
+        {
+            laravel::abort!(403);
+        }
+
         let username = admin.username.clone();
         let was_super_admin = admin.is_super_admin;
         admin.delete().await?;

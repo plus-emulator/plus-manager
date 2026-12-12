@@ -1,10 +1,12 @@
+mod support;
+
 use app::config::server::FirewallConfig;
-use app::models::{Role, User};
-use app::services::firewall::{Firewall, Rule, keeps_open, parse_rule};
+use app::services::firewall::{Firewall, NewRule, Protocol, Rule, RuleAction, keeps_open, parse_rule};
 use app::support::permissions::Permission;
 use laravel::process;
 use laravel::testing::prelude::*;
 use serde_json::Value;
+use support::admin_with;
 
 const STATUS: &str = "Status: active
 Logging: on (low)
@@ -35,12 +37,6 @@ tcp   LISTEN 0      4096               *:9093             *:*
 tcp   LISTEN 0      4096           [::1]:5432          [::]:*
 udp   UNCONN 0      0            0.0.0.0:6001       0.0.0.0:*
 ";
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
 
 fn firewall(app: &Application) {
     app.swap(Firewall::new(FirewallConfig {
@@ -112,8 +108,10 @@ async fn the_firewall_page_shows_the_status_and_the_rules(app: Application) -> l
         .component("Firewall/Index")
         .equals("configured", true)
         .equals("error", Value::Null)
+        .equals("read_error", Value::Null)
+        .equals("status", Value::Null)
         .equals(
-            "status",
+            "firewall_status",
             json!({ "active": true, "incoming": "deny", "outgoing": "allow" }),
         )
         .equals("protected_ports", json!([22]))
@@ -215,7 +213,10 @@ async fn the_firewall_page_shows_an_inactive_firewall(app: Application) -> larav
         .await
         .assert_ok()
         .assert_inertia()
-        .equals("status", json!({ "active": false, "incoming": null, "outgoing": null }))
+        .equals(
+            "firewall_status",
+            json!({ "active": false, "incoming": null, "outgoing": null }),
+        )
         .equals("rules", json!([]))
         .equals("ports.0.allowed", false);
 
@@ -240,9 +241,10 @@ async fn the_firewall_page_shows_a_command_error(app: Application) -> laravel::R
         .await
         .assert_ok()
         .assert_inertia()
-        .equals("status", Value::Null)
+        .equals("firewall_status", Value::Null)
         .equals("rules", json!([]))
-        .equals("error", "sudo: a password is required")
+        .equals("error", Value::Null)
+        .equals("read_error", "sudo: a password is required")
         .has_count("ports", 5);
 
     Ok(())
@@ -263,7 +265,7 @@ async fn the_firewall_page_says_when_no_command_is_set(app: Application) -> lara
         .assert_ok()
         .assert_inertia()
         .equals("configured", false)
-        .equals("status", Value::Null)
+        .equals("firewall_status", Value::Null)
         .equals("rules", json!([]));
 
     assert!(!ran_command_starting_with(&processes, "ufw"));
@@ -545,6 +547,39 @@ async fn switching_on_adds_no_rule_when_the_protected_ports_are_open(app: Applic
 }
 
 #[laravel::test]
+async fn the_firewall_page_keeps_action_messages_with_the_current_status(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::FirewallView, Permission::FirewallManage]).await?;
+    firewall(&app);
+    let _processes = ufw().with(
+        "sudo -n ufw disable",
+        process::result().error_output("disable failed\n").exit_code(1),
+    );
+
+    app.post("/firewall/enable")
+        .acting_as(&user)
+        .from("/firewall")
+        .follow_redirects()
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("status", "The firewall is on.")
+        .equals("firewall_status.active", true);
+
+    app.post("/firewall/disable")
+        .acting_as(&user)
+        .from("/firewall")
+        .follow_redirects()
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("error", "disable failed")
+        .equals("read_error", Value::Null)
+        .equals("firewall_status.active", true);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn switching_off_runs_ufw_disable(app: Application) -> laravel::Result<()> {
     let user = admin_with(&[Permission::FirewallManage]).await?;
     firewall(&app);
@@ -772,7 +807,6 @@ async fn switching_on_opens_a_protected_port_in_front_when_no_rule_keeps_it_open
     Ok(())
 }
 
-/// Regression guard: these rule lists already keep port 22 open today.
 #[laravel::test]
 async fn switching_on_adds_nothing_when_the_first_rule_for_a_protected_port_opens_it(
     app: Application,
@@ -907,7 +941,6 @@ async fn deleting_a_rule_that_does_not_open_a_protected_port_to_everyone_is_allo
     Ok(())
 }
 
-/// Regression guard: another rule keeps port 22 open in front of every block rule.
 #[laravel::test]
 async fn deleting_a_rule_is_allowed_when_another_rule_keeps_the_port_open(app: Application) -> laravel::Result<()> {
     let user = admin_with(&[Permission::FirewallManage]).await?;
@@ -1111,6 +1144,66 @@ async fn switching_on_opens_a_protected_port_in_front_of_a_block_rule_for_every_
         let enable = position(&processes, "sudo -n ufw --force enable");
         assert!(allow < enable, "port 22 is opened first for {rules:?}");
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_protected_ports_prevent_firewall_changes(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::FirewallManage]).await?;
+    let processes = ufw();
+
+    for ports in ["22,typo", "0", "65536", "22,,80", "22,", "22/tcp", "+22"] {
+        app.swap(Firewall::new(FirewallConfig {
+            command: Some("sudo -n ufw".to_owned()),
+            protected_ports: ports.to_owned(),
+        }));
+        app.post("/firewall/enable")
+            .acting_as(&user)
+            .from("/firewall")
+            .await
+            .assert_session_where("error", |error: String| error.contains("FIREWALL_PROTECTED_PORTS"));
+    }
+
+    processes.assert_nothing_ran();
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_firewall_service_refuses_rules_that_block_protected_ports(_app: Application) -> laravel::Result<()> {
+    let processes = ufw();
+    let firewall = Firewall::new(FirewallConfig {
+        command: Some("sudo -n ufw".to_owned()),
+        protected_ports: "22, 443".to_owned(),
+    });
+    let rule = NewRule {
+        action: RuleAction::Reject,
+        port: "440:445".to_owned(),
+        protocol: Protocol::Tcp,
+        from: None,
+        comment: None,
+    };
+
+    let error = firewall.add(&rule).await.unwrap_err();
+    assert!(error.to_string().contains("443"));
+    processes.assert_nothing_ran();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_empty_protected_port_list_still_allows_changes(_app: Application) -> laravel::Result<()> {
+    let processes = ufw();
+    let firewall = Firewall::new(FirewallConfig {
+        command: Some("sudo -n ufw".to_owned()),
+        protected_ports: String::new(),
+    });
+
+    firewall.enable().await?;
+    processes.assert_ran("sudo -n ufw --force enable");
+    assert!(!ran_command_starting_with(&processes, "sudo -n ufw prepend "));
 
     Ok(())
 }

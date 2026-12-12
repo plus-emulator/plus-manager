@@ -1,28 +1,14 @@
-use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 
+use super::inputs::{PackageUpload, PluginToggle};
 use crate::models::{AuditAction, AuditLog, User};
 use crate::services::packages::{PackageError, Packages};
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct Upload {
-    #[validate(required)]
-    package: UploadedFile,
-    replace: Option<bool>,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct Toggle {
-    enabled: bool,
-}
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     packages: Inject<Packages>,
-    input: ValidRequest<Upload>,
+    input: ValidRequest<PackageUpload>,
 ) -> laravel::Result<Redirect> {
     let outcome = packages
         .install_client_plugin(&input.package, input.replace.unwrap_or(false))
@@ -44,7 +30,7 @@ pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<String>,
     packages: Inject<Packages>,
-    input: ValidRequest<Toggle>,
+    input: ValidRequest<PluginToggle>,
 ) -> laravel::Result<Redirect> {
     let outcome = match packages.switch_client_plugin(&id, input.enabled).await {
         Ok(outcome) => outcome,

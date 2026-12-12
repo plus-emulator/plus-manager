@@ -22,19 +22,16 @@ pub struct FirewallStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Rule {
     pub spec: String,
-    pub action: String,
+    pub action: RuleAction,
     pub port: Option<String>,
     pub protocol: String,
     pub from: String,
     pub comment: Option<String>,
-    /// Deleting this rule would close a protected port.
     pub protected: bool,
     #[serde(skip)]
     pub outgoing: bool,
-    /// The host address the rule applies to, when it is not every address.
     #[serde(skip)]
     pub to: Option<String>,
-    /// The network interface the rule is limited to.
     #[serde(skip)]
     pub interface: Option<String>,
 }
@@ -66,7 +63,7 @@ impl RuleAction {
         }
     }
 
-    pub fn blocks(self) -> bool {
+    fn blocks(self) -> bool {
         matches!(self, Self::Deny | Self::Reject)
     }
 }
@@ -120,13 +117,18 @@ impl NewRule {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct FirewallError(pub String);
+pub enum FirewallError {
+    #[error("FIREWALL_PROTECTED_PORTS must be empty or a comma-separated list of ports from 1 to 65535.")]
+    InvalidProtectedPorts,
+    #[error("Port {0} must stay open, so nobody is locked out. Block one address instead.")]
+    ProtectedPort(u16),
+    #[error("{0}")]
+    Operation(String),
+}
 
-/// Runs `ufw` through `laravel::process`, so tests fake it with `process::fake()`.
 pub struct Firewall {
     command: Option<Vec<String>>,
-    protected_ports: Vec<u16>,
+    protected_ports: Option<Vec<u16>>,
     changes: Mutex<()>,
 }
 
@@ -137,16 +139,16 @@ async fn firewall(config: Section<FirewallConfig>) -> laravel::Result<Firewall> 
 
 impl Firewall {
     pub fn new(config: FirewallConfig) -> Self {
-        let command = config
-            .command
-            .map(|command| command.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
-            .filter(|command| !command.is_empty());
-        let protected_ports = config
-            .protected_ports
-            .split(',')
-            .filter_map(|port| port.trim().parse().ok())
-            .filter(|port| *port > 0)
-            .collect();
+        let command = super::command_args(config.command.as_deref());
+        let protected_ports = if config.protected_ports.is_empty() {
+            Some(Vec::new())
+        } else {
+            config
+                .protected_ports
+                .split(',')
+                .map(|port| parse_port(port.trim()))
+                .collect()
+        };
 
         Self {
             command,
@@ -160,7 +162,7 @@ impl Firewall {
     }
 
     pub fn protected_ports(&self) -> &[u16] {
-        &self.protected_ports
+        self.protected_ports.as_deref().unwrap_or_default()
     }
 
     pub async fn status(&self) -> Result<FirewallStatus, FirewallError> {
@@ -179,7 +181,7 @@ impl Firewall {
             let mut without = rules.clone();
             without.remove(index);
             rules[index].protected = self
-                .protected_ports
+                .protected_ports()
                 .iter()
                 .any(|port| keeps_open(&rules, *port) && !keeps_open(&without, *port));
         }
@@ -219,22 +221,23 @@ impl Firewall {
         ports
     }
 
-    pub fn blocks_protected_port(&self, rule: &NewRule) -> Option<u16> {
+    fn blocks_protected_port(&self, rule: &NewRule) -> Option<u16> {
         let broad = rule.from.as_deref().is_none_or(broad_source);
         if !rule.action.blocks() || rule.protocol == Protocol::Udp || !broad {
             return None;
         }
 
-        self.protected_ports
+        self.protected_ports()
             .iter()
             .copied()
             .find(|port| port_covers(&rule.port, *port))
     }
 
-    /// A block rule goes in front of the allow rules, because ufw uses the first rule that matches.
-    /// Returns the rule without `prepend`, as `ufw show added` lists it.
     pub async fn add(&self, rule: &NewRule) -> Result<String, FirewallError> {
         let _changing = self.changes.lock().await;
+        if let Some(port) = self.blocks_protected_port(rule) {
+            return Err(FirewallError::ProtectedPort(port));
+        }
         let arguments = rule.arguments();
         let position = rule.action.blocks().then_some("prepend");
         self.ufw(position.into_iter().chain(arguments.iter().map(String::as_str)))
@@ -246,12 +249,11 @@ impl Firewall {
     pub async fn delete(&self, spec: &str) -> Result<(), FirewallError> {
         let _changing = self.changes.lock().await;
         let rules = self.rules().await?;
-        let rule = rules
-            .iter()
-            .find(|rule| rule.spec == spec)
-            .ok_or_else(|| FirewallError("This rule does not exist any more. Reload the page.".to_owned()))?;
+        let rule = rules.iter().find(|rule| rule.spec == spec).ok_or_else(|| {
+            FirewallError::Operation("This rule does not exist any more. Reload the page.".to_owned())
+        })?;
         if rule.protected {
-            return Err(FirewallError(
+            return Err(FirewallError::Operation(
                 "This rule keeps a protected port open. Add another rule for that port first.".to_owned(),
             ));
         }
@@ -269,7 +271,7 @@ impl Firewall {
     pub async fn enable(&self) -> Result<(), FirewallError> {
         let _changing = self.changes.lock().await;
         let rules = self.rules().await?;
-        for port in &self.protected_ports {
+        for port in self.protected_ports() {
             if !keeps_open(&rules, *port) {
                 let port = format!("{port}/tcp");
                 self.ufw(["prepend", "allow", port.as_str(), "comment", KEEP_OPEN_COMMENT])
@@ -286,10 +288,13 @@ impl Firewall {
     }
 
     async fn ufw<'a>(&self, arguments: impl IntoIterator<Item = &'a str>) -> Result<String, FirewallError> {
+        if self.protected_ports.is_none() {
+            return Err(FirewallError::InvalidProtectedPorts);
+        }
         let command = self
             .command
             .as_ref()
-            .ok_or_else(|| FirewallError("No firewall command is set.".to_owned()))?;
+            .ok_or_else(|| FirewallError::Operation("No firewall command is set.".to_owned()))?;
         let words: Vec<String> = command
             .iter()
             .cloned()
@@ -300,32 +305,26 @@ impl Firewall {
             .timeout(30.seconds())
             .run()
             .await
-            .map_err(|error| FirewallError(format!("The firewall command could not run: {error}")))?;
+            .map_err(|error| FirewallError::Operation(format!("The firewall command could not run: {error}")))?;
 
         if result.successful() {
             return Ok(result.output().into_owned());
         }
 
-        let output = result.error_output();
-        let output = output.trim();
-        Err(FirewallError(if output.is_empty() {
-            "The firewall command failed.".to_owned()
-        } else {
-            output.to_owned()
-        }))
+        Err(FirewallError::Operation(super::command_failure(
+            &result.error_output(),
+            "The firewall command failed.".to_owned(),
+        )))
     }
 }
 
 impl Rule {
-    /// Lets everyone reach `port` over TCP.
     pub fn opens(&self, port: u16) -> bool {
         self.allows(port, "tcp") && self.from == "Anywhere" && self.to.is_none() && self.interface.is_none()
     }
 
-    /// Blocks `port` over TCP for everyone or for a large network. A rule without a port, or with an app
-    /// profile whose ports the panel cannot see, may block every port.
     pub fn closes(&self, port: u16) -> bool {
-        matches!(self.action.as_str(), "deny" | "reject")
+        self.action.blocks()
             && self.incoming_over("tcp")
             && self
                 .port
@@ -335,9 +334,8 @@ impl Rule {
             && (self.from == "Anywhere" || broad_source(&self.from))
     }
 
-    /// Ignores the source, so a port open to one network still counts as allowed.
     fn allows(&self, port: u16, protocol: &str) -> bool {
-        matches!(self.action.as_str(), "allow" | "limit") && self.covers(port, protocol)
+        matches!(self.action, RuleAction::Allow | RuleAction::Limit) && self.covers(port, protocol)
     }
 
     fn covers(&self, port: u16, protocol: &str) -> bool {
@@ -349,7 +347,6 @@ impl Rule {
     }
 }
 
-/// ufw uses the first rule that matches, so the first rule that opens or closes `port` decides.
 pub fn keeps_open(rules: &[Rule], port: u16) -> bool {
     rules
         .iter()
@@ -357,7 +354,6 @@ pub fn keeps_open(rules: &[Rule], port: u16) -> bool {
         .is_some_and(|rule| rule.opens(port))
 }
 
-/// A network larger than a /8 for IPv4 or a /16 for IPv6, such as `0.0.0.0/0`. A bare address is never broad.
 fn broad_source(source: &str) -> bool {
     let Some((address, prefix)) = source.split_once('/') else {
         return false;
@@ -373,12 +369,10 @@ fn join(words: &[String]) -> String {
     shlex::try_join(words.iter().map(String::as_str)).unwrap_or_else(|_| words.join(" "))
 }
 
-/// ufw takes an app profile, such as `OpenSSH`, where a port can go.
 fn names_app(ports: &str) -> bool {
     !ports.chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | ':'))
 }
 
-/// `22`, `6000:6007` and `80,443` all name ports.
 pub fn port_covers(ports: &str, port: u16) -> bool {
     ports.split(',').any(|part| match part.split_once(':') {
         Some((low, high)) => match (low.parse::<u16>(), high.parse::<u16>()) {
@@ -389,27 +383,26 @@ pub fn port_covers(ports: &str, port: u16) -> bool {
     })
 }
 
-/// A port, a port list or a range, each port from 1 to 65535.
+fn parse_port(text: &str) -> Option<u16> {
+    if !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<u16>().ok().filter(|port| *port > 0)
+}
+
 pub fn valid_ports(ports: &str) -> bool {
-    !ports.is_empty()
-        && ports.split(',').all(|part| {
-            let number = |text: &str| {
-                !text.is_empty()
-                    && text.chars().all(|c| c.is_ascii_digit())
-                    && text.parse::<u16>().is_ok_and(|port| port > 0)
-            };
-            match part.split_once(':') {
-                Some((low, high)) => number(low) && number(high) && low.parse::<u16>().ok() < high.parse::<u16>().ok(),
-                None => number(part),
-            }
-        })
+    ports.split(',').all(|part| match part.split_once(':') {
+        Some((low, high)) => parse_port(low)
+            .zip(parse_port(high))
+            .is_some_and(|(low, high)| low < high),
+        None => parse_port(part).is_some(),
+    })
 }
 
 pub fn is_range(ports: &str) -> bool {
     ports.contains(':') || ports.contains(',')
 }
 
-/// An IP address or a network in CIDR form.
 pub fn valid_source(source: &str) -> bool {
     let (address, prefix) = match source.split_once('/') {
         Some((address, prefix)) => (address, Some(prefix)),
@@ -457,10 +450,13 @@ fn parse_status(output: &str) -> FirewallStatus {
 
 pub fn parse_rule(spec: &str) -> Option<Rule> {
     let words = shlex::split(spec)?;
-    let action = words.first()?.clone();
-    if !matches!(action.as_str(), "allow" | "deny" | "reject" | "limit") {
-        return None;
-    }
+    let action = match words.first()?.as_str() {
+        "allow" => RuleAction::Allow,
+        "deny" => RuleAction::Deny,
+        "reject" => RuleAction::Reject,
+        "limit" => RuleAction::Limit,
+        _ => return None,
+    };
 
     let mut rule = Rule {
         spec: spec.to_owned(),

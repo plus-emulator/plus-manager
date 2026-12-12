@@ -425,6 +425,31 @@ async fn deleting_a_client_plugin_cleans_the_enabled_list_and_keeps_a_backup(app
 }
 
 #[laravel::test]
+async fn a_failed_settings_save_keeps_the_plugin_and_existing_backups(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::PluginsInstall]).await?;
+    let hotel = hotel(&app);
+    write(&hotel.backups().join("ui-config"), b"not a directory");
+    for day in 1..=5 {
+        let backup = format!("client-plugins/petshop-2026120{day}T000000.000000/petshop/plugin.json");
+        write(&hotel.backups().join(backup), b"previous version");
+    }
+    let before = hotel.snapshot();
+
+    app.delete("/client-plugins/petshop")
+        .acting_as(&user)
+        .from("/plugins")
+        .await
+        .assert_redirect_to("/plugins")
+        .assert_session_present("error")
+        .assert_session_missing("status");
+
+    assert_eq!(hotel.snapshot(), before);
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_client_plugin_id_that_is_not_a_real_folder_gives_404(app: Application) -> laravel::Result<()> {
     let user = admin_with(&[Permission::PluginsToggle, Permission::PluginsInstall]).await?;
     let hotel = hotel(&app);

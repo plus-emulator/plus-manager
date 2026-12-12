@@ -12,6 +12,7 @@ pub async fn require_permission(
     permission: Permission,
 ) -> laravel::Result<Response> {
     if !user.permissions().await?.contains(&permission) {
+        tracing::warn!(actor_id = user.id, permission = permission.key(), "permission denied");
         laravel::abort!(403);
     }
 

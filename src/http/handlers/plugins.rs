@@ -1,25 +1,11 @@
-use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 
+use super::inputs::{PackageUpload, PluginToggle};
 use crate::models::{AuditAction, AuditLog, User};
 use crate::services::packages::{Kind, PackageError, Packages};
 use crate::services::rcon::{PluginId, Rcon};
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct Toggle {
-    enabled: bool,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct Upload {
-    #[validate(required)]
-    package: UploadedFile,
-    replace: Option<bool>,
-}
 
 pub async fn index(rcon: Inject<Rcon>, packages: Inject<Packages>) -> Page {
     let (mut plugins, available) = match rcon.plugins().await {
@@ -57,7 +43,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     packages: Inject<Packages>,
     rcon: Inject<Rcon>,
-    input: ValidRequest<Upload>,
+    input: ValidRequest<PackageUpload>,
 ) -> laravel::Result<Redirect> {
     let outcome = packages
         .install_server_plugin(&rcon, &input.package, input.replace.unwrap_or(false))
@@ -79,7 +65,7 @@ pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<PluginId>,
     rcon: Inject<Rcon>,
-    input: ValidRequest<Toggle>,
+    input: ValidRequest<PluginToggle>,
 ) -> laravel::Result<Redirect> {
     let answer = match rcon.toggle_plugin(&id, input.enabled).await {
         Ok(answer) => answer,

@@ -1,3 +1,5 @@
+mod support;
+
 use app::models::{Role, User};
 use app::support::permissions::Permission;
 use laravel::db::{self, values};
@@ -5,12 +7,7 @@ use laravel::hash;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
+use support::admin_with;
 
 #[laravel::test]
 async fn guests_see_the_login_page(app: Application) {
@@ -597,4 +594,13 @@ async fn a_page_sends_a_content_security_policy_with_the_nonce_of_its_inline_scr
         .header("content-security-policy")
         .expect("every page has a content-security-policy header");
     assert_ne!(script_nonce(next_policy), nonce, "each response has its own nonce");
+}
+
+#[laravel::test]
+async fn login_responses_limit_referrers_and_content_sniffing(app: Application) {
+    app.get("/login")
+        .await
+        .assert_ok()
+        .assert_header("referrer-policy", "same-origin")
+        .assert_header("x-content-type-options", "nosniff");
 }

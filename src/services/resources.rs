@@ -133,12 +133,9 @@ impl Resources {
 }
 
 const SAMPLE: Duration = Duration::from_millis(250);
-/// A new sample is kept at most once a second, so the older kept sample stays useful to measure against.
 const MIN_SAMPLE_AGE: Duration = Duration::from_secs(1);
 const MAX_SAMPLE_AGE: Duration = Duration::from_secs(60);
 
-/// The counters that rates are measured between. The two newest are kept for the whole process,
-/// so a read only waits when no kept sample is old enough.
 #[derive(Debug, Clone)]
 struct Sample {
     cpu: Vec<CpuTimes>,
@@ -147,7 +144,6 @@ struct Sample {
     taken: Instant,
 }
 
-/// Newest first, at most two.
 static SAMPLES: Mutex<Vec<Sample>> = Mutex::new(Vec::new());
 
 impl Sample {
@@ -188,15 +184,12 @@ fn remember(sample: Sample) {
     }
 }
 
-/// The index of the kept sample to measure against, given their ages from newest to oldest:
-/// the newest one of at least a second, else the oldest one of at least the fresh sample time.
 pub fn usable_sample(ages: &[Duration]) -> Option<usize> {
     ages.iter()
         .position(|age| (MIN_SAMPLE_AGE..=MAX_SAMPLE_AGE).contains(age))
         .or_else(|| ages.iter().rposition(|age| (SAMPLE..=MAX_SAMPLE_AGE).contains(age)))
 }
 
-/// The rate of a counter that grew from `then` to `now` in `elapsed`.
 pub fn per_second(now: u64, then: u64, elapsed: Duration) -> u64 {
     if elapsed.is_zero() {
         return 0;
@@ -218,7 +211,6 @@ async fn disks() -> Vec<Disk> {
     .await;
 
     match result {
-        // `df` exits with 1 when one mount cannot be read, but still prints the others.
         Ok(result) => parse_df(&result.output()),
         Err(error) => {
             tracing::warn!(%error, "could not read the disk usage");
@@ -290,7 +282,6 @@ fn cpu_times(stat: &str) -> Vec<CpuTimes> {
                 .skip(1)
                 .filter_map(|value| value.parse().ok())
                 .collect();
-            // Guest time is already counted in user time, so only the first eight columns add up.
             let total = values.iter().take(8).sum();
             let idle = values.get(3).copied().unwrap_or(0) + values.get(4).copied().unwrap_or(0);
 

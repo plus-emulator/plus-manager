@@ -75,7 +75,6 @@ impl Reload {
     }
 }
 
-/// A plugin id as the emulator accepts it: a lowercase letter, then 2 to 23 lowercase letters or digits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginId(String);
 
@@ -111,7 +110,6 @@ pub struct Plugin {
     pub detail: String,
     pub enabled: bool,
     pub can_toggle: bool,
-    /// The plugin's files are in the emulator's plugins folder, so the panel may delete them.
     pub installed: bool,
 }
 
@@ -123,7 +121,6 @@ pub struct RconReply {
     pub detail: Option<String>,
 }
 
-/// The emulator leaves out `result` and `detail` when they are null.
 #[derive(Deserialize)]
 struct WireReply {
     status: i64,
@@ -135,7 +132,6 @@ struct WireReply {
 }
 
 impl RconReply {
-    /// The result lines when the emulator ran the command, otherwise its reason as an error.
     pub fn into_lines(self) -> Result<Vec<String>, RconError> {
         if self.status != 0 {
             let reason = self.detail.filter(|detail| !detail.is_empty()).unwrap_or(self.message);
@@ -193,8 +189,6 @@ impl Rcon {
         }
     }
 
-    /// A client that records commands instead of opening a socket. By default the emulator
-    /// answers every command with status 0 and no result lines.
     pub fn fake() -> Self {
         Self {
             mode: Mode::Fake(FakeRcon::default()),
@@ -245,7 +239,6 @@ impl Rcon {
         Ok(Plugin::parse_list(&lines))
     }
 
-    /// Switches a plugin on or off and returns the emulator's answer.
     pub async fn toggle_plugin(&self, id: &PluginId, enabled: bool) -> Result<Vec<String>, RconError> {
         let action = if enabled { "enable" } else { "disable" };
 
@@ -256,8 +249,6 @@ impl Rcon {
         self.send(PLUGINS_COMMAND, &["info", id.as_str()]).await?.into_lines()
     }
 
-    /// Makes the emulator read the plugin folder again: a new plugin starts, a replaced one restarts and one whose
-    /// files are gone stops.
     pub async fn reload_plugin(&self, id: &PluginId) -> Result<Vec<String>, RconError> {
         self.send(PLUGINS_COMMAND, &["reload", id.as_str()]).await?.into_lines()
     }
@@ -342,7 +333,6 @@ impl FakeRcon {
     }
 }
 
-/// Only the exact commands the panel sends. `plugins forget` and `plugins restart` are never allowed.
 fn is_allowed(command: &str, parameters: &[&str]) -> bool {
     if command == PLUGINS_COMMAND {
         return match parameters {
@@ -403,7 +393,6 @@ async fn exchange(config: &RconConfig, command: &str, parameters: &[&str]) -> Re
     parse_reply(&reply)
 }
 
-/// The emulator answers with exactly one JSON line and then closes the connection.
 fn parse_reply(reply: &[u8]) -> Result<RconReply, RconError> {
     if reply.len() as u64 > MAX_REPLY_BYTES {
         return Err(RconError::InvalidReply);
@@ -428,7 +417,6 @@ fn parse_reply(reply: &[u8]) -> Result<RconReply, RconError> {
 }
 
 impl Plugin {
-    /// Parses the lines of `plugins list`. Fields are separated by two spaces.
     pub fn parse_list(lines: &[String]) -> Vec<Plugin> {
         lines.iter().filter_map(|line| Self::parse(line)).collect()
     }

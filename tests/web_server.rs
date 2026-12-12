@@ -1,8 +1,10 @@
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
+use support::admin_with;
 
 use app::config::server::WebServerConfig;
-use app::models::{Role, User};
 use app::services::nginx::{WebServer, WebServerError};
 use app::support::permissions::Permission;
 use laravel::process;
@@ -33,12 +35,6 @@ server {
     root /var/www/files;
 }
 "#;
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
 
 struct Site {
     _dir: TempDir,
@@ -169,6 +165,69 @@ async fn the_config_page_shows_the_config_and_the_backups(app: Application) -> l
         .component("WebServer/Config")
         .equals("config", CONFIG)
         .equals("backups", json!([]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn web_server_read_errors_are_separate_from_action_errors(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::WebServerView]).await?;
+    let site = web_server(&app, Some("nginxctl"));
+    fs::remove_file(site.config)?;
+
+    for path in ["/web-server", "/web-server/config"] {
+        app.get(path)
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("error", Value::Null)
+            .satisfies("read_error", |error: String| error.contains("could not be read"));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_save_shows_the_error_alongside_the_current_config(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::WebServerView, Permission::WebServerManage]).await?;
+    let _site = web_server(&app, Some("nginxctl"));
+    let _processes = process::fake().with(
+        "nginxctl test",
+        process::result().error_output("invalid config\n").exit_code(1),
+    );
+
+    app.put("/web-server/config")
+        .acting_as(&user)
+        .from("/web-server/config")
+        .form([("config", "server { listen 80; }}")])
+        .follow_redirects()
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("config", CONFIG)
+        .equals("error", "invalid config")
+        .equals("read_error", Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_site_deletion_shows_the_error_alongside_the_sites(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::WebServerView, Permission::WebServerManage]).await?;
+    let _site = web_server(&app, Some("nginxctl"));
+
+    app.delete("/web-server/sites/9")
+        .acting_as(&user)
+        .from("/web-server")
+        .form([("name", "files.example.com")])
+        .follow_redirects()
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("sites", 3)
+        .equals("error", WebServerError::Changed.to_string())
+        .equals("read_error", Value::Null);
 
     Ok(())
 }
@@ -582,5 +641,23 @@ async fn saving_replaces_the_complete_config_and_preserves_its_link_and_mode(app
     assert_eq!(fs::read_link(&site.config)?, target);
     assert_eq!(fs::metadata(&target)?.permissions().mode() & 0o777, 0o640);
     assert_eq!(site.read().trim(), "server { listen 8080; }");
+    Ok(())
+}
+
+#[laravel::test]
+async fn nginx_config_backups_are_private(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::WebServerManage]).await?;
+    let site = web_server(&app, Some("nginxctl"));
+    let _processes = process::fake();
+
+    app.put("/web-server/config")
+        .acting_as(&user)
+        .from("/web-server/config")
+        .form([("config", "server { listen 8080; }")])
+        .await
+        .assert_session_present("status");
+
+    assert_eq!(support::mode(&site.backup_files()[0]), 0o600);
+    assert_eq!(support::mode(&site.backups), 0o700);
     Ok(())
 }

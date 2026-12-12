@@ -1,21 +1,17 @@
+mod support;
+
 use std::io;
 use std::time::Duration;
+use support::admin_with;
 
 use app::config::emulator::EmulatorConfig;
 use app::config::server::ServicesConfig;
-use app::models::{Role, User};
 use app::services::resources::{per_second, usable_sample};
 use app::services::system::ServiceManager;
 use app::support::permissions::Permission;
 use laravel::process;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
 
 fn services(app: &Application, control_command: Option<&str>) {
     app.swap(ServiceManager::new(
@@ -79,9 +75,9 @@ async fn the_server_page_lists_each_service_with_its_state(app: Application) -> 
         .equals(
             "services",
             json!([
-                { "name": "emulator", "label": "Emulator", "state": "running", "can_stop": true },
-                { "name": "db", "label": "Database", "state": "stopped", "can_stop": true },
-                { "name": "web", "label": "Web server", "state": "unknown", "can_stop": true },
+                { "name": "emulator", "label": "Emulator", "state": "running", "can_stop": true, "is_emulator": true },
+                { "name": "db", "label": "Database", "state": "stopped", "can_stop": true, "is_emulator": false },
+                { "name": "web", "label": "Web server", "state": "unknown", "can_stop": true, "is_emulator": false },
             ]),
         );
 
@@ -352,6 +348,7 @@ async fn the_logs_page_shows_the_last_lines_of_a_service(app: Application) -> la
         .component("Server/Logs")
         .equals("service", json!({ "name": "emulator", "label": "Emulator" }))
         .equals("log", "line one\nline two\n")
+        .equals("read_error", Value::Null)
         .equals("error", Value::Null);
 
     processes.assert_ran("hotelctl logs emulator");
@@ -392,7 +389,8 @@ async fn a_failed_log_read_shows_the_error_on_the_page(app: Application) -> lara
         .assert_ok()
         .assert_inertia()
         .equals("log", "")
-        .equals("error", "No log for db");
+        .equals("error", Value::Null)
+        .equals("read_error", "No log for db");
 
     Ok(())
 }
@@ -470,7 +468,6 @@ async fn the_server_page_says_which_services_can_be_stopped(app: Application) ->
     Ok(())
 }
 
-/// Regression guard: the states keep the order of the list when they are checked at the same time.
 #[laravel::test]
 async fn the_server_page_keeps_the_list_order_of_many_services(app: Application) -> laravel::Result<()> {
     let user = admin_with(&[Permission::ServerView]).await?;
@@ -554,4 +551,81 @@ fn rates_are_measured_against_a_sample_that_is_old_enough() {
     assert_eq!(usable_sample(&ages(&[0.1, 61.0])), None, "over 60 seconds is too old");
     assert_eq!(usable_sample(&ages(&[61.0, 120.0])), None);
     assert_eq!(usable_sample(&[]), None);
+}
+
+#[laravel::test]
+async fn emulator_power_from_server_requires_both_permissions(app: Application) -> laravel::Result<()> {
+    services(&app, Some("hotelctl"));
+    let processes = process::fake();
+
+    for permission in [Permission::ServicesPower, Permission::EmulatorPower] {
+        let user = admin_with(&[permission]).await?;
+        for action in ["start", "stop", "restart"] {
+            app.post("/server/services/emulator/power")
+                .acting_as(&user)
+                .form([("action", action)])
+                .await
+                .assert_forbidden();
+        }
+    }
+    processes.assert_nothing_ran();
+    app.assert_database_empty("audit_logs").await;
+
+    let user = admin_with(&[Permission::ServicesPower, Permission::EmulatorPower]).await?;
+    app.post("/server/services/emulator/power")
+        .acting_as(&user)
+        .from("/server")
+        .form([("action", "restart")])
+        .await
+        .assert_session_present("status");
+    processes.assert_ran("hotelctl restart emulator");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn systemd_emulator_unit_names_use_the_same_permissions(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::ServicesPower]).await?;
+    app.swap(ServiceManager::new(
+        ServicesConfig {
+            control_command: None,
+            services: "plusemu.service=Emulator".to_owned(),
+            keep_running: String::new(),
+        },
+        EmulatorConfig {
+            service: "plusemu".to_owned(),
+        },
+    ));
+    let processes = process::fake();
+
+    app.post("/server/services/plusemu.service/power")
+        .acting_as(&user)
+        .form([("action", "stop")])
+        .await
+        .assert_forbidden();
+
+    processes.assert_nothing_ran();
+    Ok(())
+}
+
+#[laravel::test]
+async fn long_command_errors_are_bounded_in_the_session(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::ServicesPower]).await?;
+    services(&app, Some("hotelctl"));
+    let _processes = process::fake().with(
+        "hotelctl start db",
+        process::result()
+            .error_output("Database offline. ".repeat(1000))
+            .exit_code(1),
+    );
+
+    app.post("/server/services/db/power")
+        .acting_as(&user)
+        .from("/server")
+        .form([("action", "start")])
+        .await
+        .assert_session_where("error", |error: String| {
+            error.starts_with("Database offline.") && error.len() <= 4096
+        });
+    Ok(())
 }

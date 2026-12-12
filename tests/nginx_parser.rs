@@ -1,5 +1,3 @@
-//! A stack overflow aborts the whole test binary, so these tests have a file of their own.
-
 use app::services::nginx::sites;
 
 fn names(text: &str) -> Vec<String> {

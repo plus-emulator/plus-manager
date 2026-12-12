@@ -600,6 +600,63 @@ async fn deleting_a_theme_cleans_the_settings_and_keeps_a_backup(app: Applicatio
 }
 
 #[laravel::test]
+async fn deleting_the_last_theme_choice_requires_the_standard_look(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&manager()).await?;
+    let hotel = hotel(&app);
+    let settings = UI_CONFIG.replace("\"theme.standard\": true", "\"theme.standard\": false");
+    fs::write(hotel.ui_config(), &settings)?;
+    let before = hotel.snapshot();
+
+    app.delete("/themes/ocean")
+        .acting_as(&user)
+        .from("/themes")
+        .await
+        .assert_redirect_to("/themes")
+        .assert_session_present("error")
+        .assert_session_missing("status");
+
+    assert_eq!(hotel.snapshot(), before);
+    app.assert_database_empty("audit_logs").await;
+
+    let settings = settings.replace("\"ocean\"\n    ]", "\"ocean\", \"lagoon\"\n    ]");
+    fs::write(hotel.ui_config(), settings)?;
+    app.delete("/themes/ocean")
+        .acting_as(&user)
+        .from("/themes")
+        .await
+        .assert_redirect_to("/themes")
+        .assert_session_present("status");
+
+    let saved: Value = serde_json::from_str(&hotel.read_ui_config())?;
+    assert_eq!(saved["theme.choices"], json!(["lagoon"]));
+    assert_eq!(saved["theme.standard"], false);
+    assert!(!hotel.themes().join("ocean").exists());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_theme_backup_keeps_the_theme_and_its_settings(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&manager()).await?;
+    let hotel = hotel(&app);
+    write(&hotel.backups().join("themes"), b"not a directory");
+
+    app.delete("/themes/ocean")
+        .acting_as(&user)
+        .from("/themes")
+        .await
+        .assert_redirect_to("/themes")
+        .assert_session_present("error")
+        .assert_session_missing("status");
+
+    assert_eq!(hotel.read_ui_config(), UI_CONFIG);
+    assert!(hotel.themes().join("ocean/theme.json").is_file());
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_theme_folder_without_a_manifest_can_be_deleted(app: Application) -> laravel::Result<()> {
     let user = admin_with(&manager()).await?;
     let hotel = hotel(&app);
@@ -725,5 +782,40 @@ async fn theme_actions_need_a_client_folder(app: Application) -> laravel::Result
 
     app.assert_database_empty("audit_logs").await;
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_config_backups_are_private(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&manager()).await?;
+    let hotel = hotel(&app);
+
+    app.put("/themes/settings")
+        .acting_as(&user)
+        .from("/themes")
+        .form([("active", "lagoon"), ("choices[]", "lagoon"), ("standard", "0")])
+        .await
+        .assert_session_present("status");
+
+    let folder = hotel.backups().join("ui-config");
+    assert_eq!(mode(&folder.join(&hotel.backups_of("ui-config")[0])), 0o600);
+    assert_eq!(mode(&folder), 0o700);
+    Ok(())
+}
+
+#[laravel::test]
+async fn theme_metadata_is_displayed_without_control_characters(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&manager()).await?;
+    let hotel = hotel(&app);
+    let mut manifest: Value = serde_json::from_slice(&theme_json("ocean", "Day\nNight", "1\t2"))?;
+    manifest["authors"] = json!(["A\rB"]);
+    fs::write(hotel.themes().join("ocean/theme.json"), serde_json::to_vec(&manifest)?)?;
+    let listing = app.get("/themes").acting_as(&viewer).await;
+    let page = listing.assert_inertia();
+    let themes = page.prop("themes").and_then(Value::as_array).unwrap();
+    let ocean = themes.iter().find(|row| row["id"] == "ocean").unwrap();
+    assert_eq!(ocean["name"], "Day�Night");
+    assert_eq!(ocean["version"], "1�2");
+    assert_eq!(ocean["authors"], json!(["A�B"]));
     Ok(())
 }

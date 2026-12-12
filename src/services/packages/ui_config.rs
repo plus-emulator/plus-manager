@@ -1,10 +1,6 @@
-//! Reads and edits the four theme and plugin keys of the hotel's `ui-config.json`. Every other key keeps its
-//! place and its exact text, because untouched values are carried as raw JSON.
-
 use std::fmt;
-use std::fs::{self, OpenOptions, Permissions};
-use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -13,7 +9,8 @@ use serde_json::Value;
 use serde_json::ser::{PrettyFormatter, Serializer};
 use serde_json::value::RawValue;
 
-use super::disk;
+use super::{PackageError, disk};
+use crate::services::config_file;
 
 pub const UNREADABLE: &str = "The client settings file could not be read";
 
@@ -31,7 +28,6 @@ pub struct UiConfig {
 }
 
 impl UiConfig {
-    /// Reads the file. The error is the reason, for the admin.
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
         let Entries(entries) = serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -50,7 +46,6 @@ impl UiConfig {
         Ok(config)
     }
 
-    /// The full message for a file that cannot be read.
     pub fn problem(reason: &str) -> String {
         format!("{UNREADABLE}: {reason}")
     }
@@ -77,13 +72,21 @@ impl UiConfig {
         self.set(THEME_STANDARD, &standard);
     }
 
-    /// Takes a deleted theme out of the choices and clears it when it is the active one.
-    pub fn forget_theme(&mut self, id: &str) {
-        let choices: Vec<String> = self.theme_choices().into_iter().filter(|choice| choice != id).collect();
+    pub fn forget_theme(&mut self, id: &str) -> Result<(), PackageError> {
+        let mut choices = self.theme_choices();
+        if !self.theme_standard() && !choices.is_empty() && choices.iter().all(|choice| choice == id) {
+            return Err(PackageError::Refused(
+                "Pick another theme or turn on the standard look before deleting this theme.".to_owned(),
+            ));
+        }
+
+        choices.retain(|choice| choice != id);
         self.set(THEME_CHOICES, &choices);
         if self.theme_active() == id {
             self.set(THEME_ACTIVE, &"");
         }
+
+        Ok(())
     }
 
     pub fn set_plugin(&mut self, id: &str, enabled: bool) {
@@ -103,47 +106,17 @@ impl UiConfig {
         self.changed
     }
 
-    /// Keeps a copy of the old file, then writes the new text to a temporary file next to the real file and
-    /// renames it over, so the hotel never reads half a file. The old file mode stays.
     pub fn save(&self, backups: &Path) -> io::Result<()> {
-        let target = fs::canonicalize(&self.path)?;
-        let mode = fs::metadata(&target)?.permissions().mode() & 0o7777;
         let folder = backups.join("ui-config");
-        fs::create_dir_all(&folder)?;
-        let stamp = disk::stamp();
-        let mut backup = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(folder.join(format!("ui-config-{stamp}.json")))?;
-        backup.write_all(self.text.as_bytes())?;
+        let name = format!("ui-config-{}.json", disk::stamp());
+        config_file::backup(&folder, &name, &self.text)?;
         disk::prune(&folder, KEEP_BACKUPS, |name| {
             name.strip_prefix("ui-config-")
                 .and_then(|rest| rest.strip_suffix(".json"))
                 .map(str::to_owned)
         });
 
-        let parent = target.parent().unwrap_or(Path::new("/"));
-        let file_name = target
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let temporary = parent.join(format!(".{file_name}.{}.tmp", disk::random_name()));
-        let written = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(mode)
-                .open(&temporary)?;
-            file.set_permissions(Permissions::from_mode(mode))?;
-            file.write_all(self.render().as_bytes())?;
-            file.sync_all()?;
-            fs::rename(&temporary, &target)
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-
-        written
+        config_file::replace(&self.path, &self.render())
     }
 
     fn render(&self) -> String {
@@ -196,8 +169,6 @@ impl UiConfig {
         }
     }
 
-    /// Replaces the value only when it differs, so an unchanged key keeps its exact text. A missing key goes
-    /// at the end.
     fn set(&mut self, key: &str, value: &impl Serialize) {
         let Ok(new) = serde_json::to_value(value) else {
             return;
@@ -223,7 +194,6 @@ impl UiConfig {
     }
 }
 
-/// The value with 4 spaces of indent, as it sits one level inside the top object.
 fn pretty(value: &Value) -> Option<Box<RawValue>> {
     let mut bytes = Vec::new();
     let mut serializer = Serializer::with_formatter(&mut bytes, PrettyFormatter::with_indent(b"    "));
@@ -233,7 +203,6 @@ fn pretty(value: &Value) -> Option<Box<RawValue>> {
     RawValue::from_string(text).ok()
 }
 
-/// The top-level object as ordered pairs of key and raw value text.
 struct Entries(Vec<(String, Box<RawValue>)>);
 
 impl<'de> Deserialize<'de> for Entries {

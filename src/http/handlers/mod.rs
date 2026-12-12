@@ -1,3 +1,6 @@
+use crate::models::User;
+use crate::support::permissions::{Permission, Permissions};
+
 pub mod account;
 pub mod account_passwords;
 pub mod admins;
@@ -12,6 +15,7 @@ pub mod emulator_reloads;
 pub mod firewall;
 pub mod firewall_rules;
 pub mod firewall_switch;
+mod inputs;
 pub mod plugins;
 pub mod roles;
 pub mod server;
@@ -24,3 +28,12 @@ pub mod web_server;
 pub mod web_server_config;
 pub mod web_server_restores;
 pub mod web_server_sites;
+
+async fn authorize_write(user_id: u64, required: Permission) -> laravel::Result<(User, Permissions)> {
+    let actor = User::find_or_fail(user_id).await?;
+    let permissions = actor.permissions().await?;
+    if !permissions.contains(&required) {
+        laravel::abort!(403);
+    }
+    Ok((actor, permissions))
+}

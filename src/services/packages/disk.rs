@@ -1,6 +1,3 @@
-//! Folder work for packages: the staging folder, the switch into place, backups and bounded folder walks.
-//! Nothing here follows a symbolic link.
-
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink};
@@ -11,11 +8,8 @@ use laravel::time::{Dates, ZonedDateTime};
 
 const STAGING_PREFIX: &str = ".incoming-";
 const STALE_STAGING: Duration = Duration::from_secs(60 * 60);
-/// A folder walk for the list stops here, so a huge folder cannot stall the page.
 pub const MAX_WALK_ENTRIES: usize = 5_000;
 
-/// A new folder `.incoming-<random>` next to the target, readable only by the panel until it is published.
-/// Dropping it without publishing removes it.
 pub struct Staging {
     path: PathBuf,
     published: bool,
@@ -50,7 +44,6 @@ impl Drop for Staging {
     }
 }
 
-/// Removes staging folders that an upload left behind more than an hour ago, for example after a crash.
 pub fn remove_stale_staging(parent: &Path) {
     let Ok(entries) = fs::read_dir(parent) else {
         return;
@@ -74,7 +67,6 @@ pub fn remove_stale_staging(parent: &Path) {
     }
 }
 
-/// A new backup folder `<backups>/<kind>/<id>-<stamp>`.
 pub fn create_backup(backups: &Path, kind_folder: &str, id: &str) -> io::Result<PathBuf> {
     let folder = backups.join(kind_folder);
     fs::create_dir_all(&folder)?;
@@ -91,7 +83,6 @@ pub fn create_backup(backups: &Path, kind_folder: &str, id: &str) -> io::Result<
     Err(io::Error::other("every backup name was taken"))
 }
 
-/// Keeps the newest `keep` backups of `id` in `<backups>/<kind>`.
 pub fn prune_backups(backups: &Path, kind_folder: &str, id: &str, keep: usize) {
     prune(&backups.join(kind_folder), keep, |name| {
         name.rsplit_once('-')
@@ -100,7 +91,6 @@ pub fn prune_backups(backups: &Path, kind_folder: &str, id: &str, keep: usize) {
     });
 }
 
-/// Removes all but the `keep` newest entries of `folder` whose name `stamp_of` reads a stamp from.
 pub fn prune(folder: &Path, keep: usize, stamp_of: impl Fn(&str) -> Option<String>) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
@@ -126,8 +116,6 @@ pub fn prune(folder: &Path, keep: usize, stamp_of: impl Fn(&str) -> Option<Strin
     }
 }
 
-/// Moves a file or folder. When the backups sit on another file system, a rename fails with `EXDEV`, so the
-/// tree is copied and then removed.
 pub fn move_path(from: &Path, to: &Path) -> io::Result<()> {
     match fs::rename(from, to) {
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
@@ -178,17 +166,14 @@ fn remove_tree(path: &Path) -> io::Result<()> {
     }
 }
 
-/// True for a real folder; a link to a folder is not one.
 pub fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
-/// True for a real file; a link to a file is not one.
 pub fn is_real_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
-/// What a folder holds, read from at most `MAX_WALK_ENTRIES` entries. Links are counted but not followed.
 #[derive(Debug, Default)]
 pub struct Walk {
     pub size: u64,
@@ -236,7 +221,6 @@ pub fn modified_seconds(path: &Path) -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// UTC time to the microsecond, such as `20261210T223919.123456`. It sorts as text and has no `-`.
 pub fn stamp() -> String {
     stamp_at(&laravel::now())
 }
@@ -254,7 +238,6 @@ fn is_stamp(text: &str) -> bool {
         })
 }
 
-/// 32 letters and digits, about 190 random bits.
 pub fn random_name() -> String {
     laravel::str::random(32)
 }

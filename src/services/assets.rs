@@ -1,12 +1,12 @@
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use laravel::config::Section;
 use laravel::container::singleton;
 use serde::Serialize;
-use tokio::io::AsyncWriteExt;
 
 use crate::config::server::AssetsConfig;
 
@@ -52,8 +52,6 @@ pub enum AssetError {
     Io(String),
 }
 
-/// Serves the asset folders from the settings. Every path from a request is checked to stay inside its folder,
-/// after symbolic links are followed.
 pub struct Assets {
     roots: Vec<AssetRoot>,
     max_upload_mb: u64,
@@ -66,20 +64,14 @@ async fn assets(config: Section<AssetsConfig>) -> laravel::Result<Assets> {
 
 impl Assets {
     pub fn new(config: AssetsConfig) -> Self {
-        let roots = config
-            .roots
-            .split(',')
-            .filter_map(|pair| {
-                let (label, path) = pair.split_once('=')?;
-                let (label, path) = (label.trim(), path.trim());
-                let key = slug(label);
-                (!key.is_empty() && Path::new(path).is_absolute()).then(|| AssetRoot {
-                    key,
-                    label: label.to_owned(),
-                    path: PathBuf::from(path),
-                })
+        let roots = super::config_pairs("ASSET_ROOTS", &config.roots, |label, path| {
+            let key = slug(label);
+            (!key.is_empty() && Path::new(path).is_absolute()).then(|| AssetRoot {
+                key,
+                label: label.to_owned(),
+                path: PathBuf::from(path),
             })
-            .collect();
+        });
 
         Self {
             roots,
@@ -106,15 +98,11 @@ impl Assets {
         search: Option<&str>,
         page: usize,
     ) -> Result<Listing, AssetError> {
-        let dir = resolve(root, path)?;
-        if !dir.is_dir() {
-            return Err(AssetError::NotFound);
-        }
-        let prefix = clean(path).ok_or(AssetError::NotFound)?;
+        let dir = resolve_folder(root, path)?;
         let search = search.map(str::to_lowercase).filter(|search| !search.is_empty());
 
         let page = page.max(1);
-        let (total, data) = tokio::task::spawn_blocking(move || read_page(&dir, &prefix, search.as_deref(), page))
+        let (total, data) = tokio::task::spawn_blocking(move || read_page(&dir, search.as_deref(), page))
             .await
             .map_err(|error| AssetError::Io(error.to_string()))?
             .map_err(|error| AssetError::Io(format!("The folder could not be read: {error}")))?;
@@ -130,51 +118,45 @@ impl Assets {
     }
 
     pub fn file(&self, root: &AssetRoot, path: &str) -> Result<PathBuf, AssetError> {
-        let file = resolve(root, path)?;
-        if !file.is_file() {
-            return Err(AssetError::NotFound);
-        }
-
-        Ok(file)
+        Ok(resolve_file(root, path)?.target)
     }
 
     pub fn folder(&self, root: &AssetRoot, path: &str) -> Result<PathBuf, AssetError> {
-        let dir = resolve(root, path)?;
-        if !dir.is_dir() {
-            return Err(AssetError::NotFound);
-        }
-
-        Ok(dir)
+        Ok(resolve_folder(root, path)?.target)
     }
 
-    /// Copies an upload into the folder through a temporary name, so a half-written file never shows.
-    pub async fn store(&self, folder: &Path, name: &str, source: &Path) -> Result<(), AssetError> {
+    pub async fn store(&self, folder: &Path, name: &str, source: &Path, overwrite: bool) -> Result<(), AssetError> {
         let target = folder.join(name);
-        let partial = folder.join(format!(".{name}.upload"));
-        let failed = |error: io::Error| AssetError::Io(format!("{name} could not be saved: {error}"));
+        let source = source.to_owned();
+        let folder = folder.to_owned();
 
-        if let Err(error) = copy_new(source, &partial).await {
-            let _ = tokio::fs::remove_file(&partial).await;
-            return Err(failed(error));
-        }
-        if let Err(error) = tokio::fs::rename(&partial, &target).await {
-            let _ = tokio::fs::remove_file(&partial).await;
-            return Err(failed(error));
-        }
+        tokio::task::spawn_blocking(move || -> io::Result<()> {
+            let mut staged = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o644))
+                .tempfile_in(folder)?;
+            io::copy(&mut fs::File::open(source)?, staged.as_file_mut())?;
+            if overwrite {
+                staged.persist(target)?;
+            } else {
+                staged.persist_noclobber(target)?;
+            }
 
-        Ok(())
+            Ok(())
+        })
+        .await
+        .map_err(|error| AssetError::Io(error.to_string()))?
+        .map_err(|error| AssetError::Io(format!("{name} could not be saved: {error}")))
     }
 
     pub async fn delete(&self, root: &AssetRoot, path: &str) -> Result<(), AssetError> {
-        let file = self.file(root, path)?;
+        let file = resolve_file(root, path)?;
 
-        tokio::fs::remove_file(&file)
+        tokio::fs::remove_file(file.entry)
             .await
             .map_err(|error| AssetError::Io(format!("The file could not be deleted: {error}")))
     }
 }
 
-/// A plain file name with an extension the hotel uses. No folders, no hidden files.
 pub fn valid_upload_name(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
@@ -202,7 +184,6 @@ pub fn join_path(folder: &str, name: &str) -> String {
     }
 }
 
-/// Normalizes a request path to `a/b`, or `None` when it leaves the folder, is absolute or names a hidden file.
 pub fn clean(path: &str) -> Option<String> {
     if path.contains(['\\', '\0']) {
         return None;
@@ -220,38 +201,58 @@ pub fn clean(path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn resolve(root: &AssetRoot, path: &str) -> Result<PathBuf, AssetError> {
+struct ResolvedAsset {
+    base: PathBuf,
+    relative: String,
+    entry: PathBuf,
+    target: PathBuf,
+}
+
+fn resolve_file(root: &AssetRoot, path: &str) -> Result<ResolvedAsset, AssetError> {
+    let file = resolve(root, path)?;
+    if !file.target.is_file() {
+        return Err(AssetError::NotFound);
+    }
+    Ok(file)
+}
+
+fn resolve_folder(root: &AssetRoot, path: &str) -> Result<ResolvedAsset, AssetError> {
+    let folder = resolve(root, path)?;
+    if !folder.target.is_dir() {
+        return Err(AssetError::NotFound);
+    }
+    Ok(folder)
+}
+
+fn resolve(root: &AssetRoot, path: &str) -> Result<ResolvedAsset, AssetError> {
     let relative = clean(path).ok_or(AssetError::NotFound)?;
     let base = root.path.canonicalize().map_err(|_| AssetError::NotFound)?;
-    let target = base.join(&relative).canonicalize().map_err(|_| AssetError::NotFound)?;
-
-    if target.starts_with(&base) {
-        Ok(target)
-    } else {
-        Err(AssetError::NotFound)
+    let mut entry = base.clone();
+    let mut target = base.clone();
+    for component in Path::new(&relative).components() {
+        entry = target.join(component);
+        target = visible_target(&base, &entry).ok_or(AssetError::NotFound)?;
     }
+
+    Ok(ResolvedAsset {
+        base,
+        relative,
+        entry,
+        target,
+    })
 }
 
-/// Writes into a new file, so a leftover partial that is a link cannot send the bytes elsewhere.
-async fn copy_new(source: &Path, partial: &Path) -> io::Result<()> {
-    match tokio::fs::remove_file(partial).await {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(partial)
-        .await?;
-    tokio::io::copy(&mut tokio::fs::File::open(source).await?, &mut file).await?;
+fn visible_target(base: &Path, entry: &Path) -> Option<PathBuf> {
+    let target = entry.canonicalize().ok()?;
+    let relative = target.strip_prefix(base).ok()?;
+    clean(relative.to_str()?)?;
 
-    file.flush().await
+    Some(target)
 }
 
-/// Sorts the names first and reads the size and time only for the entries of `page`.
-fn read_page(dir: &Path, prefix: &str, search: Option<&str>, page: usize) -> io::Result<(usize, Vec<Entry>)> {
+fn read_page(dir: &ResolvedAsset, search: Option<&str>, page: usize) -> io::Result<(usize, Vec<Entry>)> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(dir)? {
+    for entry in fs::read_dir(&dir.target)? {
         let entry = entry?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
@@ -259,7 +260,7 @@ fn read_page(dir: &Path, prefix: &str, search: Option<&str>, page: usize) -> io:
         if name.starts_with('.') || search.is_some_and(|search| !name.to_lowercase().contains(search)) {
             continue;
         }
-        let Some(folder) = is_folder(&entry) else {
+        let Some(folder) = is_folder(&dir.base, &entry) else {
             continue;
         };
         found.push((name, folder));
@@ -274,17 +275,18 @@ fn read_page(dir: &Path, prefix: &str, search: Option<&str>, page: usize) -> io:
         .into_iter()
         .skip((page - 1).saturating_mul(PER_PAGE))
         .take(PER_PAGE)
-        .map(|(name, folder)| entry(dir, prefix, name, folder))
+        .map(|(name, folder)| entry(&dir.target, &dir.relative, name, folder))
         .collect();
 
     Ok((total, entries))
 }
 
-/// Follows a link to see what it points to. `None` for a broken link.
-fn is_folder(entry: &fs::DirEntry) -> Option<bool> {
+fn is_folder(base: &Path, entry: &fs::DirEntry) -> Option<bool> {
     let kind = entry.file_type().ok()?;
     if kind.is_symlink() {
-        return fs::metadata(entry.path()).ok().map(|metadata| metadata.is_dir());
+        return fs::metadata(visible_target(base, &entry.path())?)
+            .ok()
+            .map(|metadata| metadata.is_dir());
     }
 
     Some(kind.is_dir())

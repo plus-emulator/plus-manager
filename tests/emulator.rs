@@ -1,20 +1,16 @@
+mod support;
+
 use std::io;
+use support::admin_with;
 
 use app::config::emulator::EmulatorConfig;
 use app::config::server::ServicesConfig;
-use app::models::{Role, User};
 use app::services::rcon::Rcon;
 use app::services::system::ServiceManager;
 use app::support::permissions::Permission;
 use laravel::process;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
 
 const RELOADS: [(&str, &str, &str); 9] = [
     ("catalog", "reload_catalog", "Catalog"),
@@ -473,7 +469,6 @@ async fn a_failed_control_command_flashes_its_error_and_writes_no_audit_row(app:
     Ok(())
 }
 
-/// Regression guard: `SERVICES_KEEP_RUNNING` only applies to the Server page.
 #[laravel::test]
 async fn the_emulator_power_route_ignores_the_keep_running_setting(app: Application) -> laravel::Result<()> {
     let user = admin_with(&[Permission::EmulatorPower]).await?;
@@ -498,6 +493,44 @@ async fn the_emulator_power_route_ignores_the_keep_running_setting(app: Applicat
         .assert_session_present("status");
 
     processes.assert_ran("systemctl stop plusemu");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_invalid_emulator_service_name_never_reaches_a_command(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::EmulatorView, Permission::EmulatorPower]).await?;
+    let processes = process::fake();
+
+    for name in ["", "-invalid", ".hidden", "not a service", "invalid/name"] {
+        for command in [None, Some("hotelctl".to_owned())] {
+            app.swap(ServiceManager::new(
+                ServicesConfig {
+                    control_command: command,
+                    services: String::new(),
+                    keep_running: String::new(),
+                },
+                EmulatorConfig {
+                    service: name.to_owned(),
+                },
+            ));
+
+            app.get("/emulator")
+                .acting_as(&user)
+                .await
+                .assert_ok()
+                .assert_inertia()
+                .equals("emulator.service", "unknown");
+            app.post("/emulator/power")
+                .acting_as(&user)
+                .from("/emulator")
+                .form([("action", "restart")])
+                .await
+                .assert_session_where("error", |error: String| error.contains("EMULATOR_SERVICE"));
+        }
+    }
+    processes.assert_nothing_ran();
+    app.assert_database_empty("audit_logs").await;
 
     Ok(())
 }

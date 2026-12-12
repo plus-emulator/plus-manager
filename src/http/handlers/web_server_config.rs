@@ -14,7 +14,7 @@ pub struct UpdateConfig {
 
 pub async fn edit(web_server: Inject<WebServer>) -> Page {
     let configured = web_server.configured();
-    let (config, error) = if configured {
+    let (config, read_error) = if configured {
         match web_server.read().await {
             Ok(config) => (config, None),
             Err(error) => (String::new(), Some(error.to_string())),
@@ -24,7 +24,7 @@ pub async fn edit(web_server: Inject<WebServer>) -> Page {
     };
     let backups = web_server.backups().await;
 
-    inertia::render("WebServer/Config", props! { configured, config, backups, error })
+    inertia::render("WebServer/Config", props! { configured, config, backups, read_error })
 }
 
 pub async fn update(

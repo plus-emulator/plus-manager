@@ -8,13 +8,13 @@ pub async fn show(Params(name): Params<String>, manager: Inject<ServiceManager>)
         laravel::abort!(404);
     };
 
-    let (log, error) = match manager.logs(&service.name).await {
+    let (log, read_error) = match manager.logs(&service.name).await {
         Ok(log) => (log, None),
         Err(error) => (String::new(), Some(error.to_string())),
     };
 
     Ok(inertia::render(
         "Server/Logs",
-        props! { service => service.clone(), log, error },
+        props! { service => service.clone(), log, read_error },
     ))
 }

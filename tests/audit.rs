@@ -1,14 +1,11 @@
-use app::models::{AuditLog, Role, User};
+mod support;
+
+use app::models::AuditLog;
 use app::support::permissions::Permission;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
+use support::admin_with;
 
 #[laravel::test]
 async fn the_audit_log_lists_entries_newest_first_fifty_per_page(app: Application) -> laravel::Result<()> {

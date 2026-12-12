@@ -58,8 +58,6 @@ impl User {
         Ok(keys.iter().filter_map(|key| Permission::from_key(key)).collect())
     }
 
-    /// Rule A7. Call it inside the write transaction, after the write. SQLite runs one write
-    /// transaction at a time, so a request that runs second sees the change of the first.
     pub async fn ensure_a_super_admin_remains() -> laravel::Result<()> {
         if !User::query().filter(User::is_super_admin.eq(true)).exists().await? {
             invalid!(is_super_admin => "The last super admin must stay a super admin.");
@@ -68,7 +66,6 @@ impl User {
         Ok(())
     }
 
-    /// A login name is 3 to 32 characters of `a-z`, `0-9`, `.`, `_` and `-`.
     pub fn is_valid_username(username: &str) -> bool {
         (3..=32).contains(&username.len())
             && username
@@ -99,7 +96,6 @@ impl ValidationRule for Username {
     }
 }
 
-/// Rules A5, A6, A7 and A9 for managing admins.
 pub struct AdminPolicy;
 
 impl AdminPolicy {
@@ -107,13 +103,15 @@ impl AdminPolicy {
         role.is_subset(actor)
     }
 
-    /// Keeping a role the actor cannot assign is allowed, so only added and removed roles count.
     pub async fn can_change_roles(
         actor: &Permissions,
         before: &BTreeSet<u64>,
         after: &BTreeSet<u64>,
     ) -> laravel::Result<bool> {
         let changed: Vec<u64> = before.symmetric_difference(after).copied().collect();
+        if changed.is_empty() {
+            return Ok(true);
+        }
         let roles = Role::permissions_of(&changed).await?;
 
         Ok(roles.values().all(|role| Self::can_assign(actor, role)))
@@ -131,9 +129,8 @@ impl AdminPolicy {
         actor.id != admin.id && (actor.is_super_admin || !admin.is_super_admin)
     }
 
-    /// Rule A9: changing the login of an admin, or deleting one, gives the actor what that admin can do.
-    pub async fn can_take_over(actor: &Permissions, admin: &User) -> laravel::Result<bool> {
-        Ok(admin.permissions().await?.is_subset(actor))
+    pub fn can_take_over(actor: &Permissions, admin: &Permissions) -> bool {
+        admin.is_subset(actor)
     }
 }
 

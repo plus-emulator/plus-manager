@@ -1,8 +1,10 @@
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
+use support::admin_with;
 
 use app::config::server::AssetsConfig;
-use app::models::{Role, User};
 use app::services::assets::Assets;
 use app::support::permissions::Permission;
 use laravel::http::client::Attachment;
@@ -11,12 +13,6 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 const GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
 
 struct Roots {
     dir: TempDir,
@@ -105,22 +101,21 @@ async fn a_folder_lists_folders_first_then_files_by_name(app: Application) -> la
     page.component("Assets/Show")
         .equals("root", json!({ "key": "badges", "label": "Badges" }))
         .equals("path", "")
-        .equals("entries.total", 5)
+        .equals("entries.total", 4)
         .equals("entries.page", 1)
         .equals("entries.last_page", 1)
-        .equals("entries.data.0.name", "escape")
         .equals("entries.data.0.kind", "folder")
-        .equals("entries.data.1.name", "sub")
-        .equals("entries.data.1.path", "sub")
-        .equals("entries.data.1.size", Value::Null)
-        .equals("entries.data.2.name", "ADM.gif")
-        .equals("entries.data.2.kind", "file")
-        .equals("entries.data.2.size", GIF.len())
-        .equals("entries.data.2.preview", true)
-        .equals("entries.data.3.name", "notes.txt")
-        .equals("entries.data.3.preview", false)
-        .equals("entries.data.4.name", "vip.png")
-        .has("entries.data.2.modified");
+        .equals("entries.data.0.name", "sub")
+        .equals("entries.data.0.path", "sub")
+        .equals("entries.data.0.size", Value::Null)
+        .equals("entries.data.1.name", "ADM.gif")
+        .equals("entries.data.1.kind", "file")
+        .equals("entries.data.1.size", GIF.len())
+        .equals("entries.data.1.preview", true)
+        .equals("entries.data.2.name", "notes.txt")
+        .equals("entries.data.2.preview", false)
+        .equals("entries.data.3.name", "vip.png")
+        .has("entries.data.1.modified");
 
     app.get("/assets/badges?path=sub")
         .acting_as(&user)
@@ -503,14 +498,13 @@ async fn a_page_past_the_end_is_an_empty_list(app: Application) -> laravel::Resu
             .await
             .assert_ok()
             .assert_inertia()
-            .equals("entries.total", 5)
+            .equals("entries.total", 4)
             .has_count("entries.data", 0);
     }
 
     Ok(())
 }
 
-/// Regression guard: the listing JSON stays the same when only the shown page reads file details.
 #[laravel::test]
 async fn links_inside_the_root_list_as_what_they_point_to(app: Application) -> laravel::Result<()> {
     let user = admin_with(&[Permission::AssetsView]).await?;
@@ -522,29 +516,181 @@ async fn links_inside_the_root_list_as_what_they_point_to(app: Application) -> l
 
     let response = app.get("/assets/badges").acting_as(&user).await;
     let page = response.assert_ok().assert_inertia();
-    page.equals("entries.total", 7)
-        .equals("entries.data.0.name", "escape")
-        .equals("entries.data.1.name", "linked")
-        .equals("entries.data.1.path", "linked")
-        .equals("entries.data.1.kind", "folder")
-        .equals("entries.data.1.size", Value::Null)
-        .equals("entries.data.1.preview", false)
-        .equals("entries.data.2.name", "sub")
-        .equals("entries.data.3.name", "ADM.gif")
-        .equals("entries.data.4.name", "alias.gif")
-        .equals("entries.data.4.kind", "file")
-        .equals("entries.data.4.size", GIF.len())
-        .equals("entries.data.4.preview", true)
-        .has("entries.data.4.modified")
-        .equals("entries.data.5.name", "notes.txt")
-        .equals("entries.data.5.size", 5)
-        .equals("entries.data.6.name", "vip.png");
+    page.equals("entries.total", 6)
+        .equals("entries.data.0.name", "linked")
+        .equals("entries.data.0.path", "linked")
+        .equals("entries.data.0.kind", "folder")
+        .equals("entries.data.0.size", Value::Null)
+        .equals("entries.data.0.preview", false)
+        .equals("entries.data.1.name", "sub")
+        .equals("entries.data.2.name", "ADM.gif")
+        .equals("entries.data.3.name", "alias.gif")
+        .equals("entries.data.3.kind", "file")
+        .equals("entries.data.3.size", GIF.len())
+        .equals("entries.data.3.preview", true)
+        .has("entries.data.3.modified")
+        .equals("entries.data.4.name", "notes.txt")
+        .equals("entries.data.4.size", 5)
+        .equals("entries.data.5.name", "vip.png");
 
     let modified = page
-        .prop("entries.data.1.modified")
+        .prop("entries.data.0.modified")
         .and_then(Value::as_u64)
         .unwrap_or(0);
     assert!(modified > 0, "a linked folder has a modified time");
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn duplicate_upload_names_reject_the_whole_batch(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AssetsManage]).await?;
+    let roots = assets(&app);
+
+    app.post("/assets/furniture/files")
+        .acting_as(&user)
+        .from("/assets/furniture")
+        .attach("files[]", Attachment::from_data(b"first".to_vec(), "chair.nitro"))
+        .attach("files[]", Attachment::from_data(b"second".to_vec(), "chair.nitro"))
+        .form([("path", "")])
+        .await
+        .assert_redirect_to("/assets/furniture")
+        .assert_session_where("error", |error: String| error.contains("chair.nitro"));
+
+    assert_eq!(fs::read_dir(roots.furniture())?.count(), 0);
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_upload_preserves_another_writers_partial_file(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AssetsManage]).await?;
+    let roots = assets(&app);
+    let partial = roots.furniture().join(".chair.nitro.upload");
+    fs::write(&partial, "in progress")?;
+
+    app.post("/assets/furniture/files")
+        .acting_as(&user)
+        .from("/assets/furniture")
+        .attach("files[]", Attachment::from_data(b"new".to_vec(), "chair.nitro"))
+        .form([("path", "")])
+        .await
+        .assert_session_present("status");
+
+    assert_eq!(fs::read(roots.furniture().join("chair.nitro"))?, b"new");
+    assert_eq!(fs::read(partial)?, b"in progress");
+    assert_eq!(fs::read_dir(roots.furniture())?.count(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_upload_without_overwrite_preserves_a_dangling_link(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AssetsManage]).await?;
+    let roots = assets(&app);
+    let link = roots.furniture().join("chair.nitro");
+    std::os::unix::fs::symlink("missing.nitro", &link)?;
+
+    app.post("/assets/furniture/files")
+        .acting_as(&user)
+        .from("/assets/furniture")
+        .attach("files[]", Attachment::from_data(b"new".to_vec(), "chair.nitro"))
+        .form([("path", "")])
+        .await
+        .assert_session_where("error", |error: String| error.contains("chair.nitro"));
+
+    assert_eq!(fs::read_link(link)?, Path::new("missing.nitro"));
+    assert_eq!(fs::read_dir(roots.furniture())?.count(), 1);
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_an_asset_alias_removes_only_the_selected_link(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AssetsView, Permission::AssetsManage]).await?;
+    let roots = assets(&app);
+    let badges = roots.badges();
+    let alias = badges.join("sub/alias.gif");
+    std::os::unix::fs::symlink("../ADM.gif", &alias)?;
+    std::os::unix::fs::symlink("sub", badges.join("linked"))?;
+
+    app.get("/assets/badges/file?path=linked%2Falias.gif")
+        .acting_as(&user)
+        .await
+        .assert_ok();
+    app.delete("/assets/badges/files")
+        .acting_as(&user)
+        .from("/assets/badges")
+        .form([("path", "linked/alias.gif")])
+        .await
+        .assert_session_present("status");
+
+    assert_eq!(fs::read(badges.join("ADM.gif"))?, GIF);
+    assert_eq!(
+        alias.symlink_metadata().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert!(badges.join("linked").is_symlink());
+    app.assert_database_has(
+        "audit_logs",
+        json!({ "action": "asset.delete", "target": "badges/linked/alias.gif" }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn asset_aliases_cannot_expose_hidden_or_external_targets(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AssetsView, Permission::AssetsManage]).await?;
+    let roots = assets(&app);
+    let dir = roots.furniture();
+    fs::create_dir(dir.join(".private"))?;
+    fs::write(dir.join(".private/file.txt"), "hidden")?;
+    fs::write(dir.join(".hidden.txt"), "hidden")?;
+    std::os::unix::fs::symlink(".hidden.txt", dir.join("alias.txt"))?;
+    std::os::unix::fs::symlink(".private", dir.join("linked"))?;
+    std::os::unix::fs::symlink("../outside/secret.txt", dir.join("outside.txt"))?;
+
+    app.get("/assets/furniture")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("entries.total", 0);
+    app.get("/assets/furniture?path=linked")
+        .acting_as(&user)
+        .await
+        .assert_not_found();
+
+    for path in ["alias.txt", "linked/file.txt", "outside.txt"] {
+        app.get(format!("/assets/furniture/file?path={path}"))
+            .acting_as(&user)
+            .await
+            .assert_not_found();
+        app.delete("/assets/furniture/files")
+            .acting_as(&user)
+            .form([("path", path)])
+            .await
+            .assert_not_found();
+    }
+
+    app.assert_database_empty("audit_logs").await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn published_assets_are_not_group_or_world_writable(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::AssetsManage]).await?;
+    let roots = assets(&app);
+    app.post("/assets/badges/files")
+        .acting_as(&user)
+        .attach("files[]", Attachment::from_data(GIF.to_vec(), "NEW.gif"))
+        .form([("path", "")])
+        .await
+        .assert_session_present("status");
+    assert_eq!(support::mode(&roots.badges().join("NEW.gif")) & 0o022, 0);
     Ok(())
 }

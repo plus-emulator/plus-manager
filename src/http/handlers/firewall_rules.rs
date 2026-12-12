@@ -3,7 +3,7 @@ use laravel::validation::{InvalidInput, ValidRequest};
 
 use crate::models::{AuditAction, AuditLog, User};
 use crate::services::firewall::{
-    Firewall, NewRule, Protocol, RuleAction, is_range, valid_comment, valid_ports, valid_source,
+    Firewall, FirewallError, NewRule, Protocol, RuleAction, is_range, valid_comment, valid_ports, valid_source,
 };
 
 #[laravel::input]
@@ -50,11 +50,6 @@ pub async fn store(
             "port",
             "Use a port from 1 to 65535, a range such as 6000:6007, or a list such as 80,443.",
         );
-    } else if let Some(port) = firewall.blocks_protected_port(&rule) {
-        errors.add(
-            "port",
-            format!("Port {port} must stay open, so nobody is locked out. Block one address instead."),
-        );
     }
     if is_range(&rule.port) && rule.protocol == Protocol::Any {
         errors.add("protocol", "A port range or list needs TCP or UDP.");
@@ -77,6 +72,10 @@ pub async fn store(
 
     let spec = match firewall.add(&rule).await {
         Ok(spec) => spec,
+        Err(error @ FirewallError::ProtectedPort(_)) => {
+            errors.add("port", error.to_string());
+            return Err(errors.into());
+        }
         Err(error) => return Ok(Redirect::back().with("error", error.to_string())),
     };
 

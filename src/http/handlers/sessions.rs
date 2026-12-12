@@ -29,8 +29,6 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
     let ip = login.request().ip();
     let key = format!("login:{}|{ip}", login.username);
 
-    // Count the tries before the password check, so parallel tries cannot all pass the limit.
-    // The address limit is never cleared, so one address cannot try many usernames.
     throttle(
         &format!("login-ip:{ip}"),
         Limit::per_minute(20),
@@ -42,7 +40,8 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
     let user = auth
         .attempt(&login.username, &login.password)
         .remember(login.remember)
-        .await?;
+        .await
+        .inspect_err(|_| tracing::warn!(%ip, "admin login failed"))?;
 
     rate_limit::clear(&key).await?;
     AuditLog::record(&user, AuditAction::Login, None, ip).await?;

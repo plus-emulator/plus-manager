@@ -83,11 +83,12 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let permissions: Permissions = input.permissions.iter().copied().collect();
 
-    if !RolePolicy::can_change(&actor.permissions().await?, &Permissions::new(), &permissions) {
-        laravel::abort!(403);
-    }
-
     db::transaction(async |_| {
+        let (actor, actor_permissions) = super::authorize_write(actor.id, Permission::RolesManage).await?;
+        if !RolePolicy::can_change(&actor_permissions, &Permissions::new(), &permissions) {
+            laravel::abort!(403);
+        }
+
         let role = create!(Role { name: &input.name }).await?;
         role.set_permissions(&permissions).await?;
 
@@ -100,16 +101,18 @@ pub async fn store(
 
 pub async fn update(
     Authenticated(actor): Authenticated<User>,
-    mut role: Role,
+    role: Role,
     input: ValidRequest<EditRole>,
 ) -> laravel::Result<Redirect> {
     let permissions: Permissions = input.permissions.iter().copied().collect();
 
-    if !RolePolicy::can_change(&actor.permissions().await?, &role.permissions().await?, &permissions) {
-        laravel::abort!(403);
-    }
-
     db::transaction(async |_| {
+        let (actor, actor_permissions) = super::authorize_write(actor.id, Permission::RolesManage).await?;
+        let mut role = Role::find_or_fail(role.id).await?;
+        if !RolePolicy::can_change(&actor_permissions, &role.permissions().await?, &permissions) {
+            laravel::abort!(403);
+        }
+
         role.update().name(&input.name).await?;
         role.set_permissions(&permissions).await?;
 
@@ -125,11 +128,13 @@ pub async fn destroy(
     role: Role,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    if !RolePolicy::can_edit(&actor.permissions().await?, &role.permissions().await?) {
-        laravel::abort!(403);
-    }
-
     db::transaction(async |_| {
+        let (actor, actor_permissions) = super::authorize_write(actor.id, Permission::RolesManage).await?;
+        let role = Role::find_or_fail(role.id).await?;
+        if !RolePolicy::can_edit(&actor_permissions, &role.permissions().await?) {
+            laravel::abort!(403);
+        }
+
         let name = role.name.clone();
         role.delete().await?;
 

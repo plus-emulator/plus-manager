@@ -55,7 +55,6 @@ impl EmulatorStatus {
 pub struct Service {
     pub name: String,
     pub label: String,
-    /// False when the panel needs the service, so it may only be started and restarted.
     #[serde(skip)]
     pub can_stop: bool,
 }
@@ -64,8 +63,6 @@ pub struct Service {
 #[error("{0}")]
 pub struct ServiceError(pub String);
 
-/// Controls hotel services through `laravel::process`, so tests fake it with `process::fake()`.
-/// A host without systemd sets a control command that takes an action and the service name.
 pub struct ServiceManager {
     control_command: Option<Vec<String>>,
     services: Vec<Service>,
@@ -85,10 +82,7 @@ async fn service_manager(
 
 impl ServiceManager {
     pub fn new(services: ServicesConfig, emulator: EmulatorConfig) -> Self {
-        let control_command = services
-            .control_command
-            .map(|command| command.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
-            .filter(|command| !command.is_empty());
+        let control_command = super::command_args(services.control_command.as_deref());
 
         let keep_running: Vec<&str> = services.keep_running.split(',').map(str::trim).collect();
 
@@ -111,30 +105,41 @@ impl ServiceManager {
         self.services.iter().find(|service| service.name == name)
     }
 
-    fn command(&self, verb: &str, name: &str) -> Vec<String> {
+    pub fn is_emulator(&self, name: &str) -> bool {
+        if self.control_command.is_some() {
+            return name == self.emulator;
+        }
+
+        name.strip_suffix(".service").unwrap_or(name)
+            == self.emulator.strip_suffix(".service").unwrap_or(&self.emulator)
+    }
+
+    fn command(&self, verb: &str, name: &str) -> Result<Vec<String>, ServiceError> {
+        if !valid_service_name(name) {
+            return Err(ServiceError("Set EMULATOR_SERVICE to a valid service name.".to_owned()));
+        }
         if let Some(command) = &self.control_command {
-            return command
+            return Ok(command
                 .iter()
                 .cloned()
                 .chain([verb.to_owned(), name.to_owned()])
-                .collect();
+                .collect());
         }
 
+        let lines = LOG_LINES.to_string();
         let words: Vec<&str> = match verb {
             "status" => vec!["systemctl", "is-active", name],
-            "logs" => vec!["journalctl", "-u", name, "-n", "200", "--no-pager"],
+            "logs" => vec!["journalctl", "-u", name, "-n", &lines, "--no-pager"],
             _ => vec!["systemctl", verb, name],
         };
-        words.into_iter().map(str::to_owned).collect()
+        Ok(words.into_iter().map(str::to_owned).collect())
     }
 
-    /// A control command reports a running service with exit code 0.
-    /// `systemctl is-active` exits with 3 for a stopped unit, so its output is read instead.
     pub async fn state(&self, name: &str) -> ServiceState {
-        let result = Process::new(self.command("status", name))
-            .timeout(5.seconds())
-            .run()
-            .await;
+        let Ok(command) = self.command("status", name) else {
+            return ServiceState::Unknown;
+        };
+        let result = Process::new(command).timeout(5.seconds()).run().await;
 
         match result {
             Ok(result) if self.control_command.is_some() => {
@@ -159,7 +164,7 @@ impl ServiceManager {
 
     pub async fn run(&self, name: &str, action: PowerAction) -> Result<(), ServiceError> {
         let verb = action.verb();
-        let result = Process::new(self.command(verb, name))
+        let result = Process::new(self.command(verb, name)?)
             .timeout(2.minutes())
             .run()
             .await
@@ -169,21 +174,21 @@ impl ServiceManager {
             return Ok(());
         }
 
-        Err(ServiceError(failure(
+        Err(ServiceError(super::command_failure(
             &result.error_output(),
             format!("The {verb} command for {name} failed."),
         )))
     }
 
     pub async fn logs(&self, name: &str) -> Result<String, ServiceError> {
-        let result = Process::new(self.command("logs", name))
+        let result = Process::new(self.command("logs", name)?)
             .timeout(10.seconds())
             .run()
             .await
             .map_err(|error| ServiceError(format!("The log of {name} could not be read: {error}")))?;
 
         if !result.successful() {
-            return Err(ServiceError(failure(
+            return Err(ServiceError(super::command_failure(
                 &result.error_output(),
                 format!("The log of {name} could not be read."),
             )));
@@ -201,28 +206,20 @@ impl ServiceManager {
     }
 }
 
-fn failure(error_output: &str, fallback: String) -> String {
-    let output = error_output.trim();
-    if output.is_empty() { fallback } else { output.to_owned() }
+fn valid_service_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['.', '-'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'))
 }
 
 fn parse_services(list: &str, keep_running: &[&str]) -> Vec<Service> {
-    list.split(',')
-        .filter_map(|pair| {
-            let (name, label) = pair.split_once('=')?;
-            let (name, label) = (name.trim(), label.trim());
-            let valid = !name.is_empty()
-                && !label.is_empty()
-                && name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'))
-                && !name.starts_with(['.', '-']);
-
-            valid.then(|| Service {
-                name: name.to_owned(),
-                label: label.to_owned(),
-                can_stop: !keep_running.contains(&name),
-            })
+    super::config_pairs("SERVICES", list, |name, label| {
+        (valid_service_name(name) && !label.is_empty()).then(|| Service {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            can_stop: !keep_running.contains(&name),
         })
-        .collect()
+    })
 }

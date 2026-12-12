@@ -1,7 +1,6 @@
 use laravel::http::{Next, Request, Response, middleware};
 use laravel::view;
 
-/// Allows only the panel's own files and the inline scripts that carry this response's nonce.
 #[middleware]
 pub async fn send_content_security_policy(request: Request, next: Next) -> Response {
     let nonce = laravel::str::random(32);
@@ -10,7 +9,10 @@ pub async fn send_content_security_policy(request: Request, next: Next) -> Respo
 
     let response = next.run(request).await;
 
-    response.with_header("content-security-policy", policy(&nonce, dev_server.as_deref()))
+    response
+        .with_header("content-security-policy", policy(&nonce, dev_server.as_deref()))
+        .with_header("referrer-policy", "same-origin")
+        .with_header("x-content-type-options", "nosniff")
 }
 
 fn policy(nonce: &str, dev_server: Option<&str>) -> String {
@@ -34,8 +36,6 @@ fn policy(nonce: &str, dev_server: Option<&str>) -> String {
     .join("; ")
 }
 
-/// `npm run dev` serves the scripts, styles and fonts from the Vite dev server and pushes changes
-/// over a websocket. Vite writes the server's URL to `public/hot` while it runs.
 async fn vite_dev_server() -> Option<String> {
     let config = laravel::config();
     if !config.app.env.is_local() {

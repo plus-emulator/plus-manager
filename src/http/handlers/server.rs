@@ -18,6 +18,7 @@ pub async fn index(manager: Inject<ServiceManager>) -> Page {
             "label": service.label,
             "state": state,
             "can_stop": service.can_stop,
+            "is_emulator": manager.is_emulator(&service.name),
         }))
     });
     let (services, resources) = tokio::join!(states, Resources::read());

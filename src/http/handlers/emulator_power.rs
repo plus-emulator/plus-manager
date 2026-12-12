@@ -1,14 +1,9 @@
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 
+use super::inputs::Power;
 use crate::models::{AuditAction, AuditLog, User};
 use crate::services::system::{PowerAction, ServiceManager};
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct Power {
-    action: PowerAction,
-}
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,

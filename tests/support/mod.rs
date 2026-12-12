@@ -57,8 +57,6 @@ pub async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
     User::factory().with_roles(&[role]).create().await
 }
 
-/// A hotel on disk: the Volt client folder, the emulator plugins folder, the backups folder and a folder
-/// outside all of them that links may point to.
 pub struct Hotel {
     pub dir: TempDir,
 }
@@ -112,7 +110,6 @@ impl Hotel {
         fs::read_to_string(self.ui_config()).expect("ui-config.json is readable")
     }
 
-    /// The names in `<backups>/<kind>`, sorted.
     pub fn backups_of(&self, kind: &str) -> Vec<String> {
         let mut names: Vec<String> = match fs::read_dir(self.backups().join(kind)) {
             Ok(entries) => entries
@@ -124,7 +121,6 @@ impl Hotel {
         names
     }
 
-    /// True when a backup of `id` in `<backups>/<kind>` holds a file `name` with `bytes`, at any depth.
     pub fn backup_holds(&self, kind: &str, id: &str, name: &str, bytes: &[u8]) -> bool {
         self.backups_of(kind)
             .iter()
@@ -132,7 +128,6 @@ impl Hotel {
             .any(|backup| holds(&self.backups().join(kind).join(backup), name, bytes))
     }
 
-    /// Every path under the hotel with what it is, so a test can prove that nothing changed.
     pub fn snapshot(&self) -> BTreeMap<String, String> {
         let mut found = BTreeMap::new();
         walk(self.root(), self.root(), &mut found);
@@ -222,11 +217,6 @@ pub fn plugin_json(id: &str, name: &str, version: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// The fixed hotel the package tests start from, swapped into the app.
-///
-/// Themes `ocean` (active and a choice), `lagoon` (with code) and `broken` (no manifest).
-/// Client plugins `petshop` (enabled) and `wired` (off). Server plugins `wired/` and a loose `lotto.dll`,
-/// next to `.data`, `.staging` and `state.json` of the emulator.
 pub fn hotel(app: &Application) -> Hotel {
     hotel_with(app, |_| {})
 }
@@ -298,7 +288,6 @@ pub fn hotel_with(app: &Application, change: impl FnOnce(&mut PackagesConfig)) -
     hotel
 }
 
-/// Puts links and a plain file where an id from a route could point, for the 404 tests.
 pub fn add_traps(hotel: &Hotel) {
     for parent in [hotel.themes(), hotel.client_plugins(), hotel.emulator_plugins()] {
         symlink(hotel.outside().join("evil"), parent.join("linked")).expect("symlink");
@@ -315,7 +304,6 @@ pub fn options() -> SimpleFileOptions {
     SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)
 }
 
-/// A zip with the entries exactly as named, so a test can also write names such as `../evil.css`.
 pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     zip_with(|zip| {
         for (name, bytes) in files {
@@ -332,7 +320,6 @@ pub fn zip_with(build: impl FnOnce(&mut ZipWriter<Cursor<Vec<u8>>>)) -> Vec<u8> 
     zip.finish().expect("zip").into_inner()
 }
 
-/// A zip with the files and one symbolic link entry (unix mode 0o120777).
 pub fn zip_with_symlink(files: &[(&str, &[u8])], link: &str, target: &str) -> Vec<u8> {
     zip_with(|zip| {
         for (name, bytes) in files {
@@ -343,14 +330,12 @@ pub fn zip_with_symlink(files: &[(&str, &[u8])], link: &str, target: &str) -> Ve
     })
 }
 
-/// Sets the unix mode of an entry in the central directory, for example a FIFO.
 pub fn with_unix_mode(mut bytes: Vec<u8>, name: &str, mode: u32) -> Vec<u8> {
     let central = central_record(&bytes, name);
     bytes[central + 38..central + 42].copy_from_slice(&(mode << 16).to_le_bytes());
     bytes
 }
 
-/// Marks an entry as encrypted in its local header and in the central directory.
 pub fn with_encrypted_flag(mut bytes: Vec<u8>, name: &str) -> Vec<u8> {
     let central = central_record(&bytes, name);
     let local = u32::from_le_bytes(bytes[central + 42..central + 46].try_into().unwrap()) as usize;
@@ -359,7 +344,6 @@ pub fn with_encrypted_flag(mut bytes: Vec<u8>, name: &str) -> Vec<u8> {
     bytes
 }
 
-/// Writes a false uncompressed size for an entry, so only the bytes really read show its size.
 pub fn with_declared_size(mut bytes: Vec<u8>, name: &str, size: u32) -> Vec<u8> {
     let central = central_record(&bytes, name);
     let local = u32::from_le_bytes(bytes[central + 42..central + 46].try_into().unwrap()) as usize;
@@ -384,7 +368,6 @@ fn central_record(bytes: &[u8], name: &str) -> usize {
     panic!("no central directory record for {name}");
 }
 
-/// A theme package with `theme.json`, a style and an image.
 pub fn theme_zip(id: &str, name: &str, version: &str) -> Vec<u8> {
     let manifest = theme_json(id, name, version);
     zip(&[
@@ -394,7 +377,6 @@ pub fn theme_zip(id: &str, name: &str, version: &str) -> Vec<u8> {
     ])
 }
 
-/// A client plugin package with `plugin.json`, its entry, a style and a text file.
 pub fn plugin_zip(id: &str, name: &str, version: &str) -> Vec<u8> {
     let manifest = plugin_json(id, name, version);
     zip(&[
@@ -405,7 +387,6 @@ pub fn plugin_zip(id: &str, name: &str, version: &str) -> Vec<u8> {
     ])
 }
 
-/// Sends `package` and `replace` to an upload route, as the upload dialog does.
 pub async fn upload(
     app: &Application,
     url: &str,
@@ -423,8 +404,6 @@ pub async fn upload(
         .await
 }
 
-/// Uploads a package that must be refused: a validation error on `package` that contains `message`,
-/// nothing changed on disk (also no `.incoming-*` folder), and no audit row.
 #[allow(clippy::too_many_arguments)]
 pub async fn assert_refused(
     app: &Application,
@@ -454,7 +433,6 @@ pub const THEMES: (&str, &str) = ("/themes", "/themes");
 pub const CLIENT_PLUGINS: (&str, &str) = ("/client-plugins", "/plugins");
 pub const SERVER_PLUGINS: (&str, &str) = ("/plugins", "/plugins");
 
-/// True when a `plugins` command with `word` and `id` among its parameters was sent.
 pub fn sent_plugins_command(rcon: &Rcon, word: &str, id: &str) -> bool {
     rcon.sent().iter().any(|sent| {
         sent.command == "plugins"
@@ -463,7 +441,6 @@ pub fn sent_plugins_command(rcon: &Rcon, word: &str, id: &str) -> bool {
     })
 }
 
-/// The total bytes of the files in a folder, at any depth.
 pub fn folder_size(path: &Path) -> u64 {
     fs::read_dir(path)
         .expect("folder")

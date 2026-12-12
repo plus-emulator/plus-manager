@@ -25,7 +25,6 @@ impl Role {
         Ok(map.remove(&self.id).unwrap_or_default())
     }
 
-    /// The permissions of each role, with an empty set for a role that has none.
     pub async fn permissions_of(ids: &[u64]) -> laravel::Result<BTreeMap<u64, Permissions>> {
         let rows: Vec<(u64, String)> = db::table("role_permissions")
             .filter(col("role_id").is_in(ids))
@@ -61,7 +60,6 @@ impl Role {
     }
 }
 
-/// Rule A4: the actor must hold every permission a role has before and after a change.
 pub struct RolePolicy;
 
 impl RolePolicy {

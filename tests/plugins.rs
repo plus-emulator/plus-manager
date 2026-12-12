@@ -1,13 +1,9 @@
-use app::models::{Role, User};
+mod support;
+
 use app::services::rcon::Rcon;
 use app::support::permissions::Permission;
 use laravel::testing::prelude::*;
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
+use support::admin_with;
 
 #[laravel::test]
 async fn the_plugins_page_lists_the_plugins_the_emulator_reports(app: Application) -> laravel::Result<()> {

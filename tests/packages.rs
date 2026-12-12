@@ -1,5 +1,3 @@
-//! The safe package rules, shown on the theme and client plugin uploads.
-
 mod support;
 
 use std::fs;
@@ -13,7 +11,6 @@ use support::*;
 
 const MB: usize = 1024 * 1024;
 
-/// Allowed to upload any theme, so a refusal comes only from the rule under test.
 async fn uploader() -> laravel::Result<app::models::User> {
     admin_with(&[
         Permission::ThemesView,
@@ -28,7 +25,6 @@ fn forest_manifest() -> Vec<u8> {
     theme_json("forest", "Forest", "1.0.0")
 }
 
-/// A valid theme package `forest` with extra entries.
 fn forest(extra: &[(&str, &[u8])]) -> Vec<u8> {
     let manifest = forest_manifest();
     let mut files: Vec<(&str, &[u8])> = vec![("theme.json", &manifest), ("styles/main.css", CSS)];
@@ -37,7 +33,6 @@ fn forest(extra: &[(&str, &[u8])]) -> Vec<u8> {
     zip(&files)
 }
 
-/// A theme package with this manifest and the usual files.
 fn theme_with(manifest: Value) -> Vec<u8> {
     let manifest = manifest.to_string();
 

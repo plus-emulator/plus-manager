@@ -407,6 +407,79 @@ async fn admins_set_a_new_password_for_an_admin(app: Application) -> laravel::Re
 }
 
 #[laravel::test]
+async fn admins_cannot_reset_their_own_password_on_the_admins_page(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let manager = admin_with(&[Permission::AdminsManage]).await?;
+
+    for user in [owner, manager] {
+        app.put(format!("/admins/{}", user.id))
+            .acting_as(&user)
+            .from("/admins")
+            .form([
+                ("name", "Changed"),
+                ("username", user.username.as_str()),
+                ("is_super_admin", if user.is_super_admin { "1" } else { "0" }),
+                ("password", "a-fresh-password"),
+                ("password_confirmation", "a-fresh-password"),
+            ])
+            .await
+            .assert_forbidden();
+
+        let unchanged = User::find_or_fail(user.id).await?;
+        assert_eq!(unchanged.name, user.name);
+        assert!(hash::check("password", &unchanged.password).await);
+    }
+
+    app.assert_database_empty("audit_logs").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn resetting_another_admins_password_ends_sessions_and_remembered_logins(
+    app: Application,
+) -> laravel::Result<()> {
+    let actor = admin_with(&[Permission::AdminsManage]).await?;
+    let target = create!(User::factory() { username: "mia" }).await?;
+    let login = app
+        .post("/login")
+        .form([("username", "mia"), ("password", "password"), ("remember", "1")])
+        .await;
+    login.assert_authenticated_as(&target);
+    let remember = login.cookie("remember_web").expect("remember cookie");
+    app.get("/account").with_cookies_from(&login).await.assert_ok();
+    app.get("/account").cookie("remember_web", &remember).await.assert_ok();
+
+    app.put(format!("/admins/{}", target.id))
+        .acting_as(&actor)
+        .from("/admins")
+        .form([
+            ("name", target.name.as_str()),
+            ("username", "mia"),
+            ("password", "a-fresh-password"),
+            ("password_confirmation", "a-fresh-password"),
+        ])
+        .await
+        .assert_redirect_to("/admins")
+        .assert_session_present("status");
+
+    app.get("/account")
+        .with_cookies_from(&login)
+        .await
+        .assert_redirect_to("/login");
+    app.get("/account")
+        .cookie("remember_web", &remember)
+        .await
+        .assert_redirect_to("/login");
+    app.post("/login")
+        .form([("username", "mia"), ("password", "a-fresh-password")])
+        .await
+        .assert_authenticated_as(&target);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn updating_an_admin_validates_the_input(app: Application) -> laravel::Result<()> {
     let actor = admin_with(&[Permission::AdminsManage]).await?;
     let target = User::factory().create().await?;

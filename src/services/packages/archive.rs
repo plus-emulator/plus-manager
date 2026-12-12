@@ -1,6 +1,3 @@
-//! Inspects an uploaded package and unpacks it into an empty staging folder. Every rule that keeps a package
-//! from escaping its folder or filling the disk lives here, so all three kinds share it.
-
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
@@ -42,11 +39,9 @@ fn file_types(kind: Kind) -> &'static [&'static str] {
     }
 }
 
-/// What the uploader may put in a package of one kind.
 #[derive(Clone, Copy, Debug)]
 pub struct Policy {
     pub kind: Kind,
-    /// Themes may carry scripts and SVG files only for an admin who may also upload plugins.
     pub allow_code: bool,
 }
 
@@ -75,8 +70,6 @@ fn refused<T>(message: impl Into<String>) -> Result<T, UnpackError> {
     Err(UnpackError::Refused(message.into()))
 }
 
-/// Checks the upload against every rule and writes its files into `staging`, which must be a new empty folder.
-/// On an error, `staging` may hold some files; the caller removes it.
 pub fn unpack(
     upload: &Path,
     file_name: &str,
@@ -110,7 +103,6 @@ fn unpack_dll(upload: &Path, file_name: &str, limits: Limits, staging: &Path) ->
 
 struct Entry {
     index: usize,
-    /// The name as the archive has it, for messages.
     raw: String,
     path: String,
     is_dir: bool,
@@ -176,7 +168,6 @@ fn unpack_zip(
     })
 }
 
-/// Reads only the central directory: names, types, flags and modes. No file data yet.
 fn inspect(archive: &ZipArchive<File>, policy: Policy) -> Result<Vec<Entry>, UnpackError> {
     let mut entries = Vec::new();
     let mut seen: HashMap<String, bool> = HashMap::new();
@@ -230,7 +221,6 @@ fn inspect(archive: &ZipArchive<File>, policy: Policy) -> Result<Vec<Entry>, Unp
     Ok(entries)
 }
 
-/// Mac and Windows add these files on their own; they are never part of a package.
 fn is_extra_file(raw: &str) -> bool {
     let path = raw.strip_suffix('/').unwrap_or(raw);
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -238,8 +228,6 @@ fn is_extra_file(raw: &str) -> bool {
     path == "__MACOSX" || path.starts_with("__MACOSX/") || name == ".DS_Store" || name == "Thumbs.db"
 }
 
-/// A relative path whose parts use only `A-Z a-z 0-9 . _ -` and neither start nor end with a dot. This also
-/// rules out `..`, `.`, a leading `/`, `\`, `:`, spaces, NUL and other control characters.
 pub fn is_clean_path(path: &str) -> bool {
     let parts = path.split('/');
 
@@ -258,7 +246,6 @@ fn is_clean_part(part: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-/// Without a type in the mode, the entry is a plain file or folder by its name.
 fn is_plain(unix_mode: Option<u32>, is_dir: bool) -> bool {
     match unix_mode.map(|mode| mode & 0o170000) {
         None | Some(0) => true,
@@ -290,8 +277,6 @@ fn check_file_type(raw: &str, path: &str, policy: Policy) -> Result<(), UnpackEr
     }
 }
 
-/// Paths are compared without case, so a package cannot hold `a.css` and `A.css`, or a file and a folder
-/// with the same name, which would clash on a case-insensitive disk.
 fn remember(seen: &mut HashMap<String, bool>, raw: &str, path: &str, is_dir: bool) -> Result<(), UnpackError> {
     let clash = || {
         refused(format!(
@@ -326,7 +311,6 @@ fn remember(seen: &mut HashMap<String, bool>, raw: &str, path: &str, is_dir: boo
     }
 }
 
-/// The one folder every entry sits in, when there is one.
 fn top_folder(entries: &[Entry]) -> Option<String> {
     let first = entries.first()?.path.split('/').next()?.to_owned();
     let inside = entries.iter().all(|entry| match entry.path.split_once('/') {
@@ -401,7 +385,6 @@ fn check_manifest_paths(manifest: &Manifest, policy: Policy, files: &HashSet<&st
     Ok(())
 }
 
-/// The id of a server plugin is the name of the zip, or of its one top folder, and `<id>.dll` must sit at the top.
 fn server_plugin_id(entries: &mut Vec<Entry>, file_name: &str) -> Result<PackageId, UnpackError> {
     let top = top_folder(entries);
     if let Some(folder) = &top {
@@ -424,7 +407,6 @@ fn server_plugin_id(entries: &mut Vec<Entry>, file_name: &str) -> Result<Package
     PackageId::parse(Kind::ServerPlugin, id).ok_or_else(|| bad_id(Kind::ServerPlugin, id))
 }
 
-/// Creates the folders above `path` inside `staging` and returns the full target path.
 fn make_parents(staging: &Path, path: &str) -> Result<std::path::PathBuf, UnpackError> {
     let mut target = staging.to_path_buf();
     let mut parts = path.split('/').peekable();
@@ -451,8 +433,6 @@ fn make_dir(path: &Path) -> Result<(), UnpackError> {
     Ok(())
 }
 
-/// Copies one file and counts the bytes really read, so the sizes the archive declares do not matter.
-/// Stops as soon as the file or the whole package passes its limit.
 fn write_file(
     reader: &mut impl Read,
     target: &Path,
@@ -521,7 +501,6 @@ fn bad_id(kind: Kind, id: &str) -> UnpackError {
     UnpackError::Refused(format!("'{}' is not a valid id. {}", shown(id), kind.id_rule()))
 }
 
-/// The lowercase extension of the last part of a path.
 fn extension(path: &str) -> Option<String> {
     let name = path.rsplit('/').next()?;
 
@@ -530,21 +509,18 @@ fn extension(path: &str) -> Option<String> {
         .map(|(_, extension)| extension.to_ascii_lowercase())
 }
 
-/// A name from a package, with control characters made visible-safe for a message.
 fn shown(name: &str) -> String {
     name.chars()
         .map(|character| if character.is_control() { '\u{fffd}' } else { character })
         .collect()
 }
 
-/// The fields of `theme.json` or `plugin.json` the panel uses.
 #[derive(Clone, Debug)]
 pub struct Manifest {
     pub id: PackageId,
     pub name: Option<String>,
     pub version: Option<String>,
     pub authors: Vec<String>,
-    /// `contract` of a theme, `api` of a client plugin.
     pub api: String,
     pub entry: Option<String>,
     fields: Map<String, Value>,
@@ -581,7 +557,7 @@ impl Manifest {
             authors: fields
                 .get("authors")
                 .and_then(Value::as_array)
-                .map(|authors| authors.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .map(|authors| authors.iter().filter_map(Value::as_str).map(shown).collect())
                 .unwrap_or_default(),
             api,
             entry: match fields.get("entry") {
@@ -594,7 +570,6 @@ impl Manifest {
         })
     }
 
-    /// Every file path the manifest names: `entry`, `styles`, `texts`, and the image files of a theme.
     pub fn paths(&self) -> Result<Vec<&str>, String> {
         let file = self.kind.manifest().unwrap_or("The manifest");
         let mut paths: Vec<&str> = self.entry.as_deref().into_iter().collect();
@@ -641,12 +616,11 @@ impl Manifest {
 fn text_field(fields: &Map<String, Value>, key: &str, max: usize, file: &str) -> Result<Option<String>, String> {
     match fields.get(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) if text.chars().count() <= max => Ok(Some(text.clone())),
+        Some(Value::String(text)) if text.chars().count() <= max => Ok(Some(shown(text))),
         Some(_) => Err(format!("\"{key}\" in {file} must be text of at most {max} characters.")),
     }
 }
 
-/// `1.1`: digits, a dot, digits.
 fn is_api_version(text: &str) -> bool {
     text.split_once('.').is_some_and(|(major, minor)| {
         [major, minor]

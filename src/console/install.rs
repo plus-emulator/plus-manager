@@ -5,13 +5,13 @@ use laravel::str;
 
 use crate::models::User;
 
-/// Create the first super admin when no user exists yet.
+#[doc = "Create the first super admin when no user exists yet."]
 #[command("manager:install")]
 async fn install(
-    /// The login name of the first super admin.
+    #[doc = "The login name of the first super admin."]
     #[arg(long, default_value = "admin")]
     username: String,
-    /// The display name of the first super admin.
+    #[doc = "The display name of the first super admin."]
     #[arg(long, default_value = "Administrator")]
     name: String,
     console: &mut Console,

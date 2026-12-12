@@ -1,19 +1,11 @@
-use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 
+use super::inputs::PackageUpload;
 use crate::models::{AuditAction, AuditLog, User};
 use crate::services::packages::{PackageError, Packages};
 use crate::support::permissions::Permission;
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct Upload {
-    #[validate(required)]
-    package: UploadedFile,
-    replace: Option<bool>,
-}
 
 pub async fn index(packages: Inject<Packages>) -> Page {
     let list = packages.themes().await;
@@ -33,7 +25,7 @@ pub async fn index(packages: Inject<Packages>) -> Page {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     packages: Inject<Packages>,
-    input: ValidRequest<Upload>,
+    input: ValidRequest<PackageUpload>,
 ) -> laravel::Result<Redirect> {
     let allow_code = user.permissions().await?.contains(&Permission::PluginsInstall);
     let outcome = packages
