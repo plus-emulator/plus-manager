@@ -53,6 +53,8 @@ permissions! {
     AssetsManage, "assets.manage", "Assets", "Upload and delete hotel assets";
     ThemesView, "themes.view", "Themes", "See the themes";
     ThemesManage, "themes.manage", "Themes", "Upload, delete and choose themes";
+    ClothingView, "clothing.view", "Clothing", "See the clothing";
+    ClothingManage, "clothing.manage", "Clothing", "Import clothing and change who can wear it";
 }
 
 impl Permission {
