@@ -1,22 +1,352 @@
+#!/usr/bin/python3 -I
+import fcntl
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+
+
+HOTEL = Path("/var/www/hotel")
+BACKUPS = Path("/var/backups/plusemu")
+LOCK = Path("/run/plusemu-update.lock")
+STATE = Path("/var/lib/plus-manager-maintenance")
+OWNER = 0
+UNIT = "plus-manager-maintenance.service"
+HELPER = "/usr/local/sbin/plus-manager-maintenance"
+UPDATE = "/usr/local/sbin/plusemu-update"
+BACKUP = "/usr/local/sbin/plusemu-backup"
+STAMP = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{9}")
+DATABASE = "database.sql.gz"
+ASSETS = "manager-assets.zip"
+DIRECTORIES = {
+    "hotel-files/assets/figure": None,
+    "hotel-files/assets/furniture": None,
+    "hotel-files/gamedata": ("FigureData.json", "FigureMap.json", "FurnitureData.json"),
+    "emulator/Config": ("figuredata.xml",),
+}
+
+
 def validate(action, target):
-    raise NotImplementedError
+    if action in ("check", "update", "backup") and target is None:
+        return
+    if action in ("restore", "assets", "rollback") and STAMP.fullmatch(target or ""):
+        return
+    raise ValueError("Invalid maintenance request")
+
+
+def private(directory):
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != OWNER or info.st_mode & 0o077:
+        raise PermissionError("Expected a private backup directory")
+
+
+def size(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return 0
+    if stat.S_ISREG(info.st_mode) and info.st_uid == OWNER and not info.st_mode & 0o022:
+        return info.st_size
+    return 0
+
+
+def snapshots(directory):
+    if not directory.exists():
+        return
+    private(directory)
+    for folder in sorted(directory.iterdir(), reverse=True):
+        if not STAMP.fullmatch(folder.name) or folder.is_symlink():
+            continue
+        private(folder)
+        if size(folder / DATABASE):
+            yield folder
 
 
 def inventory():
-    raise NotImplementedError
+    if BACKUPS.exists():
+        private(BACKUPS)
+    entries = []
+    for folder in snapshots(BACKUPS / "nightly"):
+        total = sum(size(folder / name) for name in (DATABASE, ASSETS, "hotel.tar.gz", "settings.tar.gz"))
+        entries.append({"id": folder.name, "bytes": total, "assets": bool(size(folder / ASSETS))})
+    latest = next(snapshots(BACKUPS), None)
+    rollback = latest.name if latest and size(latest / "files.tar.gz") else None
+    return {"backups": entries, "rollback": rollback}
+
+
+@contextmanager
+def asset_directory(directory):
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(HOTEL, flags)
+    try:
+        for component in directory.split("/"):
+            child = os.open(component, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def allowed(directory, name):
+    if directory not in DIRECTORIES or "/" in name or "\\" in name or name.startswith("."):
+        return False
+    fixed = DIRECTORIES[directory]
+    return name in fixed if fixed else name.endswith(".hab")
 
 
 def save_assets(archive):
-    raise NotImplementedError
+    with zipfile.ZipFile(archive, "x") as output:
+        for directory, fixed in DIRECTORIES.items():
+            with asset_directory(directory) as parent:
+                for name in fixed or os.listdir(parent):
+                    if not allowed(directory, name):
+                        continue
+                    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                    with os.fdopen(descriptor, "rb") as source:
+                        info = os.fstat(descriptor)
+                        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                            raise ValueError("Expected a regular asset")
+                        with output.open(f"{directory}/{name}", "w", force_zip64=True) as destination:
+                            shutil.copyfileobj(source, destination)
+
+
+def replace_asset(parent, name, source):
+    temporary = f".restore-{secrets.token_hex(16)}"
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            shutil.copyfileobj(source, output)
+            output.flush()
+            try:
+                owner = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if not stat.S_ISREG(owner.st_mode):
+                    raise ValueError("Invalid asset destination")
+            except FileNotFoundError:
+                owner = os.fstat(parent)
+            os.fchown(descriptor, owner.st_uid, owner.st_gid)
+            os.fchmod(descriptor, 0o644)
+        os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+    except BaseException:
+        os.unlink(temporary, dir_fd=parent)
+        raise
 
 
 def restore_assets(archive):
-    raise NotImplementedError
+    with zipfile.ZipFile(archive) as source:
+        if source.testzip() is not None:
+            raise ValueError("Damaged backup")
+        members = []
+        for member in source.infolist():
+            directory, _, name = member.filename.rpartition("/")
+            if not allowed(directory, name):
+                raise ValueError("Unexpected asset")
+            members.append((directory, name, member))
+        for directory, name, member in members:
+            with asset_directory(directory) as parent, source.open(member) as content:
+                replace_asset(parent, name, content)
 
 
-def run_job(action, target):
-    raise NotImplementedError
+def command(args, *, capture=False, stdin=subprocess.DEVNULL):
+    return subprocess.run(
+        args, check=True, stdin=stdin, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).stdout
+
+
+@contextmanager
+def installer_lock():
+    with LOCK.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def create_backup():
+    previous = {entry["id"] for entry in inventory()["backups"]}
+    command([BACKUP])
+    with installer_lock():
+        created = [entry for entry in inventory()["backups"] if entry["id"] not in previous]
+        if len(created) != 1:
+            raise ValueError("Could not identify the new backup")
+        folder = BACKUPS / "nightly" / created[0]["id"]
+        temporary = folder / f"{ASSETS}.partial"
+        try:
+            save_assets(temporary)
+            temporary.replace(folder / ASSETS)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return folder
 
 
 def recover_database(dump):
-    raise NotImplementedError
+    settings = Path("/etc/plusemu/hotel.env").read_text()
+    password = re.search(r"^DB_PASSWORD='([A-Za-z0-9]+)'$", settings, re.MULTILINE)
+    if not password:
+        raise ValueError("Unknown installer database configuration")
+    with tempfile.NamedTemporaryFile(dir=STATE) as credentials:
+        credentials.write(f"[client]\npassword={password[1]}\n".encode())
+        credentials.flush()
+        client = [
+            "mariadb", f"--defaults-file={credentials.name}", "--protocol=socket", "-uhotel",
+            "--binary-mode", "--local-infile=0",
+        ]
+        command([*client, "-e", "DROP DATABASE IF EXISTS plus; CREATE DATABASE plus CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"])
+        with subprocess.Popen(["gzip", "-dc", dump], stdout=subprocess.PIPE) as unpack:
+            try:
+                command([*client, "plus"], stdin=unpack.stdout)
+            finally:
+                unpack.stdout.close()
+            if unpack.wait():
+                raise ValueError("Could not read the backup")
+
+
+def recover(action, target):
+    name = ASSETS if action == "assets" else DATABASE
+    restore = restore_assets if action == "assets" else recover_database
+    with tempfile.TemporaryDirectory(dir=BACKUPS) as temporary:
+        selected = Path(temporary) / name
+        with installer_lock():
+            require_target(action, target)
+            os.link(BACKUPS / "nightly" / target / name, selected)
+        if action == "restore":
+            command(["gzip", "-t", selected])
+        services = ["plusemu"]
+        if Path("/etc/systemd/system/atom-rust.service").exists():
+            services.extend(["atom-rust", "atom-nuxt"])
+        running = [service for service in services if active(service)]
+        restart = True
+        try:
+            if running:
+                command(["systemctl", "stop", *running])
+            safety = create_backup() / name
+            with installer_lock():
+                if not size(safety):
+                    raise ValueError("Missing recovery copy")
+                if action == "restore":
+                    command(["gzip", "-t", safety])
+                try:
+                    restore(selected)
+                except Exception:
+                    restart = False
+                    restore(safety)
+                    restart = True
+                    raise
+        finally:
+            if running and restart:
+                command(["systemctl", "start", *running])
+
+
+def require_target(action, target):
+    validate(action, target)
+    if target is None:
+        return
+    selection = inventory()
+    if action == "rollback" and selection["rollback"] == target:
+        return
+    for entry in selection["backups"]:
+        if entry["id"] == target and (action == "restore" or (action == "assets" and entry["assets"])):
+            return
+    raise ValueError("Backup is no longer available")
+
+
+def run_job(action, target):
+    require_target(action, target)
+    if action == "check":
+        report = command([UPDATE, "--check"], capture=True)
+        if b"Install the update with:" in report:
+            return "available"
+        if b"Everything is up to date." in report:
+            return "current"
+        raise ValueError("Unknown update result")
+    if action in ("restore", "assets"):
+        recover(action, target)
+    else:
+        create_backup()
+        if action == "update":
+            command([UPDATE, "--yes"])
+        elif action == "rollback":
+            require_target(action, target)
+            command([UPDATE, "--yes", "--rollback"])
+    return "succeeded"
+
+
+def active(unit):
+    result = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", unit],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+    return result.stdout.strip() not in (b"inactive", b"failed")
+
+
+def write_job(job):
+    file = STATE / "job.tmp"
+    file.write_text(json.dumps(job))
+    file.replace(STATE / "job.json")
+
+
+def last_job():
+    record = STATE / "job.json"
+    if not record.exists():
+        return None
+    job = json.loads(record.read_text())
+    if job["state"] == "running" and not active(UNIT):
+        job["state"] = "interrupted"
+    return job
+
+
+def start(action, target=None):
+    require_target(action, target)
+    with (STATE / "launch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if active(UNIT):
+            raise SystemExit(75)
+        job = {"action": action, "target": target, "started": int(time.time()), "state": "running"}
+        write_job(job)
+        try:
+            command(["systemd-run", "--quiet", "--collect", "--service-type=exec",
+                     f"--unit={UNIT}", HELPER, "worker"])
+        except Exception:
+            write_job({**job, "state": "failed"})
+            raise
+
+
+def worker():
+    job = json.loads((STATE / "job.json").read_text())
+    if job["state"] != "running":
+        raise ValueError("Job already finished")
+    try:
+        result = run_job(job["action"], job["target"])
+    except Exception:
+        write_job({**job, "state": "failed"})
+        raise
+    write_job({**job, "state": result})
+
+
+def main(args):
+    if os.geteuid() != 0:
+        raise PermissionError("Root required")
+    os.chdir("/")
+    os.umask(0o077)
+    os.environ.clear()
+    os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", HOME="/root", LANG="C.UTF-8", BACKUP_LOCK_WAIT="0")
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    private(STATE)
+    if args == ["status"]:
+        print(json.dumps({**inventory(), "last": last_job()}))
+    elif args == ["worker"]:
+        worker()
+    elif len(args) in (2, 3) and args[0] == "start":
+        start(*args[1:])
+    else:
+        raise ValueError("Unknown command")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

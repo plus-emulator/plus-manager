@@ -19,7 +19,11 @@ export type Permission =
     | 'assets.view'
     | 'assets.manage'
     | 'themes.view'
-    | 'themes.manage';
+    | 'themes.manage'
+    | 'maintenance.view'
+    | 'updates.manage'
+    | 'backups.create'
+    | 'backups.restore';
 
 export type AuthUser = { id: number; name: string; username: string; is_super_admin: boolean };
 

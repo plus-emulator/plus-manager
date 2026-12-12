@@ -8,6 +8,7 @@ import {
     LayoutDashboardIcon,
     LogOutIcon,
     MonitorIcon,
+    WrenchIcon,
     MoonIcon,
     PaletteIcon,
     PuzzleIcon,
@@ -70,6 +71,7 @@ const navigation: { label: string; items: NavItem[] }[] = [
             { title: 'Server', href: '/server', icon: ServerCogIcon, permission: 'server.view' },
             { title: 'Web server', href: '/web-server', icon: GlobeIcon, permission: 'webserver.view' },
             { title: 'Firewall', href: '/firewall', icon: BrickWallIcon, permission: 'firewall.view' },
+            { title: 'Maintenance', href: '/maintenance', icon: WrenchIcon, permission: 'maintenance.view' },
         ],
     },
     {

@@ -55,3 +55,9 @@ pub struct PackagesConfig {
     #[env("PACKAGE_MAX_FILE_MB", default = 64)]
     pub max_file_mb: u64,
 }
+
+#[derive(Debug, Clone, Section)]
+pub struct MaintenanceConfig {
+    #[env("MAINTENANCE_ENABLED", default = false)]
+    pub enabled: bool,
+}

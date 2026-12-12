@@ -16,6 +16,7 @@ pub mod firewall;
 pub mod firewall_rules;
 pub mod firewall_switch;
 mod inputs;
+pub mod maintenance;
 pub mod plugins;
 pub mod roles;
 pub mod server;
