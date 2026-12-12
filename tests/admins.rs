@@ -1,14 +1,11 @@
+mod support;
+
 use app::models::{Role, User};
 use app::support::permissions::Permission;
 use laravel::hash;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
+use support::admin_with;
 
 async fn role_ids(user: &User) -> laravel::Result<Vec<u64>> {
     let mut user = User::find_or_fail(user.id).await?;
@@ -45,12 +42,16 @@ async fn the_admins_page_lists_admins_and_assignable_roles(app: Application) -> 
             "admins",
             json!({
                 "id": viewer.id, "name": "Mia", "username": "mia", "is_super_admin": false,
+                "editable": false, "login_editable": false, "super_admin_editable": false, "deletable": false,
                 "roles": [{ "id": viewer_role.id, "name": "Viewers" }],
             }),
         )
         .contains(
             "admins",
-            json!({ "id": owner.id, "name": "Owner", "username": "owner", "is_super_admin": true, "roles": [] }),
+            json!({
+                "id": owner.id, "name": "Owner", "username": "owner", "is_super_admin": true, "roles": [],
+                "editable": false, "login_editable": false, "super_admin_editable": false, "deletable": false,
+            }),
         )
         .has_count("roles", 4)
         .contains(
@@ -63,6 +64,80 @@ async fn the_admins_page_lists_admins_and_assignable_roles(app: Application) -> 
             "roles",
             json!({ "id": viewer_role.id, "name": "Viewers", "assignable": true }),
         );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_admins_page_limits_login_changes_and_deletion_by_permission(app: Application) -> laravel::Result<()> {
+    let manage = Role::factory()
+        .with_permissions(&[Permission::AdminsView, Permission::AdminsManage])
+        .create()
+        .await?;
+    let audit = Role::factory()
+        .with_permissions(&[Permission::AuditView])
+        .create()
+        .await?;
+    let actor = create!(User::factory().with_roles(std::slice::from_ref(&manage)) { username: "manager" }).await?;
+    create!(User::factory().with_roles(&[manage, audit]) { username: "auditor" }).await?;
+    create!(User::factory().super_admin() { username: "owner" }).await?;
+    create!(User::factory() { username: "staff" }).await?;
+
+    app.get("/admins")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("admins.0.username", "auditor")
+        .equals("admins.0.editable", true)
+        .equals("admins.0.login_editable", false)
+        .equals("admins.0.super_admin_editable", false)
+        .equals("admins.0.deletable", false)
+        .equals("admins.1.username", "manager")
+        .equals("admins.1.editable", true)
+        .equals("admins.1.login_editable", true)
+        .equals("admins.1.deletable", false)
+        .equals("admins.2.username", "owner")
+        .equals("admins.2.editable", false)
+        .equals("admins.2.login_editable", false)
+        .equals("admins.2.deletable", false)
+        .equals("admins.3.username", "staff")
+        .equals("admins.3.editable", true)
+        .equals("admins.3.login_editable", true)
+        .equals("admins.3.deletable", true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_admins_page_keeps_the_last_super_admin_and_prevents_self_deletion(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = create!(User::factory().super_admin() { username: "owner" }).await?;
+    create!(User::factory() { username: "staff" }).await?;
+
+    app.get("/admins")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("admins.0.editable", true)
+        .equals("admins.0.login_editable", true)
+        .equals("admins.0.super_admin_editable", false)
+        .equals("admins.0.deletable", false)
+        .equals("admins.1.super_admin_editable", true);
+
+    create!(User::factory().super_admin() { username: "second" }).await?;
+    app.get("/admins")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("admins.0.super_admin_editable", true)
+        .equals("admins.0.deletable", false)
+        .equals("admins.1.username", "second")
+        .equals("admins.1.super_admin_editable", true)
+        .equals("admins.1.deletable", true);
 
     Ok(())
 }
@@ -738,5 +813,21 @@ async fn the_same_role_sent_twice_is_assigned_once(app: Application) -> laravel:
         .expect("the admin is created");
     assert_eq!(role_ids(&created).await?, vec![role.id]);
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn admin_writes_require_current_management_rights(app: Application) -> laravel::Result<()> {
+    let actor = User::factory().super_admin().create().await?;
+    let admin = User::factory().create().await?;
+    let mut current = User::find_or_fail(actor.id).await?;
+    current.update().is_super_admin(false).await?;
+
+    app.delete(format!("/admins/{}", admin.id))
+        .acting_as(&actor)
+        .await
+        .assert_forbidden();
+
+    User::find_or_fail(admin.id).await?;
     Ok(())
 }

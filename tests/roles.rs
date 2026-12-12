@@ -1,14 +1,11 @@
+mod support;
+
 use app::models::{Role, User};
 use app::support::permissions::Permission;
 use laravel::db::{self, col};
 use laravel::model::create;
 use laravel::testing::prelude::*;
-
-async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
-    let role = Role::factory().with_permissions(permissions).create().await?;
-
-    User::factory().with_roles(&[role]).create().await
-}
+use support::admin_with;
 
 async fn permission_keys(role_id: u64) -> laravel::Result<Vec<String>> {
     db::table("role_permissions")
@@ -371,5 +368,22 @@ async fn unknown_roles_give_404(app: Application) -> laravel::Result<()> {
 
     app.delete("/roles/999999").acting_as(&owner).await.assert_not_found();
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn role_writes_require_current_management_rights(app: Application) -> laravel::Result<()> {
+    let actor = User::factory().super_admin().create().await?;
+    let mut current = User::find_or_fail(actor.id).await?;
+    current.update().is_super_admin(false).await?;
+
+    app.post("/roles")
+        .acting_as(&actor)
+        .from("/roles")
+        .form([("name", "Editors")])
+        .await
+        .assert_forbidden();
+
+    app.assert_database_empty("roles").await;
     Ok(())
 }
