@@ -534,3 +534,26 @@ async fn adding_a_site_checks_the_domain_under_the_lock(app: Application) -> lar
 
     Ok(())
 }
+
+#[laravel::test]
+async fn deleting_an_inline_site_preserves_sibling_blocks_and_directives(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::WebServerManage]).await?;
+    let site = web_server(&app, Some("nginxctl"));
+    let _processes = process::fake();
+    let before = "http { server { server_name first.example.com; } ";
+    let after = " server { server_name last.example.com; } }\n";
+    fs::write(
+        &site.config,
+        format!("{before}server {{ server_name old.example.com; }}{after}"),
+    )?;
+
+    app.delete("/web-server/sites/1")
+        .acting_as(&user)
+        .from("/web-server")
+        .form([("name", "old.example.com")])
+        .await
+        .assert_session_present("status");
+
+    assert_eq!(site.read(), format!("{before}{after}"));
+    Ok(())
+}

@@ -11,7 +11,6 @@ async fn installer() -> laravel::Result<app::models::User> {
     admin_with(&[Permission::PluginsView, Permission::PluginsInstall]).await
 }
 
-/// The emulator's own files, which no upload or delete may touch.
 fn emulator_state(hotel: &Hotel) -> Vec<(String, String)> {
     hotel
         .snapshot()
@@ -563,5 +562,24 @@ async fn an_upload_says_when_the_emulator_finds_no_plugin_with_the_id(app: Appli
 
     assert!(hotel.emulator_plugins().join("petshop").join("petshop.dll").exists());
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn rejected_reload_does_not_claim_a_removed_plugin_stopped(app: Application) -> laravel::Result<()> {
+    let user = installer().await?;
+    let hotel = hotel(&app);
+    app.swap(Rcon::fake().rejecting("Reload unavailable"));
+
+    app.delete("/plugins/wired")
+        .acting_as(&user)
+        .from("/plugins")
+        .await
+        .assert_redirect_to("/plugins")
+        .assert_session_where("status", |status: String| {
+            status.contains("may still be running") && !status.contains("removed and stopped")
+        });
+
+    assert!(hotel.backup_holds("server-plugins", "wired", "wired.dll", OLD_DLL));
     Ok(())
 }
