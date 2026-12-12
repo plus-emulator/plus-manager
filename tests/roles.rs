@@ -60,6 +60,10 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "assets.manage", "group": "Assets", "label": "Upload and delete hotel assets", "grantable": false },
                 { "key": "themes.view", "group": "Themes", "label": "See the themes", "grantable": false },
                 { "key": "themes.manage", "group": "Themes", "label": "Upload, delete and choose themes", "grantable": false },
+                { "key": "maintenance.view", "group": "Maintenance", "label": "See updates and backups", "grantable": false },
+                { "key": "updates.manage", "group": "Maintenance", "label": "Check, install and roll back updates", "grantable": false },
+                { "key": "backups.create", "group": "Maintenance", "label": "Create backups", "grantable": false },
+                { "key": "backups.restore", "group": "Maintenance", "label": "Restore the hotel database or assets", "grantable": false },
             ]),
         );
 
