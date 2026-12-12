@@ -60,6 +60,14 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "assets.manage", "group": "Assets", "label": "Upload and delete hotel assets", "grantable": false },
                 { "key": "themes.view", "group": "Themes", "label": "See the themes", "grantable": false },
                 { "key": "themes.manage", "group": "Themes", "label": "Upload, delete and choose themes", "grantable": false },
+                { "key": "hotel.view", "group": "Hotel settings", "label": "See hotel settings", "grantable": false },
+                { "key": "hotel.manage", "group": "Hotel settings", "label": "Change hotel settings", "grantable": false },
+                { "key": "database.view", "group": "Database", "label": "See database", "grantable": false },
+                { "key": "database.manage", "group": "Database", "label": "Check tables and refresh database statistics", "grantable": false },
+                { "key": "furniture.view", "group": "Furniture", "label": "See furniture", "grantable": false },
+                { "key": "furniture.manage", "group": "Furniture", "label": "Edit furniture and import asset bundles", "grantable": false },
+                { "key": "catalogue.view", "group": "Catalogue", "label": "See catalogue", "grantable": false },
+                { "key": "catalogue.manage", "group": "Catalogue", "label": "Edit pages, offers and prices", "grantable": false },
             ]),
         );
 
