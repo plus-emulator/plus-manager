@@ -60,6 +60,8 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "assets.manage", "group": "Assets", "label": "Upload and delete hotel assets", "grantable": false },
                 { "key": "themes.view", "group": "Themes", "label": "See the themes", "grantable": false },
                 { "key": "themes.manage", "group": "Themes", "label": "Upload, delete and choose themes", "grantable": false },
+                { "key": "clothing.view", "group": "Clothing", "label": "See the clothing", "grantable": false },
+                { "key": "clothing.manage", "group": "Clothing", "label": "Import clothing and change who can wear it", "grantable": false },
             ]),
         );
 
