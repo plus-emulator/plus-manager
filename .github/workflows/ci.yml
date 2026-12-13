@@ -75,10 +75,12 @@ jobs:
               run: |
                   set -eo pipefail
                   admin() { docker exec -i "$HOTEL_CONTAINER" mariadb -uroot -proot_ci_only hotel "$@"; }
+                  admin -e "CREATE TABLE home_categories (id VARCHAR(24) PRIMARY KEY, name VARCHAR(64)) ENGINE=InnoDB CHARSET=utf8mb4"
+                  admin -e "INSERT INTO home_categories VALUES ('001','First'), ('1','Second')"
                   admin -e "CREATE USER 'plus_browser'@'%' IDENTIFIED BY 'browser_ci_only'"
                   admin -NBe 'SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()' |
                     python3 scripts/browser-grants.py hotel --host % | admin
-                  cargo test --locked --test database -- --ignored --test-threads=1
+                  cargo test --locked --test database --test database_keys -- --ignored --test-threads=1
 
     frontend:
         name: Frontend
