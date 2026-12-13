@@ -243,3 +243,29 @@ async fn clothing_rejects_invalid_sync_selections_before_contacting_the_provider
     }
     Ok(())
 }
+
+#[laravel::test]
+async fn maintenance_lock_returns_a_clothing_notice_without_waiting(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[ClothingView, ClothingManage]).await?;
+    let dir = wardrobe(&app);
+    let lock = fs::File::open(dir.path())?;
+    lock.lock()?;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        app.get("/clothing")
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .satisfies("problem", |message: String| message.contains("in use"));
+        app.put("/clothing/ha/21")
+            .acting_as(&user)
+            .form([("club", "2"), ("selectable", "0"), ("sellable", "1")])
+            .await
+            .assert_invalid(&["club"]);
+    })
+    .await;
+    drop(lock);
+    result.expect("Clothing should respond while maintenance holds the lock");
+    assert_eq!(fs::read_to_string(dir.path().join("gamedata/FigureData.json"))?, DATA);
+    Ok(())
+}

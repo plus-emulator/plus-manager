@@ -220,3 +220,104 @@ async fn database_workflow(app: Application) -> laravel::Result<()> {
         .unwrap();
     Ok(())
 }
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn furniture_edits_refresh_definitions_and_client_data(app: Application) -> laravel::Result<()> {
+    use app::services::rcon::Rcon;
+    let owner = User::factory().super_admin().create().await?;
+    let rcon = app.swap(Rcon::fake());
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let id = sqlx::query(
+        "INSERT INTO furniture (item_name,public_name,name,type) VALUES ('manager_shelf','Shelf','Shelf','s')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap()
+    .last_insert_id();
+    let path = format!("/furniture/{id}");
+    let form = [
+        ("name", "Wooden shelf"),
+        ("description", "Books"),
+        ("allow_trade", "1"),
+        ("allow_gift", "0"),
+    ];
+    let response = app.put(&path).acting_as(&owner).form(form).await;
+    app.swap(Rcon::fake().unreachable());
+    let fallback = app.put(&path).acting_as(&owner).form(form).await;
+    sqlx::query("DELETE FROM furniture WHERE id=?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    response.assert_session_missing("error");
+    assert_eq!(
+        rcon.sent()
+            .into_iter()
+            .map(|command| command.command)
+            .collect::<Vec<_>>(),
+        ["reload_items", "reload_catalog"]
+    );
+    fallback.assert_session_where("status", |message: String| {
+        message.contains("Furniture") && message.contains("Catalog")
+    });
+    Ok(())
+}
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn empty_setting_can_be_corrected(app: Application) -> laravel::Result<()> {
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let owner = User::factory().super_admin().create().await?;
+    let key = "camera.price.credits";
+    let original: String = sqlx::query_scalar("SELECT value FROM server_settings WHERE `key`=?")
+        .bind(key)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE server_settings SET value='' WHERE `key`=?")
+        .bind(key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let response = app
+        .put("/hotel")
+        .acting_as(&owner)
+        .form([("key", key), ("value", "3"), ("previous", "")])
+        .await;
+    let saved: String = sqlx::query_scalar("SELECT value FROM server_settings WHERE `key`=?")
+        .bind(key)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE server_settings SET value=? WHERE `key`=?")
+        .bind(original)
+        .bind(key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    response.assert_session_missing("error");
+    assert_eq!(saved, "3");
+    Ok(())
+}
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn missing_catalogue_page_has_an_actionable_message(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    app.post("/catalogue/pages")
+        .acting_as(&owner)
+        .form([
+            ("caption", "Test"),
+            ("parent_id", "2147483647"),
+            ("position", "0"),
+            ("visible", "1"),
+        ])
+        .await
+        .assert_session_where("error", |message: String| message.contains("catalogue page"));
+    Ok(())
+}

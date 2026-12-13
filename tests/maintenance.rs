@@ -182,3 +182,25 @@ async fn failed_maintenance_does_not_expose_command_output(app: Application) -> 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_unconfirmed_job_is_audited_without_claiming_success(app: Application) -> laravel::Result<()> {
+    app.swap(Maintenance::new(true));
+    let user = admin_with(&[Permission::MaintenanceView, Permission::BackupsRestore]).await?;
+    let _processes = process::fake().with("*", process::result().exit_code(1));
+    app.post("/maintenance")
+        .acting_as(&user)
+        .from("/maintenance")
+        .form([("action", "restore"), ("target", BACKUP), ("confirmation", "RESTORE")])
+        .await
+        .assert_session_present("error")
+        .assert_session_missing("status");
+    app.assert_database_has(
+        "audit_logs",
+        json!({
+            "user_id":user.id, "action":"maintenance.unconfirmed", "target":format!("maintenance.restore {BACKUP}")
+        }),
+    )
+    .await;
+    Ok(())
+}
