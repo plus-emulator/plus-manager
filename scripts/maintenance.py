@@ -31,7 +31,9 @@ BACKUP = "/usr/local/sbin/plusemu-backup"
 STAMP = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{9}")
 DATABASE = "database.sql.gz"
 ASSETS = "manager-assets.zip"
+ICONS = "hotel-files/c_images/hof_furni/icons"
 DIRECTORIES = {
+    ICONS: None,
     "hotel-files/assets/figure": None,
     "hotel-files/assets/furniture": None,
     "hotel-files/gamedata": ("FigureData.json", "FigureMap.json", "FurnitureData.json"),
@@ -42,7 +44,7 @@ DIRECTORIES = {
 def validate(action, target):
     if action in ("check", "update", "backup") and target is None:
         return
-    if action in ("restore", "assets", "rollback") and STAMP.fullmatch(target or ""):
+    if action in ("restore", "assets") and STAMP.fullmatch(target or ""):
         return
     raise ValueError("Invalid maintenance request")
 
@@ -91,18 +93,22 @@ def inventory():
     for folder in snapshots(BACKUPS / "nightly"):
         total = sum(size(folder / name) for name in (DATABASE, ASSETS, "hotel.tar.gz", "settings.tar.gz"))
         entries.append({"id": folder.name, "bytes": total, "assets": bool(size(folder / ASSETS))})
-    latest = next(snapshots(BACKUPS), None)
-    rollback = latest.name if latest and size(latest / "files.tar.gz") else None
-    return {"backups": entries, "rollback": rollback}
+    return {"backups": entries, "rollback": None}
 
 
 @contextmanager
-def asset_directory(directory):
+def asset_directory(directory, *, optional=False):
     flags = os.O_DIRECTORY | os.O_NOFOLLOW
     descriptor = os.open(HOTEL, flags)
     try:
         for component in directory.split("/"):
-            child = os.open(component, flags, dir_fd=descriptor)
+            try:
+                child = os.open(component, flags, dir_fd=descriptor)
+            except FileNotFoundError:
+                if not optional:
+                    raise
+                yield None
+                return
             os.close(descriptor)
             descriptor = child
         yield descriptor
@@ -113,6 +119,8 @@ def asset_directory(directory):
 def allowed(directory, name):
     if directory not in DIRECTORIES or "/" in name or "\\" in name or name.startswith("."):
         return False
+    if directory == ICONS:
+        return name.endswith(".png")
     fixed = DIRECTORIES[directory]
     return name in fixed if fixed else name.endswith(".hab")
 
@@ -121,7 +129,9 @@ def save_assets(archive):
     available = shutil.disk_usage(archive.parent).free - MINIMUM_FREE_BYTES
     with zipfile.ZipFile(archive, "x") as output:
         for directory, fixed in DIRECTORIES.items():
-            with asset_directory(directory) as parent:
+            with asset_directory(directory, optional=directory == ICONS) as parent:
+                if parent is None:
+                    continue
                 for name in fixed or os.listdir(parent):
                     if not allowed(directory, name):
                         continue
@@ -148,10 +158,12 @@ def replace_asset(parent, name, source):
                 owner = os.stat(name, dir_fd=parent, follow_symlinks=False)
                 if not stat.S_ISREG(owner.st_mode):
                     raise ValueError("Invalid asset destination")
+                mode = owner.st_mode & 0o666
             except FileNotFoundError:
                 owner = os.fstat(parent)
+                mode = 0o644
             os.fchown(descriptor, owner.st_uid, owner.st_gid)
-            os.fchmod(descriptor, 0o644)
+            os.fchmod(descriptor, mode)
         os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
     except BaseException:
         os.unlink(temporary, dir_fd=parent)
@@ -173,17 +185,14 @@ def restore_assets(archive):
                 replace_asset(parent, name, content)
 
 
-def command(args, *, capture=False, stdin=subprocess.DEVNULL, snapshot=None):
+def command(args, *, capture=False, stdin=subprocess.DEVNULL):
     if args[0] in (UPDATE, BACKUP):
         trusted_file(Path(args[0]))
         trusted_file(HOTEL_ENV)
         if VERSIONS.exists() or VERSIONS.is_symlink():
             trusted_file(VERSIONS)
-    environment = os.environ.copy()
-    if snapshot:
-        environment["PLUSEMU_ROLLBACK_SNAPSHOT"] = snapshot
     return subprocess.run(
-        env=environment, umask=0o022 if args[0] == UPDATE else 0o077,
+        umask=0o022 if args[0] == UPDATE else 0o077,
         args=args, check=True, stdin=stdin, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ).stdout
@@ -288,10 +297,7 @@ def require_target(action, target):
     validate(action, target)
     if target is None:
         return
-    selection = inventory()
-    if action == "rollback" and selection["rollback"] == target:
-        return
-    for entry in selection["backups"]:
+    for entry in inventory()["backups"]:
         if entry["id"] == target and (action == "restore" or (action == "assets" and entry["assets"])):
             return
     raise ValueError("Backup is no longer available")
@@ -312,9 +318,6 @@ def run_job(action, target):
         create_backup()
         if action == "update":
             command([UPDATE, "--yes"])
-        elif action == "rollback":
-            require_target(action, target)
-            command([UPDATE, "--yes", "--rollback"], snapshot=target)
     return "succeeded"
 
 
@@ -356,6 +359,19 @@ def start(action, target=None):
             raise
 
 
+def lock_assets(directory):
+    deadline = time.monotonic() + 3
+    while True:
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Hotel files are busy")
+            time.sleep(min(0.1, remaining))
+
+
 def worker():
     job = json.loads((STATE / "job.json").read_text())
     if job["state"] != "running":
@@ -363,7 +379,7 @@ def worker():
     try:
         with asset_directory("hotel-files") as directory:
             if job["action"] != "check":
-                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock_assets(directory)
             result = run_job(job["action"], job["target"])
     except Exception:
         write_job({**job, "state": "failed"})
