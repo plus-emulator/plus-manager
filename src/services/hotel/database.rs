@@ -42,7 +42,16 @@ impl Hotel {
     pub async fn database(&self) -> Result<Database> {
         let pool = self.pool()?;
         let (version, name) = sqlx::query_as("SELECT VERSION(), DATABASE()").fetch_one(pool).await?;
-        let mut tables=sqlx::query_as::<_,Table>("SELECT TABLE_NAME AS name, ENGINE AS engine, CAST(COALESCE(TABLE_ROWS,0) AS SIGNED) AS rows_estimate, CAST(COALESCE(DATA_LENGTH+INDEX_LENGTH,0) AS SIGNED) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY bytes DESC, TABLE_NAME").fetch_all(pool).await?;
+        let mut tables = sqlx::query_as::<_, Table>(
+            "SELECT TABLE_NAME AS name, ENGINE AS engine,
+                    CAST(COALESCE(TABLE_ROWS, 0) AS SIGNED) AS rows_estimate,
+                    CAST(COALESCE(DATA_LENGTH + INDEX_LENGTH, 0) AS SIGNED) AS bytes
+             FROM information_schema.TABLES
+             WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'
+             ORDER BY bytes DESC, TABLE_NAME",
+        )
+        .fetch_all(pool)
+        .await?;
         for table in &mut tables {
             table.maintainable = supported(&table.name);
         }

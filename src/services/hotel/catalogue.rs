@@ -64,13 +64,27 @@ fn missing_page() -> HotelError {
 impl Hotel {
     pub async fn catalogue(&self, selected: Option<i32>, offset: u32) -> Result<Catalogue> {
         let pool = self.pool()?;
-        let pages=sqlx::query_as::<_,Page>("SELECT id,caption,position,visible,enabled,parent_id FROM catalog_pages WHERE catalog_mode='NORMAL' ORDER BY caption,id").fetch_all(pool).await?;
+        let pages = sqlx::query_as::<_, Page>(
+            "SELECT id, caption, position, visible, enabled, parent_id
+             FROM catalog_pages WHERE catalog_mode='NORMAL' ORDER BY caption, id",
+        )
+        .fetch_all(pool)
+        .await?;
         let selected = selected.or_else(|| pages.first().map(|p| p.id));
-        let mut offers=sqlx::query_as::<_,Offer>("SELECT o.id, o.localization_key AS name, o.cost_credits AS credits, o.cost_points AS points, o.points_type, o.enabled,
-            (SELECT COUNT(*) FROM catalog_page_offers a WHERE a.offer_id=o.id) AS placements
-            FROM catalog_page_offers p JOIN catalog_offers o ON o.id=p.offer_id JOIN catalog_pages c ON c.id=p.page_id
-            WHERE p.page_id=? AND c.catalog_mode='NORMAL' ORDER BY p.position,o.id LIMIT 41 OFFSET ?")
-            .bind(selected).bind(offset).fetch_all(pool).await?;
+        let mut offers = sqlx::query_as::<_, Offer>(
+            "SELECT o.id, o.localization_key AS name, o.cost_credits AS credits,
+                    o.cost_points AS points, o.points_type, o.enabled,
+                    (SELECT COUNT(*) FROM catalog_page_offers a WHERE a.offer_id=o.id) AS placements
+             FROM catalog_page_offers p
+             JOIN catalog_offers o ON o.id=p.offer_id
+             JOIN catalog_pages c ON c.id=p.page_id
+             WHERE p.page_id=? AND c.catalog_mode='NORMAL'
+             ORDER BY p.position, o.id LIMIT 41 OFFSET ?",
+        )
+        .bind(selected)
+        .bind(offset)
+        .fetch_all(pool)
+        .await?;
         let more = offers.len() > 40;
         offers.truncate(40);
         Ok(Catalogue {
@@ -127,20 +141,55 @@ impl Hotel {
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(|| HotelError::Content("Choose a floor or wall item from Furniture.".into()))?;
-        let offer=sqlx::query("INSERT INTO catalog_offers (localization_key,cost_credits,cost_points,points_type,enabled) VALUES (?,?,?,?,?)")
-            .bind(key).bind(price.credits).bind(price.points).bind(price.points_type).bind(price.enabled).execute(&mut *tx).await?.last_insert_id();
-        sqlx::query("INSERT INTO catalog_offer_products (offer_id,position,product_type,furniture_id,amount) VALUES (?,0,'furni',?,?)")
-            .bind(offer).bind(furniture).bind(price.amount.unwrap_or(1)).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO catalog_page_offers (page_id,offer_id,position) SELECT ?,?,COALESCE(MAX(position),-1)+1 FROM catalog_page_offers WHERE page_id=?")
-            .bind(page).bind(offer).bind(page).execute(&mut *tx).await?;
+        let offer = sqlx::query(
+            "INSERT INTO catalog_offers (localization_key, cost_credits, cost_points, points_type, enabled)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(key)
+        .bind(price.credits)
+        .bind(price.points)
+        .bind(price.points_type)
+        .bind(price.enabled)
+        .execute(&mut *tx)
+        .await?
+        .last_insert_id();
+        sqlx::query(
+            "INSERT INTO catalog_offer_products (offer_id, position, product_type, furniture_id, amount)
+             VALUES (?, 0, 'furni', ?, ?)",
+        )
+        .bind(offer)
+        .bind(furniture)
+        .bind(price.amount.unwrap_or(1))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO catalog_page_offers (page_id, offer_id, position)
+             SELECT ?, ?, COALESCE(MAX(position), -1) + 1 FROM catalog_page_offers WHERE page_id=?",
+        )
+        .bind(page)
+        .bind(offer)
+        .bind(page)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(offer.to_string())
     }
 
     pub async fn edit_offer(&self, id: i32, price: &Pricing) -> Result<String> {
-        let result=sqlx::query("UPDATE catalog_offers o SET cost_credits=?,cost_points=?,points_type=?,enabled=? WHERE id=? AND EXISTS
-            (SELECT 1 FROM catalog_page_offers p JOIN catalog_pages c ON c.id=p.page_id WHERE p.offer_id=o.id AND c.catalog_mode='NORMAL')")
-            .bind(price.credits).bind(price.points).bind(price.points_type).bind(price.enabled).bind(id).execute(self.pool()?).await?;
+        let result = sqlx::query(
+            "UPDATE catalog_offers o SET cost_credits=?, cost_points=?, points_type=?, enabled=?
+             WHERE id=? AND EXISTS (
+                 SELECT 1 FROM catalog_page_offers p JOIN catalog_pages c ON c.id=p.page_id
+                 WHERE p.offer_id=o.id AND c.catalog_mode='NORMAL'
+             )",
+        )
+        .bind(price.credits)
+        .bind(price.points)
+        .bind(price.points_type)
+        .bind(price.enabled)
+        .bind(id)
+        .execute(self.pool()?)
+        .await?;
         if result.rows_affected() != 1 {
             return Err(HotelError::Conflict);
         }
