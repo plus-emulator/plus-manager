@@ -16,7 +16,6 @@ const HELPER: [&str; 3] = ["/usr/bin/sudo", "-n", "/usr/local/sbin/plus-manager-
 pub enum Action {
     Check,
     Update,
-    Rollback,
     Backup,
     Restore,
     Assets,
@@ -25,7 +24,7 @@ pub enum Action {
 impl Action {
     pub fn permission(self) -> Permission {
         match self {
-            Self::Check | Self::Update | Self::Rollback => Permission::UpdatesManage,
+            Self::Check | Self::Update => Permission::UpdatesManage,
             Self::Backup => Permission::BackupsCreate,
             Self::Restore | Self::Assets => Permission::BackupsRestore,
         }
@@ -35,7 +34,6 @@ impl Action {
         match self {
             Self::Check => AuditAction::MaintenanceCheck,
             Self::Update => AuditAction::MaintenanceUpdate,
-            Self::Rollback => AuditAction::MaintenanceRollback,
             Self::Backup => AuditAction::MaintenanceBackup,
             Self::Restore => AuditAction::MaintenanceRestore,
             Self::Assets => AuditAction::MaintenanceAssets,
@@ -46,7 +44,6 @@ impl Action {
         match self {
             Self::Check | Self::Backup => None,
             Self::Update => Some("UPDATE"),
-            Self::Rollback => Some("ROLLBACK"),
             Self::Restore | Self::Assets => Some("RESTORE"),
         }
     }
@@ -54,7 +51,7 @@ impl Action {
     pub fn accepts(self, target: Option<&str>) -> bool {
         match self {
             Self::Check | Self::Update | Self::Backup => target.is_none(),
-            Self::Rollback | Self::Restore | Self::Assets => target.is_some_and(is_backup_id),
+            Self::Restore | Self::Assets => target.is_some_and(is_backup_id),
         }
     }
 }
@@ -95,7 +92,6 @@ struct Backup {
 #[derive(Serialize, Deserialize)]
 pub struct Status {
     backups: Vec<Backup>,
-    rollback: Option<String>,
     last: Option<Job>,
 }
 
@@ -136,9 +132,7 @@ impl Maintenance {
             return None;
         }
         let status: Status = serde_json::from_str(&output.output()).ok()?;
-        if status.rollback.as_deref().is_some_and(|id| !is_backup_id(id))
-            || status.backups.iter().any(|entry| !is_backup_id(&entry.id))
-        {
+        if status.backups.iter().any(|entry| !is_backup_id(&entry.id)) {
             return None;
         }
         Some(status)
@@ -151,7 +145,6 @@ impl Maintenance {
         let verb = match action {
             Action::Check => "check",
             Action::Update => "update",
-            Action::Rollback => "rollback",
             Action::Backup => "backup",
             Action::Restore => "restore",
             Action::Assets => "assets",

@@ -34,7 +34,6 @@ const actions: Record<string, string> = {
     'maintenance.unconfirmed': 'Could not confirm maintenance started',
     'maintenance.check': 'Requested an update check',
     'maintenance.update': 'Requested a hotel update',
-    'maintenance.rollback': 'Requested an update rollback',
     'maintenance.backup': 'Requested a backup',
     'maintenance.restore': 'Requested database recovery',
     'maintenance.assets': 'Requested asset recovery',

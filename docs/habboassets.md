@@ -14,7 +14,15 @@ Back up the hotel database and asset folders together before importing. Only use
    HAB_CONVERTER=/usr/local/bin/hab-converter
    ```
 
-2. Use a dedicated account for the PlusEMU database. Encode special characters in the connection URL. For a remote server, use a hostname that matches its trusted TLS certificate. Browsing furniture needs read access to `furniture`. Imports need insert access and edits need update access. Catalogue changes also use `catalog_pages`, `catalog_offers`, `catalog_page_offers` and `catalog_offer_products`.
+2. Use a dedicated account for the PlusEMU database. Encode special characters in the connection URL. For a remote server, use a hostname that matches its trusted TLS certificate. Grant only the permissions you need.
+
+   | Feature | MariaDB permissions |
+   | --- | --- |
+   | Furniture | `SELECT` on `furniture` to browse, `INSERT` to import and `UPDATE` to edit |
+   | Catalogue | `SELECT` on `furniture`, `catalog_pages`, `catalog_offers`, `catalog_page_offers` and `catalog_offer_products`. To create pages and offers, add `INSERT` on the four catalogue tables. To edit them, add `UPDATE` on `catalog_pages` and `catalog_offers`. |
+   | Hotel settings | `SELECT` on `server_settings` to read and `UPDATE` to edit |
+   | Database checks | `SELECT` for `CHECK TABLE QUICK`. Add `INSERT` for `ANALYZE TABLE`. These checks cover `catalog_pages`, `catalog_offers`, `furniture` and `server_settings`. |
+
 3. Check that the Manager service account can write to `assets/furniture` and `c_images/hof_furni/icons` under `HOTEL_FILES_PATH`. Use real directories. Manager refuses to overwrite an existing bundle or icon.
 4. Download the Linux build for your processor from the [hab-converter releases](https://github.com/plus-emulator/hab-converter/releases). Check the file against the release's `SHA256SUMS`. For Linux on x86-64, run the following in the download directory.
 

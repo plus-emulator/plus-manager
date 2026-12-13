@@ -22,7 +22,6 @@ import { formatBytes, formatUnixTime } from '@/lib/format';
 const labels = {
     check: 'Check for updates',
     update: 'Install updates',
-    rollback: 'Roll back',
     backup: 'Back up now',
     restore: 'Restore database',
     assets: 'Restore assets',
@@ -37,13 +36,12 @@ const states = {
 };
 const confirmations = {
     update: 'UPDATE',
-    rollback: 'ROLLBACK',
     restore: 'RESTORE',
     assets: 'RESTORE',
 };
 type Job = { action: keyof typeof labels; state: keyof typeof states; started: number };
 type Backup = { id: string; bytes: number; assets: boolean };
-type Maintenance = { backups: Backup[]; rollback: string | null; last: Job | null };
+type Maintenance = { backups: Backup[]; last: Job | null };
 type Props = { configured: boolean; maintenance: Maintenance | null };
 type Request = { action: Job['action']; target?: string; confirmation?: string };
 
@@ -162,7 +160,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
     const can = useCan();
     const [sending, setSending] = useState(false);
     const [error, setError] = useState('');
-    const { last, backups, rollback } = maintenance;
+    const { last, backups } = maintenance;
     const running = last?.state === 'running';
     const disabled = sending || running;
 
@@ -191,7 +189,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                         Updates can restart the hotel and replace custom game data. Manager saves a backup first.
                     </p>
                     <p className="text-sm text-muted-foreground">
-                        {rollback ? 'Latest rollback point · ' + backupTime(rollback) : 'Rollback is unavailable.'}
+                        Installer rollback is unavailable. Use a backup to recover data.
                     </p>
                 </div>
                 {can('updates.manage') && (
@@ -206,16 +204,6 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                             submit={submit}
                             description="Players may disconnect. The installer updates the hotel and may replace custom clothing and furniture data. Check your assets after the update."
                         />
-                        {rollback && (
-                            <ConfirmJob
-                                key={rollback}
-                                action="rollback"
-                                target={rollback}
-                                disabled={disabled}
-                                submit={submit}
-                                description="The installer restores the latest update snapshot, including the database. Players lose progress since that snapshot. The hotel restarts."
-                            />
-                        )}
                     </div>
                 )}
             </section>

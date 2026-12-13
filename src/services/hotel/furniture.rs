@@ -265,8 +265,11 @@ impl Hotel {
             let bundles = load.await?;
             blocking(move || {
                 let lock = File::open(&root)?;
-                lock.try_lock()
-                    .map_err(|_| HotelError::Content("Hotel maintenance is in progress. Try again later.".into()))?;
+                lock.try_lock().map_err(|_| {
+                    HotelError::Content(
+                        "Hotel files are in use. Try again after the current change or maintenance finishes.".into(),
+                    )
+                })?;
                 let files = StagedFiles::prepare(&root, &bundles)?;
                 Ok((bundles, files, lock))
             })
