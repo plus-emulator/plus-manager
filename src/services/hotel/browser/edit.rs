@@ -76,7 +76,7 @@ impl Browser {
         identify(&mut query);
         match schema.name.as_str() {
             "users" => {
-                query.push("`online`=0 AND ");
+                query.push("`online`='0' AND ");
             }
             "rooms" => {
                 query.push("`users_now`=0 AND ");

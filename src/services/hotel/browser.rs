@@ -53,6 +53,8 @@ struct Column {
     #[serde(skip)]
     readable: bool,
     #[serde(skip)]
+    integer: bool,
+    #[serde(skip)]
     max_chars: Option<i64>,
 }
 
@@ -192,6 +194,7 @@ impl Table {
             .await?;
         let mut columns = sqlx::query_as::<_, Column>(
             "SELECT c.COLUMN_NAME AS name, c.COLUMN_KEY='PRI' AS `primary`,
+                c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint') AS `integer`,
                 FIND_IN_SET('select', c.PRIVILEGES)>0 AND c.IS_GENERATED='NEVER'
                   AND c.DATA_TYPE NOT IN ('blob','tinyblob','mediumblob','longblob','binary','varbinary','bit') AS readable,
                 FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.COLUMN_KEY IN ('','MUL') AND c.DATA_TYPE IN ('char','varchar','text')
@@ -218,6 +221,7 @@ impl Table {
         }
         let full_key = key_count > 0 && columns.iter().filter(|c| c.primary).count() == key_count;
         let safe = full_key
+            && columns.iter().filter(|c| c.primary).all(|c| c.integer)
             && columns.iter().any(|column| column.editable)
             && sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS(SELECT 1 FROM plus_manager_guard.editable_tables
