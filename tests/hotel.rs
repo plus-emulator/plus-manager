@@ -321,3 +321,59 @@ async fn missing_catalogue_page_has_an_actionable_message(app: Application) -> l
         .assert_session_where("error", |message: String| message.contains("catalogue page"));
     Ok(())
 }
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn importing_a_bundle_publishes_the_file_and_furniture_row(app: Application) -> laravel::Result<()> {
+    use laravel::http::client::Attachment;
+    let owner = User::factory().super_admin().create().await?;
+    let dir = tempfile::tempdir()?;
+    let folder = dir.path().join("assets/furniture");
+    std::fs::create_dir_all(&folder)?;
+    app.swap(HabboAssets::new(ContentConfig {
+        hotel_files: Some(dir.path().to_string_lossy().into_owned()),
+        ..Default::default()
+    }));
+    let name = format!("manager_lamp_{}", std::process::id());
+    let filename = format!("{name}.hab");
+    let payload = json!({"name": name}).to_string();
+    let index = json!({
+        "format":"hab", "version":1, "name": name,
+        "entries":[{"name": format!("{name}.json"), "compression":"none",
+            "storedLength":payload.len(), "originalLength":payload.len(), "offset":0}]
+    })
+    .to_string();
+    let mut deflater = ZlibEncoder::new(Vec::new(), Compression::default());
+    deflater.write_all(index.as_bytes())?;
+    let compressed = deflater.finish()?;
+    let mut bytes = b"HAB\0\x01\0\x01\0".to_vec();
+    for size in [compressed.len(), index.len(), payload.len()] {
+        bytes.extend((size as u32).to_le_bytes());
+    }
+    bytes.extend(compressed);
+    bytes.extend(payload.as_bytes());
+    app.post("/furniture")
+        .acting_as(&owner)
+        .attach("bundle", Attachment::from_data(bytes.clone(), filename.clone()))
+        .form([("name", "Test Lamp"), ("wall", "0")])
+        .await
+        .assert_session_missing("error")
+        .assert_session_present("status");
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let sprite: i32 =
+        sqlx::query_scalar("SELECT sprite_id FROM furniture WHERE item_name=? AND has_furnidata=1 AND type='s'")
+            .bind(&name)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query("DELETE FROM furniture WHERE item_name=?")
+        .bind(&name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(sprite > 0);
+    assert_eq!(std::fs::read(folder.join(filename))?, bytes);
+    Ok(())
+}

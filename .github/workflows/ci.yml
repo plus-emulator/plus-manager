@@ -20,7 +20,7 @@ jobs:
             hotel:
                 image: mariadb:11.8
                 env:
-                    MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+                    MARIADB_RANDOM_ROOT_PASSWORD: 'yes'
                     MARIADB_DATABASE: hotel
                     MARIADB_USER: manager
                     MARIADB_PASSWORD: local_ci_only
