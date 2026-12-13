@@ -20,7 +20,8 @@ jobs:
             hotel:
                 image: mariadb:11.8
                 env:
-                    MARIADB_RANDOM_ROOT_PASSWORD: 'yes'
+                    MARIADB_ROOT_PASSWORD: root_ci_only
+                    MARIADB_ROOT_HOST: localhost
                     MARIADB_DATABASE: hotel
                     MARIADB_USER: manager
                     MARIADB_PASSWORD: local_ci_only
@@ -66,6 +67,18 @@ jobs:
                   echo "a0596e4771a2f52056a6366a605919c0c6090f98172b6deccaa36e089bd8a2fd  hotel.sql" | sha256sum --check
                   docker exec -i "$HOTEL_CONTAINER" mariadb -umanager -plocal_ci_only hotel < hotel.sql
                   cargo test --locked --test hotel -- --ignored
+
+            - name: Check database browser with restricted column grants
+              env:
+                  HOTEL_CONTAINER: ${{ job.services.hotel.id }}
+                  TEST_HOTEL_DATABASE_URL: mysql://plus_browser:browser_ci_only@127.0.0.1:${{ job.services.hotel.ports[3306] }}/hotel
+              run: |
+                  set -eo pipefail
+                  admin() { docker exec -i "$HOTEL_CONTAINER" mariadb -uroot -proot_ci_only hotel "$@"; }
+                  admin -e "CREATE USER 'plus_browser'@'%' IDENTIFIED BY 'browser_ci_only'"
+                  admin -NBe 'SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()' |
+                    python3 scripts/browser-grants.py hotel --host % | admin
+                  cargo test --locked --test database -- --ignored --test-threads=1
 
     frontend:
         name: Frontend

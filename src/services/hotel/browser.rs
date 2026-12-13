@@ -1,0 +1,246 @@
+mod edit;
+mod select;
+
+use crate::config::hotel::HotelConfig;
+use laravel::{config::Section, container::singleton};
+use serde::Serialize;
+use sqlx::{FromRow, MySql, MySqlConnection, MySqlPool, QueryBuilder, Row};
+
+use super::{HotelError, Result, connection_pool};
+pub use edit::{Change, PendingEdit};
+
+const POLICY: &str = include_str!("../../../database/browser-columns.txt");
+
+pub struct Browser {
+    pub(super) pool: Option<MySqlPool>,
+}
+
+#[singleton]
+async fn browser(config: Section<HotelConfig>) -> laravel::Result<Browser> {
+    let pool = connection_pool(config.browser_url.as_deref(), true);
+    if let Some(browser) = &pool {
+        let options = browser.connect_options();
+        let same_database = config
+            .url
+            .as_deref()
+            .and_then(|url| url.parse::<sqlx::mysql::MySqlConnectOptions>().ok())
+            .is_some_and(|hotel| {
+                hotel.get_host() == options.get_host()
+                    && hotel.get_port() == options.get_port()
+                    && hotel.get_database().is_some()
+                    && hotel.get_database() == options.get_database()
+            });
+        if !same_database {
+            laravel::abort!(503);
+        }
+    }
+    Ok(Browser { pool })
+}
+
+#[derive(Serialize)]
+pub struct Page {
+    pub table: String,
+    columns: Vec<Column>,
+    rows: Vec<Vec<Option<String>>>,
+    more: bool,
+}
+
+#[derive(Serialize, FromRow)]
+struct Column {
+    name: String,
+    primary: bool,
+    editable: bool,
+    #[serde(skip)]
+    readable: bool,
+    #[serde(skip)]
+    max_chars: Option<i64>,
+}
+
+struct Table {
+    name: String,
+    columns: Vec<Column>,
+    full_key: bool,
+}
+
+fn unavailable() -> HotelError {
+    HotelError::Content("This table or column is protected or unavailable. Choose a readable column.".into())
+}
+
+impl Browser {
+    pub(super) fn supports(&self, name: &str) -> bool {
+        self.pool.is_some()
+            && POLICY
+                .lines()
+                .any(|line| line.split_ascii_whitespace().next() == Some(name))
+    }
+
+    fn connection(&self) -> Result<&MySqlPool> {
+        self.pool
+            .as_ref()
+            .ok_or_else(|| HotelError::Content("Set up the restricted browser account in BROWSER_DATABASE_URL.".into()))
+    }
+
+    pub async fn query(&self, sql: &str, page: u32) -> Result<Page> {
+        let select = select::parse(sql)?;
+        if !(1..=10000).contains(&page) {
+            return Err(HotelError::Content("Choose a page from 1 to 10000.".into()));
+        }
+        let mut tx = self.connection()?.begin_with("START TRANSACTION READ ONLY").await?;
+        let mut table = Table::load(&mut tx, &select.table).await?;
+        let projection = if select.columns.is_empty() {
+            table.columns.iter().collect()
+        } else {
+            select
+                .columns
+                .iter()
+                .map(|name| table.column(name))
+                .collect::<Result<Vec<_>>>()?
+        };
+        let mut query = QueryBuilder::<MySql>::new("SELECT ");
+        for (i, column) in projection.iter().enumerate() {
+            if projection[..i].iter().any(|c| c.name == column.name) {
+                return Err(HotelError::Content("Choose each column once.".into()));
+            }
+            if i > 0 {
+                query.push(", ");
+            }
+            query.push(format!(
+                "LEFT(CAST(`{}` AS CHAR CHARACTER SET utf8mb4), 513)",
+                column.name
+            ));
+        }
+        query.push(format!(" FROM `{}`", table.name));
+        for (i, filter) in select.filters.iter().enumerate() {
+            let column = table.column(&filter.column)?;
+            query.push(if i == 0 { " WHERE " } else { " AND " });
+            query.push(format!("`{}` {} ", column.name, filter.operator));
+            if let Some(value) = &filter.value {
+                query.push_bind(value);
+            }
+        }
+        let mut order = Vec::new();
+        if let Some((name, desc)) = &select.order {
+            order.push(format!(
+                "`{}` {}",
+                table.column(name)?.name,
+                if *desc { "DESC" } else { "ASC" }
+            ));
+        }
+        for key in table.keys() {
+            if select.order.as_ref().is_none_or(|(name, _)| name != &key.name) {
+                order.push(format!("`{}`", key.name));
+            }
+        }
+        if !order.is_empty() {
+            query.push(" ORDER BY ").push(order.join(", "));
+        }
+        query
+            .push(" LIMIT ")
+            .push_bind(select.limit + 1)
+            .push(" OFFSET ")
+            .push_bind((page - 1) * select.limit);
+        let mut data = query.build().persistent(false).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        let more = data.len() > select.limit as usize;
+        data.truncate(select.limit as usize);
+        let mut rows = Vec::with_capacity(data.len());
+        for row in data {
+            let mut cells = Vec::with_capacity(projection.len());
+            for i in 0..projection.len() {
+                let mut value: Option<String> = row.try_get(i)?;
+                if let Some(text) = value.as_mut()
+                    && let Some((at, _)) = text.char_indices().nth(512)
+                {
+                    text.truncate(at);
+                    text.push('…');
+                }
+                cells.push(value);
+            }
+            rows.push(cells);
+        }
+        let keyed = table.full_key && table.keys().all(|key| projection.iter().any(|c| c.name == key.name));
+        if !select.columns.is_empty() {
+            table.columns.retain(|c| select.columns.contains(&c.name));
+            table
+                .columns
+                .sort_by_key(|c| select.columns.iter().position(|name| name == &c.name));
+        }
+        for column in &mut table.columns {
+            column.editable &= keyed;
+        }
+        Ok(Page {
+            table: table.name,
+            columns: table.columns,
+            rows,
+            more,
+        })
+    }
+}
+
+impl Table {
+    async fn load(conn: &mut MySqlConnection, name: &str) -> Result<Self> {
+        let mut fields = POLICY
+            .lines()
+            .map(str::split_ascii_whitespace)
+            .find(|fields| fields.clone().next() == Some(name))
+            .ok_or_else(unavailable)?;
+        let name = fields.next().ok_or_else(unavailable)?.to_owned();
+        QueryBuilder::<MySql>::new(format!("SELECT 1 FROM `{name}` LIMIT 0"))
+            .build()
+            .persistent(false)
+            .execute(&mut *conn)
+            .await?;
+        let mut columns = sqlx::query_as::<_, Column>(
+            "SELECT c.COLUMN_NAME AS name, c.COLUMN_KEY='PRI' AS `primary`,
+                FIND_IN_SET('select', c.PRIVILEGES)>0 AND c.IS_GENERATED='NEVER'
+                  AND c.DATA_TYPE NOT IN ('blob','tinyblob','mediumblob','longblob','binary','varbinary','bit') AS readable,
+                FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.COLUMN_KEY IN ('','MUL') AND c.DATA_TYPE IN ('char','varchar','text')
+                  AND c.EXTRA='' AND c.CHARACTER_SET_NAME IN ('utf8mb4','utf8mb3','utf8') AS editable,
+                CAST(c.CHARACTER_MAXIMUM_LENGTH AS SIGNED) AS max_chars
+             FROM information_schema.COLUMNS c
+             JOIN information_schema.TABLES t USING(TABLE_SCHEMA,TABLE_NAME)
+             WHERE c.TABLE_SCHEMA=DATABASE() AND BINARY c.TABLE_NAME=BINARY ?
+               AND t.TABLE_TYPE='BASE TABLE' AND t.ENGINE='InnoDB' ORDER BY c.ORDINAL_POSITION"
+        )
+        .bind(&name)
+        .fetch_all(&mut *conn)
+        .await?;
+        let key_count = columns.iter().filter(|c| c.primary).count();
+        columns.retain_mut(|column| {
+            let Some(field) = fields.clone().find(|f| f.trim_start_matches('+') == column.name) else {
+                return false;
+            };
+            column.editable &= field.starts_with('+');
+            column.readable
+        });
+        if columns.is_empty() {
+            return Err(unavailable());
+        }
+        let full_key = key_count > 0 && columns.iter().filter(|c| c.primary).count() == key_count;
+        let safe = full_key
+            && columns.iter().any(|column| column.editable)
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM plus_manager_guard.editable_tables
+             WHERE db_name=DATABASE() AND table_name=?)",
+            )
+            .bind(&name)
+            .fetch_one(conn)
+            .await?;
+        for column in &mut columns {
+            column.editable &= safe;
+        }
+        Ok(Self {
+            name,
+            columns,
+            full_key,
+        })
+    }
+
+    fn column(&self, name: &str) -> Result<&Column> {
+        self.columns.iter().find(|c| c.name == name).ok_or_else(unavailable)
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &Column> {
+        self.columns.iter().filter(|c| c.primary)
+    }
+}

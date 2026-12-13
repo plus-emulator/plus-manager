@@ -8,6 +8,7 @@ pub struct Database {
     version: String,
     name: String,
     tables: Vec<Table>,
+    browser_enabled: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -18,6 +19,8 @@ struct Table {
     bytes: i64,
     #[sqlx(default)]
     maintainable: bool,
+    #[sqlx(default)]
+    browsable: bool,
 }
 
 fn statement(table: &str, analyze: bool) -> Option<&'static str> {
@@ -39,8 +42,11 @@ pub fn supported(table: &str) -> bool {
 }
 
 impl Hotel {
-    pub async fn database(&self) -> Result<Database> {
-        let pool = self.pool()?;
+    pub async fn database(&self, browser: &super::browser::Browser) -> Result<Database> {
+        let pool = match browser.pool.as_ref() {
+            Some(pool) => pool,
+            None => self.pool()?,
+        };
         let (version, name) = sqlx::query_as("SELECT VERSION(), DATABASE()").fetch_one(pool).await?;
         let mut tables = sqlx::query_as::<_, Table>(
             "SELECT TABLE_NAME AS name, ENGINE AS engine,
@@ -54,8 +60,14 @@ impl Hotel {
         .await?;
         for table in &mut tables {
             table.maintainable = supported(&table.name);
+            table.browsable = table.engine == "InnoDB" && browser.supports(&table.name);
         }
-        Ok(Database { version, name, tables })
+        Ok(Database {
+            version,
+            name,
+            tables,
+            browser_enabled: browser.pool.is_some(),
+        })
     }
 
     pub async fn check(&self, table: &str, analyze: bool) -> Result<()> {

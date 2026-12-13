@@ -1,0 +1,251 @@
+achievements id group_name category level reward_pixels reward_points progress_needed game_id official_id state visible badge_code
+acl_audit_log id actor_id action target_type target_id created_at
+acl_permissions category description is_orphan
+activity_log id log_name subject_type event subject_id causer_type causer_id created_at updated_at
+ambassador_logs id user_id sanctions_type timestamp
+badge_definitions code required_right
+bans id bantype expire added_date
+bots id room_id user_id ai_type name +motto look x y z rotation walk_mode gender automatic_chat speaking_interval mix_sentences chat_bubble room_ref
+bots_monsterplants pet_id rarity growth_started_at wellbeing_until can_breed breeding_permission
+bots_pet_commands id
+bots_pet_responses pet_id
+bots_petdata id type race color energy experience nutrition respect createstamp have_saddle hairdye pethair anyone_ride allow_breeding
+bots_responses id bot_ai response_mode response_beverage
+bots_speech id bot_id
+cache expiration
+cache_locks expiration
+camera_accounts user_id last_publish_at
+camera_competition_entries media_id user_id created_at
+camera_media id user_id room_id created_at
+camera_publications media_id user_id room_id created_at
+camera_purchases item_id media_id user_id created_at
+camera_quota user_id quota_date captures edits last_capture_at last_edit_at last_thumbnail_at
+campaign_calendar_rewards id campaign_id product_name custom_image credits duckets diamonds badge item_id hc_days
+campaign_calendars id name image starts_at days enabled lock_expired hc_duckets_multiplier
+catalog_admin_log id user_id username action entity_type catalog_type entity_id operation created_at
+catalog_bot_presets id name figure gender +motto ai_type
+catalog_club_offers id enabled name days credits points points_type giftable
+catalog_marketplace_data id sprite sold avgprice
+catalog_marketplace_offers offer_id item_id user_id asking_price total_price public_name sprite_id item_type listed_at state furni_id limited_number limited_stack group_id
+catalog_offer_limited offer_id stack sold
+catalog_offer_products offer_id position product_type furniture_id effect_id badge_code bot_preset_id pet_type habbicon_id amount
+catalog_offers id localization_key cost_credits cost_points points_type club_level bulk_purchase enabled preview_image
+catalog_page_images page_id slot image
+catalog_page_offers page_id offer_id position
+catalog_page_texts page_id slot
+catalog_pages id parent_id +caption icon required_permission position layout catalog_mode visible enabled required_club_level
+catalog_pet_races raceid color1 color2 has1color has2color
+catalog_promotions id +title image position item_type offer_id product_code expires_at
+catalog_vouchers type current_uses max_uses enabled
+chatlogs id timestamp
+chatlogs_console id timestamp
+chatlogs_console_invitations id timestamp
+claimed_referral_logs id user_id created_at updated_at
+club_credit_spending id user_id credits spent_at
+club_gift_claims id user_id gift_number offer_id claimed_at
+club_gift_offers offer_id days_required enabled
+club_membership_intervals user_id started_at expires_at
+club_paydays user_id payday spent streak_bonus spending_bonus paid
+collectible_collections id name boost_score bonus_product_code reward_product_code released_at snapshot_at sort_order enabled
+collectible_levels level min_score
+collectible_mint_token_offers id product_code silver_price amount_tokens sort_order enabled
+collectible_mintable_items id item_type sprite_id product_code token_price starts_at ends_at region_locked limited_edition enabled emerald_price
+collectible_products product_code collection_id product_type item_type_id score rarity pet_figure sort_order
+collectible_reward_claims claim_id product_code set_id set_name min_level claim_limit valid_from valid_to created_at updated_at
+collectible_shop_offers product_code emerald_price is_featured is_limited mint_limit sort_order enabled min_level
+collectible_wallets id user_id is_collector collector_user_id mint_tokens highest_score created_at
+crafting_altars_recipes altar_item_id recipe_id
+crafting_recipes id code product_code reward_item_id enabled remaining achievement
+crafting_recipes_ingredients recipe_id item_id amount position
+daily_task_rewards id task_id product_item_type_id reward_type_id amount sort_order
+daily_tasks id code action_type quest_type_code required_repeats image_version catalog_name bonus weight enabled
+failed_jobs id queue failed_at
+furniture id item_name +public_name type width length stack_height can_stack can_sit is_walkable sprite_id allow_recycle allow_trade allow_marketplace_sell allow_gift allow_inventory_stack interaction_type interaction_modes_count height_adjustable effect_id wired_id is_rare extra_rot has_furnidata revision category default_dir xdim ydim name +description excluded_dynamic special_type can_stand_on can_sit_on can_lay_on can_put_stuff_on height furni_line environment rare tradeable recyclable furnidata_sprite_id furnidata_classname
+games_config id name colour_one colour_two game_enabled
+group_forum_messages group_id id thread_id message_index author_id created_at state moderator_id moderated_at
+group_forum_post_limits user_id posted_at
+group_forum_read_markers group_id user_id last_message_id
+group_forum_threads id group_id author_id pinned locked created_at updated_at message_count last_message_id state moderator_id moderated_at
+group_forums group_id read_permission post_permission thread_permission moderate_permission message_count
+group_invitations group_id user_id inviter_id room_id created_at
+group_memberships id group_id user_id rank
+group_requests group_id user_id
+groups id name +desc badge owner_id created room_id state colour1 colour2 admindeco forum_enabled
+groups_items type id editor_id enabled order_num
+habbicon_collections id name reward_id cost_credits cost_points points_type
+habbicons id collection_id name cost_credits cost_points points_type available default_owned
+home_categories id order +name icon created_at updated_at
+home_items id home_category_id type order +name image price currency_type enabled limit total_bought created_at updated_at
+items id user_id room_id base_item x y z rot wall_pos limited_number limited_stack room_ref chest_item_id chest_transaction_id chest_random_order user_ref
+items_builders_club item_id user_id
+items_groups id group_id
+items_youtube id youtube_id +title +description enabled
+logs_client_namechange id timestamp
+logs_client_staff id timestamp
+logs_client_trade id timestamp
+marketplace_daily_sales item_type sprite_id sale_date sold total_price
+marketplace_operations user_id kind created_at
+marketplace_sales id offer_id buyer_id seller_id furni_id item_id limited_number limited_stack item_type sprite_id total_price seller_amount sold_at
+messenger_friendships relationship
+messenger_offline_messages id timestamp
+migrations id migration batch
+moderation_preset_action_categories id caption
+moderation_preset_action_messages id parent_id caption mute_hours ban_hours trade_lock_days
+moderation_presets id type enabled
+moderation_topic_actions id parent_id type caption default_sanction mute_time ban_time trade_lock_time
+moderation_topics id caption
+mystery_box_prizes id furniture_id weight
+navigator_categories id category category_identifier +public_name view_mode required_permission category_type search_allowance enabled order_id
+navigator_publics room_id +caption +description order_num enabled
+personal_access_tokens created_at updated_at
+plugin_once_keys plugin_id keep_forever created_at
+plugin_registrations name plugin_id kind editor_way first_seen last_seen
+plugin_storage_state plugin_id
+quests id type level_num goal_type action pixel_reward reward_type timestamp_unlock timestamp_lock chain_code sort_order
+rcon_grants user_id status created_at
+recycler_levels level chance
+recycler_openings box_item_id user_id prize_level reward_item_id reward_definition_id chat_style_id opened_at
+recycler_operations user_id box_item_id prize_id prize_level prize_item_id chat_style_id cost_duckets balance_after created_at
+recycler_prizes id level item_id chat_style_id
+recycler_progress user_id recycled_items boxes_opened recycled_rewards rare_prizes grand_prizes initial_recycled_items initial_boxes_opened initial_recycled_rewards initial_rare_prizes initial_grand_prizes
+recycler_revisions created_at
+recycler_settings id enabled slots cooldown_seconds cost_duckets
+referrals id user_id referred_user_id created_at updated_at
+reward_track_prizes track_id id required_points product_item_type_id reward_type reward_amount premium sort_order
+reward_track_task_levels track_id task_id level required_count points_reward premium
+reward_track_tasks track_id id action_type premium sort_order
+reward_tracks id theme sort_order starts_at ends_at has_premium premium_task_points_boost premium_instant_points premium_cost_diamonds premium_cost_credits enabled
+role_limits role_id value
+role_permissions role_id
+roles id slug name description weight security_level badge_code is_staff is_hidden created_at updated_at
+room_bans user_id room_id expire
+room_chat_styles id name required_permission requires_hc enabled requires_ownership
+room_filter word room_id
+room_items_moodlight id item_id enabled current_preset
+room_items_tele_links tele_one_id tele_two_id
+room_items_toner id enabled
+room_models id door_x door_y door_z door_dir required_club_level required_permission custom wall_height half_scale camera_x camera_y camera_z
+room_music_disc_definitions base_item song_id
+room_music_players item_id start_index version started_at
+room_music_playlist player_id disc_id position song_id
+room_music_songs id code name creator length_ms
+room_poll_questions id poll_id parent_id sort_order type +text category answer_type
+room_poll_responses poll_id user_id completed_at
+room_polls id room_id enabled type +title +summary end_message nps
+room_promotions room_id +title +description timestamp_start timestamp_expire category_id
+room_rights room_id user_id
+room_wired_settings room_id inspect_mask modify_mask timezone
+rooms id roomtype +caption owner +description category state users_now users_max model_name score tags wallpaper floor landscape wallthick floorthick group_id mute_settings ban_settings kick_settings chat_mode chat_size chat_speed chat_extra_flood chat_hearing_distance trade_settings push_enabled pull_enabled enables_enabled respect_notifications_enabled pet_morphs_allowed spull_enabled spush_enabled sale_price lay_enabled allow_pets allow_pets_eat room_blocking_disabled allow_hidewall hide_wired group_ref diagonal_squeeze leave_on_door_tile idle_sleep_enabled idle_sleep_timeout_seconds idle_autokick_enabled idle_autokick_timeout_seconds mute_all_pets
+safety_quiz_questions quiz_code question_id answer_count
+safety_quizzes code enabled question_count retry_seconds
+schema_migrations migration applied_at
+server_landing id +title +button_text button_type
+server_locale key
+server_reward_logs user_id reward_id
+server_rewards id reward_start reward_end reward_type enabled
+server_settings key
+sessions last_activity
+snowwar_game_tokens user_id games free_games_date free_games_used
+snowwar_scores user_id week_start score matches
+snowwar_token_offers id localization_id price_credits price_points points_type games enabled order_num
+taggables tag_id taggable_type taggable_id
+tags id name background_color created_at updated_at
+talents id type level
+talents_sub_levels id talent_type talent_level sub_level badge_code required_progress
+user_access_tokens created_at expires_at revoked_at
+user_achievements userid group level progress
+user_badges id user_id badge_id badge_slot
+user_builders_club user_id expires_at furni_limit furni_addon
+user_calendar_claims user_id campaign_id day reward_id claimed_at
+user_claimed_products user_id claim_id choice claimed_at
+user_clothing id user_id part_id part
+user_club_memberships user_id expires_at started_at first_started_at past_seconds modified_at gifts_claimed
+user_collectible_collection_claims collection_id kind claimed_at
+user_collectible_reward_claims claim_id claimed_amount
+user_collectibles id product_code serial_number source created_at
+user_crafting_recipes user_id recipe_id
+user_currencies user_id type amount
+user_daily_tasks id user_id task_id day expires_at progress status completed_at claimed_at
+user_effects id user_id effect_id total_duration is_activated quantity activated_stamp
+user_favorites user_id room_id
+user_home_items id user_id home_item_id x y z placed is_reversed theme created_at updated_at
+user_home_messages id user_id recipient_user_id created_at updated_at
+user_home_ratings id user_id rated_user_id rating
+user_info user_id bans cautions cfhs cfhs_abusive trading_locks_count trading_locked
+user_launcher_tokens created_at expires_at revoked_at
+user_mystery_boxes user_id box_color key_color
+user_nft_outfits user_id nft_id fallback_figure fallback_gender
+user_nft_wardrobe id user_id figure gender created_at
+user_permissions user_id effect granted_by expires_at created_at
+user_presents item_id base_id chat_style_id
+user_purchased_chat_styles user_id style_id
+user_quests user_id quest_id progress
+user_recycler user_id next_allowed_at
+user_referrals id user_id referrals_total created_at updated_at
+user_remember_tokens created_at expires_at revoked_at
+user_roles user_id role_id granted_by expires_at created_at
+user_roomvisits id entry_timestamp
+user_safety_quizzes user_id quiz_code next_allowed_at completed_at award_pending
+user_saved_searches id user_id
+user_sessions created_at revoked_at
+user_statistics id RoomVisits OnlineTime Respect RespectGiven DailyRespectPoints DailyPetRespectPoints AchievementScore quest_id groupid respectsTimestamp group_ref
+user_talent_rewards user_id type level
+user_vouchers user_id
+user_wardrobe id user_id slot_id look gender
+users id username rank credits look gender +motto online time_muted bubble_id account_created last_change account_level website_balance team_id
+users_habbicons user_id habbicon_id state unseen last_used
+users_reward_track_prizes user_id track_id prize_id claimed_at
+users_reward_track_tasks user_id track_id task_id progress_count
+users_reward_tracks user_id track_id points premium
+users_settings user_id home_room block_newfriends focus_preference chat_preference pets_muted bots_muted ignore_invites allow_gifts friend_bar_state disable_forced_effects allow_mimic home_room_ref wired_menu_button wired_inspect_button wired_play_test wired_whisper_disabled wired_show_all_notifications wired_ui_style chat_font_size chat_mode chat_bubble_width chat_scroll_speed friend_online_indicator
+website_ads id image created_at updated_at
+website_api_idempotency_keys id user_id operation expires_at created_at updated_at
+website_article_comments id article_id user_id created_at updated_at
+website_article_reactions id user_id article_id reaction active
+website_articles id slug title user_id image can_comment created_at updated_at deleted_at
+website_badges id badge_name badge_description created_at updated_at
+website_beta_access_codes id redeemed_at last_seen_at created_at updated_at
+website_beta_codes id created_at updated_at
+website_drawbadges id user_id badge_name badge_desc published created_at updated_at
+website_help_center_categories id name position button_text button_color button_border_color small_box
+website_help_center_ticket_replies id ticket_id user_id created_at updated_at
+website_help_center_tickets id user_id category_id open created_at updated_at
+website_housekeeping_permissions id permission min_rank description created_at updated_at
+website_installation id step completed created_at updated_at
+website_ip_blacklist id blacklist_asn created_at updated_at
+website_ip_whitelist id whitelist_asn created_at updated_at
+website_languages id country_code language
+website_maintenance_tasks id user_id completed created_at updated_at
+website_open_positions id position_kind permission_id team_id apply_from apply_to created_at updated_at
+website_password_resets created_at
+website_paypal_transactions id status created_at updated_at
+website_permissions id permission min_rank description created_at updated_at
+website_rare_value_categories id name badge priority created_at updated_at
+website_rare_values id category_id item_id name credit_value currency_value currency_type furniture_icon created_at updated_at
+website_rule_categories id name badge created_at updated_at
+website_rules id category_id paragraph created_at updated_at
+website_settings id key
+website_shop_categories id name slug icon sort_order is_active created_at updated_at
+website_shop_items id name image type is_active created_at updated_at
+website_shop_package_items id website_shop_package_id website_shop_item_id quantity created_at updated_at
+website_shop_packages id website_shop_category_id sort_order name image price min_rank max_rank limit_per_user stock is_giftable available_from available_to created_at updated_at
+website_shop_purchases id created_at updated_at
+website_shop_vouchers id max_uses use_count amount expires_at created_at updated_at
+website_staff_applications id user_id rank_id team_id status approved_by approved_at rejected_by rejected_at created_at updated_at
+website_teams id rank_name hidden_rank badge staff_color created_at updated_at
+website_used_shop_vouchers id user_id voucher_id created_at updated_at
+website_wordfilter id word created_at updated_at
+wired_chest_transaction_entries id transaction_id chest_id item_id is_deposit coins
+wired_chest_transactions id user_id room_id source_id log_type created_at
+wired_chests item_id kind coins capacity_level
+wired_contracts item_id
+wired_item_configurations item_id box_name schema_version
+wired_labels item_id bubble_color visibility always_open
+wired_link_endpoints item_id network_id receive_local
+wired_link_networks id owner_id name
+wired_reward_state item_id
+wired_shared_variable_addons reference_item_id
+wired_variable_locks definition_id retired
+wired_variable_values definition_id target_kind holder_id created_at updated_at
+wired_web_api_keys item_id room_id bulk_delete
+wordfilter word replacement strict bannable

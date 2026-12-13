@@ -1,0 +1,59 @@
+import argparse
+import re
+import sys
+from pathlib import Path
+
+
+def identifier(value):
+    if not re.fullmatch(r"[a-zA-Z0-9_]{1,64}", value):
+        raise ValueError("Use simple MariaDB identifiers")
+    return f"`{value}`"
+
+
+def grants(database, host, inventory):
+    db = identifier(database)
+    account = f"'plus_browser'@'{host}'"
+    pattern = db.replace("_", r"\_")
+    yield f"GRANT REFERENCES ON {pattern}.* TO {account};"
+    for line in Path(__file__).resolve().parents[1].joinpath("database/browser-columns.txt").read_text().splitlines():
+        table, *fields = line.split()
+        columns = inventory.get(table, set())
+        readable = [identifier(f.removeprefix("+")) for f in fields if f.removeprefix("+") in columns]
+        editable = [identifier(f[1:]) for f in fields if f.startswith("+") and f[1:] in columns]
+        if not readable:
+            continue
+        access = "SELECT (" + ", ".join(readable) + ")"
+        if editable:
+            access += ", UPDATE (" + ", ".join(editable) + ")"
+        yield f"GRANT {access} ON {db}.{identifier(table)} TO {account};"
+    yield "CREATE DATABASE plus_manager_guard;"
+    yield f"""CREATE SQL SECURITY DEFINER VIEW plus_manager_guard.editable_tables AS
+SELECT t.TABLE_SCHEMA AS db_name, t.TABLE_NAME AS table_name
+FROM information_schema.TABLES t
+WHERE t.TABLE_SCHEMA = '{database}' AND t.TABLE_TYPE='BASE TABLE' AND t.ENGINE='InnoDB'
+AND NOT EXISTS (
+    SELECT 1 FROM information_schema.TRIGGERS g
+    WHERE g.EVENT_OBJECT_SCHEMA=t.TABLE_SCHEMA AND g.EVENT_OBJECT_TABLE=t.TABLE_NAME
+    AND g.EVENT_MANIPULATION='UPDATE')
+AND NOT EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS c
+    WHERE c.TABLE_SCHEMA=t.TABLE_SCHEMA AND c.TABLE_NAME=t.TABLE_NAME AND c.EXTRA LIKE '%on update%')
+AND NOT EXISTS (
+    SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS r
+    WHERE r.UNIQUE_CONSTRAINT_SCHEMA=t.TABLE_SCHEMA AND r.REFERENCED_TABLE_NAME=t.TABLE_NAME
+    AND r.UPDATE_RULE NOT IN ('NO ACTION','RESTRICT'));"""
+    yield f"GRANT SELECT ON plus_manager_guard.editable_tables TO {account};"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Print column grants for a new Plus Manager browser account.")
+    parser.add_argument("database")
+    parser.add_argument("--host", choices=["localhost", "127.0.0.1", "%"], default="localhost")
+    args = parser.parse_args()
+    inventory = {}
+    for line in sys.stdin:
+        table, column = line.rstrip("\n").split("\t")
+        inventory.setdefault(table, set()).add(column)
+    if not {"users", "rooms", "furniture", "catalog_pages"} <= inventory.keys():
+        parser.error("Expected the PlusEMU column inventory on stdin")
+    print("\n".join(grants(args.database, args.host, inventory)))

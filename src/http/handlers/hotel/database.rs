@@ -1,7 +1,9 @@
-use crate::models::{AuditAction, User};
-use crate::services::hotel::{Hotel, database::supported};
+use crate::models::{AuditAction, AuditLog, User};
+use crate::services::hotel::{Hotel, browser::Browser, database::supported};
+use laravel::http::{Next, Response, middleware};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::validation::{ValidRequest, invalid};
 
 #[laravel::input]
@@ -11,8 +13,8 @@ pub struct Check {
     operation: String,
 }
 
-pub async fn show(hotel: Inject<Hotel>) -> Page {
-    let (database, problem) = super::page_data(hotel.database().await);
+pub async fn show(hotel: Inject<Hotel>, browser: Inject<Browser>) -> Page {
+    let (database, problem) = super::page_data(hotel.database(&browser).await);
     inertia::render("Database/Index", props! {database,problem})
 }
 
@@ -34,4 +36,44 @@ pub async fn store(
         .await
         .map(|_| input.table.clone());
     super::finish(&user, input.request(), action, result, None).await
+}
+
+#[middleware]
+pub async fn limit_requests(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+    next: Next,
+    edit: bool,
+) -> laravel::Result<Response> {
+    let key = format!("database:{}:{edit}", user.id);
+    if rate_limit::attempt(&key, Limit::per_minute(if edit { 15 } else { 60 }))
+        .await?
+        .is_err()
+    {
+        laravel::abort!(429);
+    }
+    let password_key = format!("database-password:{}", user.id);
+    if edit
+        && rate_limit::attempt(&password_key, Limit::per(5, 15.minutes()))
+            .await?
+            .is_err()
+    {
+        laravel::abort!(429);
+    }
+    if !edit
+        && rate_limit::attempt(&format!("database-day:{}", user.id), Limit::per_day(1000))
+            .await?
+            .is_err()
+    {
+        laravel::abort!(429);
+    }
+    let ip = request.ip();
+    let response = next.run(request).await;
+    if edit && response.status().is_success() {
+        rate_limit::clear(&password_key).await?;
+    }
+    if !response.status().is_success() {
+        AuditLog::record(&user, AuditAction::DatabaseDenied, None, ip).await?;
+    }
+    Ok(response.with_header("cache-control", "private, no-store"))
 }

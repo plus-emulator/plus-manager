@@ -188,6 +188,21 @@ fn hotel_routes(route: &mut Router) {
         .get("/database", database::show)
         .middleware(require_permission(Permission::DatabaseView));
     route
+        .middleware(require_permission(Permission::DatabaseView))
+        .group(|route| {
+            route
+                .middleware(require_permission(Permission::DatabaseBrowse))
+                .group(|route| {
+                    route
+                        .post("/database/queries", hotel::database_queries::store)
+                        .middleware(hotel::database::limit_requests(false));
+                    route
+                        .post("/database/edits", hotel::database_edits::store)
+                        .middleware(require_permission(Permission::DatabaseEdit))
+                        .middleware(hotel::database::limit_requests(true));
+                });
+        });
+    route
         .post("/database/checks", database::store)
         .middleware(require_permission(Permission::DatabaseManage));
     route

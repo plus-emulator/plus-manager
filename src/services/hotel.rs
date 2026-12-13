@@ -1,3 +1,4 @@
+pub mod browser;
 pub mod catalogue;
 pub mod database;
 pub mod furniture;
@@ -34,34 +35,41 @@ pub type Result<T> = std::result::Result<T, HotelError>;
 
 #[singleton]
 async fn hotel(config: Section<HotelConfig>) -> laravel::Result<Hotel> {
-    let pool = config
-        .url
-        .as_deref()
-        .filter(|url| url.starts_with("mysql://"))
+    Ok(Hotel {
+        pool: connection_pool(config.url.as_deref(), false),
+        imports: tokio::sync::Mutex::new(()),
+    })
+}
+
+fn connection_pool(url: Option<&str>, browser: bool) -> Option<MySqlPool> {
+    url.filter(|url| url.starts_with("mysql://"))
         .and_then(|url| url.parse::<MySqlConnectOptions>().ok())
         .map(|mut options| {
             if !matches!(options.get_host(), "127.0.0.1" | "localhost" | "::1") {
                 options = options.ssl_mode(MySqlSslMode::VerifyIdentity);
             }
             MySqlPoolOptions::new()
-                .max_connections(5)
+                .max_connections(if browser { 2 } else { 5 })
                 .acquire_timeout(Duration::from_secs(5))
-                .after_connect(|connection, _| {
+                .after_connect(move |connection, _| {
                     Box::pin(async move {
                         sqlx::query(
                             "SET SESSION innodb_lock_wait_timeout=5, lock_wait_timeout=5, max_statement_time=15",
                         )
-                        .execute(connection)
+                        .execute(&mut *connection)
                         .await?;
+                        if browser {
+                            sqlx::query(
+                                "SET SESSION innodb_lock_wait_timeout=3, lock_wait_timeout=3, max_statement_time=3, sql_mode='STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION'",
+                            )
+                            .execute(connection)
+                            .await?;
+                        }
                         Ok(())
                     })
                 })
                 .connect_lazy_with(options)
-        });
-    Ok(Hotel {
-        pool,
-        imports: tokio::sync::Mutex::new(()),
-    })
+        })
 }
 
 impl Hotel {

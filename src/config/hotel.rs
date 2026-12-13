@@ -16,4 +16,6 @@ pub struct ContentConfig {
 pub struct HotelConfig {
     #[env("HOTEL_DATABASE_URL")]
     pub url: Option<String>,
+    #[env("BROWSER_DATABASE_URL")]
+    pub browser_url: Option<String>,
 }
