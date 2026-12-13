@@ -222,14 +222,33 @@ def create_backup():
         return folder
 
 
-def verify_database(dump):
+INSTALLER_TRIGGER = re.compile(
+    rb"^/\*!50003 CREATE\*/ /\*!50017 DEFINER=`(?:root|hotel)`@`localhost`\*/ "
+    rb"(?=/\*!50003 TRIGGER recycler_(?:openings|operations|revisions)_no_(?:update|delete) )"
+)
+EXPLICIT_OWNER = re.compile(rb"\bDEFINER\s*=", re.IGNORECASE)
+
+
+def database_chunks(dump):
     with gzip.open(dump, "rb") as stream:
-        first = stream.read(1024)
-        if b"Database: plus" not in first:
-            raise ValueError("Unexpected database dump")
-        trailer = first
-        while chunk := stream.read(1024 * 1024):
-            trailer = (trailer[-512:] + chunk)[-512:]
+        start = True
+        while chunk := stream.readline(1024 * 1024):
+            if start and chunk.startswith((b"/*!", b"CREATE ", b"ALTER ")):
+                chunk = INSTALLER_TRIGGER.sub(b"/*!50003 CREATE*/ ", chunk)
+                if EXPLICIT_OWNER.search(chunk):
+                    raise ValueError("Unsupported database object owner")
+            start = chunk.endswith(b"\n")
+            yield chunk
+
+
+def verify_database(dump):
+    first = trailer = b""
+    for chunk in database_chunks(dump):
+        if len(first) < 1024:
+            first += chunk[:1024 - len(first)]
+        trailer = (trailer + chunk[-512:])[-512:]
+    if b"Database: plus" not in first:
+        raise ValueError("Unexpected database dump")
     if b"-- Dump completed on " not in trailer:
         raise ValueError("Incomplete database backup")
 
@@ -248,13 +267,15 @@ def recover_database(dump):
             "--binary-mode", "--local-infile=0",
         ]
         command([*client, "-e", "DROP DATABASE IF EXISTS plus; CREATE DATABASE plus CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"])
-        with subprocess.Popen(["gzip", "-dc", dump], stdout=subprocess.PIPE) as unpack:
-            try:
-                command([*client, "plus"], stdin=unpack.stdout)
-            finally:
-                unpack.stdout.close()
-            if unpack.wait():
-                raise ValueError("Could not read the backup")
+        with subprocess.Popen(
+            [*client, "plus"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, umask=0o077,
+        ) as restore:
+            with restore.stdin:
+                for chunk in database_chunks(dump):
+                    restore.stdin.write(chunk)
+            if restore.wait():
+                raise ValueError("Could not import the backup")
 
 
 def recover(action, target):

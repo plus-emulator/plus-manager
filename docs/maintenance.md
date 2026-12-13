@@ -71,6 +71,8 @@ Choose a backup by its UTC time. Pause writes to the hotel first, including webs
 - **Restore database** replaces the `plus` database, including players, rooms and the catalogue. Choose a backup compatible with your current emulator.
 - **Restore assets** replaces matching files and restores saved clothing and furniture data. It keeps files that are missing from the archive. Use a matching database backup if item IDs have changed.
 
+Database recovery uses the installer's local `hotel` account. It recreates the six standard recycler triggers under that account. Manager checks both backups for unsupported explicit owners before replacing the database. If you have custom triggers, views or routines with a `DEFINER`, plan a manual recovery with your database administrator.
+
 Before you restore assets, check that each folder in the archive exists on the server, including the icons folder if the backup contains icons. Manager keeps the owner, group, and read and write permissions of existing files. It drops execute and special permission bits. New files inherit the folder's owner and group and use mode `0644`.
 
 Manager tries to recover the previous state if the import fails. If recovery and the fallback both fail, the services stay stopped. If a job fails or stops unexpectedly, inspect the backups and the hotel before starting another job. Check the service log with `sudo journalctl -u plus-manager-maintenance.service`. The installer records updates in `/var/log/plusemu-update.log`.
