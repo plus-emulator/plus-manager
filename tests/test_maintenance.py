@@ -1,4 +1,5 @@
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -46,7 +47,7 @@ class MaintenanceTests(unittest.TestCase):
                 jobs.validate(action, target)
         self.calls.assert_not_called()
 
-    def test_only_complete_backups_and_the_newest_snapshot_are_listed(self):
+    def test_inventory_lists_complete_backups_without_offering_rollback(self):
         for name in [STAMP, STAMP + ".partial", "20261211-041234-123456789"]:
             folder = self.nightly / name
             folder.mkdir(mode=0o700)
@@ -59,10 +60,10 @@ class MaintenanceTests(unittest.TestCase):
         (snapshot / "database.sql.gz").write_bytes(b"dump")
         self.assertEqual(jobs.inventory(), {
             "backups": [{"id": STAMP, "bytes": 4, "assets": False}],
-            "rollback": STAMP,
+            "rollback": None,
         })
 
-    def test_asset_backup_and_recovery_only_cover_installed_game_data(self):
+    def install_assets(self):
         paths = ["hotel-files/assets/figure/hat.hab", "hotel-files/assets/furniture/chair.hab",
                  "hotel-files/gamedata/FigureMap.json", "hotel-files/gamedata/FigureData.json",
                  "hotel-files/gamedata/FurnitureData.json", "emulator/Config/figuredata.xml"]
@@ -70,6 +71,10 @@ class MaintenanceTests(unittest.TestCase):
             file = self.hotel / path
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b"original")
+        return paths
+
+    def test_asset_backup_and_recovery_only_cover_installed_game_data(self):
+        paths = self.install_assets()
         jobs.save_assets(self.archive)
         with zipfile.ZipFile(self.archive) as saved:
             self.assertCountEqual(saved.namelist(), paths)
@@ -78,6 +83,40 @@ class MaintenanceTests(unittest.TestCase):
         jobs.restore_assets(self.archive)
         for path in paths:
             self.assertEqual((self.hotel / path).read_bytes(), b"original")
+
+    def test_backup_and_restore_include_only_png_files_in_the_icons_directory(self):
+        self.install_assets()
+        icons = self.hotel / "hotel-files/c_images/hof_furni/icons"
+        icons.mkdir(parents=True)
+        for name in ["chair_icon.png", "chair.hab", "chair.php"]:
+            (icons / name).write_bytes(b"original")
+        jobs.save_assets(self.archive)
+        for file in icons.iterdir():
+            file.write_bytes(b"changed")
+        jobs.restore_assets(self.archive)
+        self.assertEqual((icons / "chair_icon.png").read_bytes(), b"original")
+        self.assertEqual((icons / "chair.hab").read_bytes(), b"changed")
+        self.assertEqual((icons / "chair.php").read_bytes(), b"changed")
+
+    def test_backup_rejects_a_symlink_in_the_optional_icon_path(self):
+        self.install_assets()
+        (self.hotel / "hotel-files/c_images").symlink_to(self.root)
+        with self.assertRaises(OSError):
+            jobs.save_assets(self.archive)
+
+    def test_restore_keeps_private_permissions_and_drops_special_bits(self):
+        name = "emulator/Config/figuredata.xml"
+        file = self.hotel / name
+        file.parent.mkdir(parents=True)
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            archive.writestr(name, b"restored")
+        for mode, expected in [(0o600, 0o600), (0o640, 0o640), (0o660, 0o660), (0o4750, 0o640)]:
+            with self.subTest(mode=mode):
+                file.write_bytes(b"old")
+                file.chmod(mode)
+                jobs.restore_assets(self.archive)
+                self.assertEqual(file.read_bytes(), b"restored")
+                self.assertEqual(stat.S_IMODE(file.stat().st_mode), expected)
 
     def test_restore_refuses_unlisted_paths_and_symlinked_directories(self):
         outside = self.root / "outside"
@@ -104,15 +143,8 @@ class MaintenanceTests(unittest.TestCase):
         self.calls.return_value = b"Everything is up to date.\n"
         self.assertEqual(jobs.run_job("check", None), "current")
 
-    def test_updates_and_rollback_abort_when_a_safety_backup_fails(self):
-        snapshot = self.backups / STAMP
-        snapshot.mkdir(mode=0o700)
-        (snapshot / "files.tar.gz").write_bytes(b"files")
-        (snapshot / "database.sql.gz").write_bytes(b"dump")
+    def test_update_aborts_when_a_safety_backup_fails(self):
         self.calls.side_effect = subprocess.CalledProcessError(1, ["backup"])
-        for action, target in [("update", None), ("rollback", STAMP)]:
-            with self.assertRaises(subprocess.CalledProcessError):
-                jobs.run_job(action, target)
-            self.calls.assert_called_once()
-            self.assertEqual(self.calls.call_args.args[0], ["/usr/local/sbin/plusemu-backup"])
-            self.calls.reset_mock()
+        with self.assertRaises(subprocess.CalledProcessError):
+            jobs.run_job("update", None)
+        self.calls.assert_called_once_with(["/usr/local/sbin/plusemu-backup"])

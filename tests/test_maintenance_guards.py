@@ -1,3 +1,4 @@
+import fcntl
 import gzip
 import json
 import os
@@ -18,6 +19,7 @@ class MaintenanceGuards(unittest.TestCase):
         self.root = Path(temporary.name)
         for setting, path in {
             "STATE": self.root,
+            "HOTEL": self.root,
             "LOCK": self.root / "lock",
             "BACKUPS": self.root,
             "OWNER": os.getuid(),
@@ -26,17 +28,45 @@ class MaintenanceGuards(unittest.TestCase):
             override.start()
             self.addCleanup(override.stop)
 
-    def test_rollback_pins_the_approved_snapshot_in_the_installer(self):
+    def test_rollback_is_rejected_even_when_the_selected_snapshot_exists(self):
         folder = self.root / STAMP
         folder.mkdir(mode=0o700)
         (folder / "database.sql.gz").write_bytes(b"dump")
         (folder / "files.tar.gz").write_bytes(b"files")
-        with patch.object(jobs, "command") as command, patch.object(jobs, "create_backup"):
-            jobs.run_job("rollback", STAMP)
-        command.assert_called_once_with(
-            ["/usr/local/sbin/plusemu-update", "--yes", "--rollback"],
-            snapshot=STAMP,
-        )
+        with patch.object(jobs, "command") as command, patch.object(jobs, "active", return_value=False):
+            with self.assertRaises(ValueError):
+                jobs.start("rollback", STAMP)
+            with patch.object(jobs, "create_backup") as backup:
+                with self.assertRaises(ValueError):
+                    jobs.run_job("rollback", STAMP)
+                backup.assert_not_called()
+            command.assert_not_called()
+            self.assertIsNone(jobs.last_job())
+
+    def hold_reader_lock(self):
+        folder = self.root / "hotel-files"
+        folder.mkdir()
+        reader = os.open(folder, os.O_DIRECTORY)
+        self.addCleanup(os.close, reader)
+        fcntl.flock(reader, fcntl.LOCK_SH)
+        jobs.write_job({"action": "backup", "target": None, "state": "running"})
+        return reader
+
+    def test_worker_retries_a_short_lived_reader_lock(self):
+        reader = self.hold_reader_lock()
+        with patch.object(jobs.time, "sleep", side_effect=lambda delay: fcntl.flock(reader, fcntl.LOCK_UN)):
+            with patch.object(jobs, "create_backup") as backup:
+                jobs.worker()
+                backup.assert_called_once()
+        self.assertEqual(jobs.last_job()["state"], "succeeded")
+
+    def test_worker_times_out_without_starting_a_backup(self):
+        self.hold_reader_lock()
+        with patch.object(jobs, "create_backup") as backup:
+            with self.assertRaises(TimeoutError):
+                jobs.worker()
+            backup.assert_not_called()
+        self.assertEqual(jobs.last_job()["state"], "failed")
 
     def test_untrusted_installer_cannot_run(self):
         installer = self.root / "unsafe"
