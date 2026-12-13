@@ -90,6 +90,22 @@ class MaintenanceGuards(unittest.TestCase):
                 jobs.run_job("restore", STAMP)
             self.assertFalse(any(call.args[0][:2] == ["systemctl", "stop"] for call in command.call_args_list))
 
+    def test_installer_triggers_use_the_restoring_account_without_changing_rows(self):
+        dump = self.root / jobs.DATABASE
+        trigger = b"/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER recycler_openings_no_update BEFORE UPDATE ON recycler_openings FOR EACH ROW\n"
+        row = b"INSERT INTO notes VALUES ('" + trigger.rstrip() + b"');\n"
+        dump.write_bytes(gzip.compress(row + trigger))
+        restored = b"".join(jobs.database_chunks(dump))
+        self.assertEqual(restored, row + trigger.replace(b"/*!50017 DEFINER=`root`@`localhost`*/ ", b""))
+
+    def test_unhandled_definer_fails_before_the_database_is_replaced(self):
+        dump = self.root / jobs.DATABASE
+        for ddl in (b"/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */",
+                    b"/*!50003 CREATE*/ /*!50017 DEFINER=`admin`@`localhost`*/ /*!50003 TRIGGER custom"):
+            dump.write_bytes(gzip.compress(b"-- Database: plus\n" + ddl + b"\n-- Dump completed on 2026-12-13\n"))
+            with self.assertRaises(ValueError):
+                jobs.verify_database(dump)
+
     def test_installer_reserves_free_space_for_the_host(self):
         for directory, names in jobs.DIRECTORIES.items():
             parent = self.root / directory
