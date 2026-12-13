@@ -1,0 +1,71 @@
+# Import furniture from HabboAssets
+
+Use **Furniture > HabboAssets** to browse recent items. You can try the public feed without a key. To search the full furniture archive, create a free API token. [Clothing](clothing.md) uses public endpoints and separate files.
+
+Back up the hotel database and asset folders together before importing. Only use assets you have permission to publish.
+
+## Connect Manager to PlusEMU
+
+1. Set these values in Manager's private `.env` file. Replace the sample database credentials, database name and paths. Keep `DATABASE_URL` pointed at Manager's SQLite database.
+
+   ```dotenv
+   HOTEL_DATABASE_URL=mysql://manager:REPLACE_ME@127.0.0.1:3306/plus
+   HOTEL_FILES_PATH=/var/www/hotel/hotel-files
+   HAB_CONVERTER=/usr/local/bin/hab-converter
+   ```
+
+2. Use a dedicated account for the PlusEMU database. Encode special characters in the connection URL. For a remote server, use a hostname that matches its trusted TLS certificate. Grant only the permissions you need.
+
+   | Feature | MariaDB permissions |
+   | --- | --- |
+   | Furniture | `SELECT` on `furniture` to browse, `INSERT` to import and `UPDATE` to edit |
+   | Catalogue | `SELECT` on `furniture`, `catalog_pages`, `catalog_offers`, `catalog_page_offers` and `catalog_offer_products`. To create pages and offers, add `INSERT` on the four catalogue tables. To edit them, add `UPDATE` on `catalog_pages` and `catalog_offers`. |
+   | Hotel settings | `SELECT` on `server_settings` to read and `UPDATE` to edit |
+   | Database checks | `SELECT` for `CHECK TABLE QUICK`. Add `INSERT` for `ANALYZE TABLE`. These checks cover `catalog_pages`, `catalog_offers`, `furniture` and `server_settings`. |
+
+3. Check that the Manager service account can write to `assets/furniture` and `c_images/hof_furni/icons` under `HOTEL_FILES_PATH`. Use real directories. Manager refuses to overwrite an existing bundle or icon.
+4. Download the Linux build for your processor from the [hab-converter releases](https://github.com/plus-emulator/hab-converter/releases). Check the file against the release's `SHA256SUMS`. For Linux on x86-64, run the following in the download directory.
+
+   ```sh
+   sha256sum --check --ignore-missing SHA256SUMS
+   sudo install -o root -g root -m 0755 hab-converter-linux-amd64 /usr/local/bin/hab-converter
+   ```
+
+   Only install the executable if its checksum passed. Manager uses it for HabboAssets and manual `.nitro` uploads. You can upload a matching `.hab` bundle without it.
+
+5. Restart Manager. Under **Roles**, grant `furniture.view` to browse and `furniture.manage` to import or edit. Give catalogue editors both `catalogue.view` and `catalogue.manage`.
+
+## Get an API key
+
+1. [Sign in to HabboAssets](https://www.habboassets.com/login) or choose **Create an account**.
+2. Open **API tokens** in your account and create a token for Plus Manager. Copy the token into Manager's private `.env` file.
+
+   ```dotenv
+   HABBOASSETS_TOKEN=REPLACE_WITH_YOUR_TOKEN
+   ```
+
+3. Save the token alone. Manager adds the `Bearer` prefix. Keep the token out of Git, browser code, screenshots and logs. Restart Manager after changing it.
+4. Open **Furniture > HabboAssets** and search for a known class outside the recent feed. If the search box says **Filter this feed**, check that the running service loaded the token. If access is denied, check the token in your account and replace it if needed.
+
+See the [HabboAssets API v2 reference](https://www.habboassets.com/api) for authentication and request limits. If the service asks you to slow down, wait a minute before trying again.
+
+## Import and sell an item
+
+1. Select up to 25 new items that share the same placement. Choose **Sync selected**, review the class names, choose **Floor** or **Wall**, then choose **Import**. Try a smaller batch if the download exceeds the size limit.
+2. Go to **Installed** and search by class. Choose **Edit** to set a display name, description, trading and gifting. New items start with trading and gifting off. The import assigns new sprite IDs and standard behaviour. It does not install custom interaction logic.
+3. Copy the furniture ID shown beside the name. The sprite ID is a different number.
+4. In **Catalogue**, select a page and choose **Add offer**. Enter the furniture ID, quantity and price. Set **Available to buy** to **Yes** when ready. Save and check the offer. If an offer appears on several pages, editing its price affects all of them.
+5. Follow the saved message. If Manager could not reload the emulator, ask someone with `emulator.reload` to reload **Furniture** and **Catalog** from **Emulator**. Check **Audit log** and confirm the item appears in the game client.
+
+## Check a development installation
+
+Use MariaDB 11.8 with the [PlusEMU starter schema](https://github.com/plus-emulator/PlusEMU/blob/cfae8f8e2dc8a689ffaaf3163767a9ec389f1564/Database/FreshInstall.sql). Manager sets MariaDB session timeouts. Its SQLite migrations only prepare the panel database.
+
+To run the database checks locally, import the starter schema into a **disposable** database. The tests change settings, edit furniture and create offers. Never point them at a running hotel. Replace the sample connection details with those of your test database.
+
+```sh
+export TEST_HOTEL_DATABASE_URL='mysql://manager:REPLACE_ME@127.0.0.1:3306/hotel_test'
+cargo test --locked --test hotel -- --include-ignored
+```
+
+PlusEMU builds client furniture data from the database at `/api/gamedata/furnidata`. Make sure the client uses that endpoint. If an item is missing after an import, reload **Furniture** and then **Catalog**. Reconnect the client to load the updated data.

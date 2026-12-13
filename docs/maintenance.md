@@ -1,0 +1,78 @@
+# Enable hotel maintenance
+
+Use **Server > Maintenance** on a dedicated Linux hotel installed with the PlusEMU installer. The helper needs systemd, Python 3.9 or newer, sudo, MariaDB, and the installer's standard paths. It runs one job at a time. The job continues after you leave the page or restart Manager.
+
+## Connect the installer
+
+Use a separate Linux account for Manager. Replace `plus-manager` below with its account name. Keep the helper, installer commands, backup directory and sudo rules under root ownership. Never give the panel access to a shell, unrestricted sudo, or the database backup files.
+
+1. Check the Python version and file permissions.
+
+   - Root must own the installer commands, `/etc/plusemu/hotel.env`, and their parent directories. This also applies to `/etc/plusemu/versions.env` if it exists. Only root may write to these paths. Make sure the group cannot write to `/usr/local`.
+   - Root must own `/var/backups/plusemu`, its `nightly` folder, and each backup folder. Use mode `0700` for these folders.
+
+   ```sh
+   /usr/bin/python3 --version
+   sudo ls -ld /usr/local /usr/local/sbin /etc/plusemu
+   sudo ls -l /usr/local/sbin/plusemu-update /usr/local/sbin/plusemu-backup
+   sudo ls -l /etc/plusemu
+   sudo find /var/backups/plusemu -maxdepth 2 -type d -printf '%u %m %p\n'
+   ```
+
+2. From the Manager project directory, install the helper.
+
+   ```sh
+   sudo install -o root -g root -m 0700 scripts/maintenance.py /usr/local/sbin/plus-manager-maintenance
+   sudo visudo -f /etc/sudoers.d/plus-manager-maintenance
+   ```
+
+3. Allow only these two commands. The helper checks each action and backup ID. The worker runs under systemd.
+
+   ```text
+   plus-manager ALL=(root) NOPASSWD: /usr/local/sbin/plus-manager-maintenance status, /usr/local/sbin/plus-manager-maintenance start *
+   ```
+
+4. Verify access. This command prints a list of backups and the latest job.
+
+   ```sh
+   sudo -u plus-manager sudo -n /usr/local/sbin/plus-manager-maintenance status
+   ```
+
+5. Set `MAINTENANCE_ENABLED=true` in the panel environment and restart Manager.
+6. Grant `maintenance.view` to see the page. Grant `updates.manage` to check for and install updates. Grant `backups.create` to make backups. Reserve `backups.restore` for trusted owners.
+
+Before an update, backup, or restore, the helper waits up to three seconds for exclusive access to `/var/www/hotel/hotel-files`. If another job still holds the folder lock, the operation fails. Wait for that job to finish before you retry.
+
+## Make a backup
+
+Choose **Back up now**. Wait for **Completed** and check that the new entry says **Database and assets**. The installer stores the latest seven backups under `/var/backups/plusemu/nightly`. Manual and automatic backups share this limit. Copy important backups off the server.
+
+Manager runs `plusemu-backup` and adds `manager-assets.zip` to that backup. The archive includes these files under `/var/www/hotel`.
+
+- Clothing and furniture bundles with the `.hab` extension in `hotel-files/assets/figure` and `hotel-files/assets/furniture`
+- Furniture icons with the `.png` extension in `hotel-files/c_images/hof_furni/icons` if the folder exists
+- `FigureData.json`, `FigureMap.json`, and `FurnitureData.json` in `hotel-files/gamedata`
+- `emulator/Config/figuredata.xml`
+
+Scheduled backups keep the installer's usual contents. Back up the Manager database and application key separately.
+
+## Update the hotel
+
+Use **Check for updates** first. The installer fetches its current script from GitHub. Schedule downtime and stop other changes to the hotel before you proceed. Choose **Install updates** and enter the confirmation word. Manager makes a backup before the update starts.
+
+Manager disables rollback because the installer ignores `PLUSEMU_ROLLBACK_SNAPSHOT`. It could restore a different snapshot and replace player data. Database and asset backups remain available for recovery. They do not restore the previous emulator version.
+
+Updates may replace game data for custom items. Check custom clothing and furniture after each update.
+
+## Recover a backup
+
+Choose a backup by its UTC time. Pause writes to the hotel first, including website registrations, remote database connections and changes in Manager. Manager pauses the running emulator and Atom Rust services and makes a safety backup before recovery.
+
+- **Restore database** replaces the `plus` database, including players, rooms and the catalogue. Choose a backup compatible with your current emulator.
+- **Restore assets** replaces matching files and restores saved clothing and furniture data. It keeps files that are missing from the archive. Use a matching database backup if item IDs have changed.
+
+Database recovery uses the installer's local `hotel` account. It recreates the six standard recycler triggers under that account. Manager checks both backups for unsupported explicit owners before replacing the database. If you have custom triggers, views or routines with a `DEFINER`, plan a manual recovery with your database administrator.
+
+Before you restore assets, check that each folder in the archive exists on the server, including the icons folder if the backup contains icons. Manager keeps the owner, group, and read and write permissions of existing files. It drops execute and special permission bits. New files inherit the folder's owner and group and use mode `0644`.
+
+Manager tries to recover the previous state if the import fails. If recovery and the fallback both fail, the services stay stopped. If a job fails or stops unexpectedly, inspect the backups and the hotel before starting another job. Check the service log with `sudo journalctl -u plus-manager-maintenance.service`. The installer records updates in `/var/log/plusemu-update.log`.

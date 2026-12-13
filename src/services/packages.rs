@@ -15,7 +15,7 @@ use crate::config::server::PackagesConfig;
 use crate::services::rcon::{Plugin, PluginId, Rcon, RconError};
 
 mod archive;
-mod disk;
+pub(super) mod disk;
 mod inventory;
 mod ui_config;
 

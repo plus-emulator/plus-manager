@@ -503,6 +503,20 @@ fn all_keys() -> Vec<String> {
         "assets.manage",
         "themes.view",
         "themes.manage",
+        "hotel.view",
+        "hotel.manage",
+        "database.view",
+        "database.manage",
+        "furniture.view",
+        "furniture.manage",
+        "catalogue.view",
+        "catalogue.manage",
+        "clothing.view",
+        "clothing.manage",
+        "maintenance.view",
+        "updates.manage",
+        "backups.create",
+        "backups.restore",
     ]
     .map(String::from)
     .to_vec()

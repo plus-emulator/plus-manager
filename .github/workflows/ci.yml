@@ -16,6 +16,19 @@ jobs:
     rust:
         name: Rust
         runs-on: ubuntu-latest
+        services:
+            hotel:
+                image: mariadb:11.8
+                env:
+                    MARIADB_RANDOM_ROOT_PASSWORD: 'yes'
+                    MARIADB_DATABASE: hotel
+                    MARIADB_USER: manager
+                    MARIADB_PASSWORD: local_ci_only
+                ports:
+                    - 3306/tcp
+                options: >-
+                    --health-cmd="healthcheck.sh --connect --innodb_initialized"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
@@ -37,8 +50,22 @@ jobs:
             - name: Lint
               run: cargo clippy --all-targets -- -D warnings
 
+            - name: Check maintenance helper
+              run: python3 -B -m unittest discover -s tests -p 'test_maintenance*.py'
+
             - name: Test
-              run: cargo test
+              run: cargo test --locked
+
+            - name: Check hotel writes against the PlusEMU schema
+              env:
+                  HOTEL_CONTAINER: ${{ job.services.hotel.id }}
+                  TEST_HOTEL_DATABASE_URL: mysql://manager:local_ci_only@127.0.0.1:${{ job.services.hotel.ports[3306] }}/hotel
+              run: |
+                  curl --fail --silent --show-error --location --retry 3 \
+                    https://raw.githubusercontent.com/plus-emulator/PlusEMU/cfae8f8e2dc8a689ffaaf3163767a9ec389f1564/Database/FreshInstall.sql -o hotel.sql
+                  echo "a0596e4771a2f52056a6366a605919c0c6090f98172b6deccaa36e089bd8a2fd  hotel.sql" | sha256sum --check
+                  docker exec -i "$HOTEL_CONTAINER" mariadb -umanager -plocal_ci_only hotel < hotel.sql
+                  cargo test --locked --test hotel -- --ignored
 
     frontend:
         name: Frontend

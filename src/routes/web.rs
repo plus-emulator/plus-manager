@@ -4,10 +4,10 @@ use laravel::prelude::*;
 use laravel::http::middleware::LimitUploads;
 
 use crate::http::handlers::{
-    account, account_passwords, admins, asset_files, assets, audit, client_plugins, dashboard, emulator,
-    emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch, plugins, roles, server, service_logs,
-    service_power, sessions, theme_settings, themes, web_server, web_server_config, web_server_restores,
-    web_server_sites,
+    account, account_passwords, admins, asset_files, assets, audit, client_plugins, clothing, clothing_sync, dashboard,
+    emulator, emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch, hotel, maintenance, plugins,
+    roles, server, service_logs, service_power, sessions, theme_settings, themes, web_server, web_server_config,
+    web_server_restores, web_server_sites,
 };
 use crate::http::middleware::require_permission;
 use crate::support::permissions::Permission;
@@ -23,6 +23,7 @@ pub fn routes(route: &mut Router) {
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", sessions::destroy);
 
+        hotel_routes(route);
         route.get("/", dashboard::show);
         route.get("/account", account::edit);
         route.put("/account/password", account_passwords::update);
@@ -57,6 +58,19 @@ pub fn routes(route: &mut Router) {
                     .post("/client-plugins", client_plugins::store)
                     .middleware(LimitUploads::megabytes(PACKAGE_FORM_MB));
                 route.delete("/client-plugins/{id}", client_plugins::destroy);
+            });
+
+        route
+            .get("/clothing", clothing::index)
+            .middleware(require_permission(Permission::ClothingView));
+        route
+            .middleware(require_permission(Permission::ClothingManage))
+            .group(|route| {
+                route
+                    .post("/clothing", clothing::store)
+                    .middleware(LimitUploads::megabytes(17));
+                route.post("/clothing/sync", clothing_sync::store);
+                route.put("/clothing/{kind}/{id}", clothing::update);
             });
 
         route
@@ -97,6 +111,13 @@ pub fn routes(route: &mut Router) {
         route
             .get("/audit", audit::index)
             .middleware(require_permission(Permission::AuditView));
+
+        route
+            .middleware(require_permission(Permission::MaintenanceView))
+            .group(|route| {
+                route.get("/maintenance", maintenance::index);
+                route.post("/maintenance", maintenance::store);
+            });
 
         route
             .get("/server", server::index)
@@ -153,4 +174,43 @@ pub fn routes(route: &mut Router) {
     });
 
     route.fallback(async || laravel::abort(404));
+}
+
+fn hotel_routes(route: &mut Router) {
+    use hotel::{catalogue, database, furniture, settings};
+    route
+        .get("/hotel", settings::index)
+        .middleware(require_permission(Permission::HotelView));
+    route
+        .put("/hotel", settings::update)
+        .middleware(require_permission(Permission::HotelManage));
+    route
+        .get("/database", database::show)
+        .middleware(require_permission(Permission::DatabaseView));
+    route
+        .post("/database/checks", database::store)
+        .middleware(require_permission(Permission::DatabaseManage));
+    route
+        .get("/catalogue", catalogue::index)
+        .middleware(require_permission(Permission::CatalogueView));
+    route
+        .middleware(require_permission(Permission::CatalogueManage))
+        .group(|route| {
+            route.post("/catalogue/pages", catalogue::pages::store);
+            route.put("/catalogue/pages/{id}", catalogue::pages::update);
+            route.post("/catalogue/offers", catalogue::offers::store);
+            route.put("/catalogue/offers/{id}", catalogue::offers::update);
+        });
+    route
+        .get("/furniture", furniture::index)
+        .middleware(require_permission(Permission::FurnitureView));
+    route
+        .middleware(require_permission(Permission::FurnitureManage))
+        .group(|route| {
+            route
+                .post("/furniture", furniture::store)
+                .middleware(laravel::http::middleware::LimitUploads::megabytes(17));
+            route.put("/furniture/{id}", furniture::update);
+            route.post("/furniture/imports", furniture::imports::store);
+        });
 }

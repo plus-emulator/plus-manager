@@ -22,16 +22,8 @@ pub struct Reload {
 }
 
 pub const RELOADS: [Reload; 9] = [
-    Reload {
-        key: "catalog",
-        command: "reload_catalog",
-        label: "Catalog",
-    },
-    Reload {
-        key: "items",
-        command: "reload_items",
-        label: "Furniture",
-    },
+    Reload::CATALOG,
+    Reload::ITEMS,
     Reload {
         key: "navigator",
         command: "reload_navigator",
@@ -42,11 +34,7 @@ pub const RELOADS: [Reload; 9] = [
         command: "reload_ranks",
         label: "Ranks and permissions",
     },
-    Reload {
-        key: "server_settings",
-        command: "reload_server_settings",
-        label: "Server settings",
-    },
+    Reload::SETTINGS,
     Reload {
         key: "filter",
         command: "reload_filter",
@@ -70,6 +58,24 @@ pub const RELOADS: [Reload; 9] = [
 ];
 
 impl Reload {
+    pub const SETTINGS: Self = Reload {
+        key: "server_settings",
+        command: "reload_server_settings",
+        label: "Server settings",
+    };
+
+    pub const ITEMS: Self = Reload {
+        key: "items",
+        command: "reload_items",
+        label: "Furniture",
+    };
+
+    pub const CATALOG: Self = Reload {
+        key: "catalog",
+        command: "reload_catalog",
+        label: "Catalog",
+    };
+
     pub fn find(key: &str) -> Option<&'static Reload> {
         RELOADS.iter().find(|reload| reload.key == key)
     }

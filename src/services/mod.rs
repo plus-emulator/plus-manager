@@ -1,6 +1,10 @@
 pub mod assets;
+pub mod clothing;
 mod config_file;
 pub mod firewall;
+pub mod habbo_assets;
+pub mod hotel;
+pub mod maintenance;
 pub mod nginx;
 pub mod packages;
 pub mod rcon;

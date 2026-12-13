@@ -4,7 +4,12 @@ use std::path::Path;
 
 pub(super) fn replace(path: &Path, contents: &str) -> io::Result<()> {
     let target = path.canonicalize()?;
-    let metadata = target.metadata()?;
+    stage(&target, contents)?.persist(target)?;
+    Ok(())
+}
+
+pub(super) fn stage(target: &Path, contents: &str) -> io::Result<tempfile::NamedTempFile> {
+    let metadata = target.symlink_metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::other("Expected a regular config file"));
     }
@@ -15,8 +20,7 @@ pub(super) fn replace(path: &Path, contents: &str) -> io::Result<()> {
     fchown(file, Some(metadata.uid()), Some(metadata.gid()))?;
     file.set_permissions(metadata.permissions())?;
     file.sync_all()?;
-    staged.persist(target)?;
-    Ok(())
+    Ok(staged)
 }
 
 pub(super) fn backup(folder: &Path, name: &str, contents: &str) -> io::Result<()> {
