@@ -23,7 +23,7 @@ type Item = {
 type Suggestion = { name: string; label: string; installed: boolean };
 type Props = {
     items: Item[] | null;
-    suggestions: Suggestion[] | null;
+    suggestions: { items: Suggestion[]; more: boolean } | null;
     problem: string | null;
     page: number;
     search: string;
@@ -91,12 +91,16 @@ export default function Index({ items, suggestions, problem, page, search, remot
                         )}
                         {remote && !converter && <Notice>Set HAB_CONVERTER to import Nitro files.</Notice>}
                         {suggestions && (
-                            <Sync key={page + search} suggestions={suggestions} manage={manage && files && converter} />
+                            <Sync
+                                key={page + search}
+                                suggestions={suggestions.items}
+                                manage={manage && files && converter}
+                            />
                         )}
                         {items && <Installed items={items.slice(0, 40)} manage={manage} />}
                         <PageLinks
                             page={page}
-                            more={remote ? !!suggestions?.length : (items?.length ?? 0) > 40}
+                            more={remote ? !!suggestions?.more : (items?.length ?? 0) > 40}
                             url={next}
                         />
                     </>

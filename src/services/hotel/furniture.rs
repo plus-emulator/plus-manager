@@ -1,4 +1,6 @@
 mod assets;
+#[cfg(test)]
+mod tests;
 
 use laravel::http::UploadedFile;
 use serde::Serialize;
@@ -31,6 +33,53 @@ pub struct Selection {
     installed: bool,
 }
 
+#[derive(Serialize)]
+pub struct Suggestions {
+    items: Vec<Selection>,
+    more: bool,
+}
+
+enum Source {
+    Feed,
+    Archive,
+}
+
+impl Source {
+    fn parse(&self, data: &serde_json::Value, search: &str) -> Result<Suggestions> {
+        let rows = data["data"]
+            .as_array()
+            .ok_or_else(|| HotelError::Content("HabboAssets returned an unexpected furniture list.".into()))?;
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        let search = search.to_lowercase();
+        for row in rows {
+            let Some(name) = row["subject"].as_str().or_else(|| row["classname"].as_str()) else {
+                continue;
+            };
+            let label = row["data"]["name"]
+                .as_str()
+                .or_else(|| row["name"].as_str())
+                .unwrap_or(name);
+            if name.len() > 70
+                || !valid_name(name)
+                || !seen.insert(name)
+                || (!name.to_lowercase().contains(&search) && !label.to_lowercase().contains(&search))
+            {
+                continue;
+            }
+            items.push(Selection {
+                name: name.into(),
+                label: label.chars().take(100).collect(),
+                installed: false,
+            });
+        }
+        Ok(Suggestions {
+            more: !items.is_empty(),
+            items,
+        })
+    }
+}
+
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Edit {
@@ -59,53 +108,36 @@ impl Hotel {
             .bind(format!("%{search}%")).bind(format!("%{search}%")).bind(search.parse::<u32>().ok()).bind(offset).fetch_all(self.pool()?).await?)
     }
 
-    pub async fn suggestions(&self, provider: &HabboAssets, page: u32, search: &str) -> Result<Vec<Selection>> {
+    pub async fn suggestions(&self, provider: &HabboAssets, page: u32, search: &str) -> Result<Suggestions> {
         let pool = self.pool()?;
         let page = page.to_string();
-        let data = if search.is_empty() || provider.config().token.is_none() {
-            provider
-                .get(
-                    "feed",
-                    &[("category", "furniture"), ("per_page", "100"), ("page", &page)],
-                )
-                .await
+        let source = if search.is_empty() || provider.config().token.is_none() {
+            Source::Feed
         } else {
-            provider
-                .get("furniture", &[("search", search), ("per_page", "100"), ("page", &page)])
-                .await
+            Source::Archive
+        };
+        let data = match source {
+            Source::Feed => {
+                provider
+                    .get(
+                        "feed",
+                        &[("category", "furniture"), ("per_page", "100"), ("page", &page)],
+                    )
+                    .await
+            }
+            Source::Archive => {
+                provider
+                    .get("furniture", &[("search", search), ("per_page", "100"), ("page", &page)])
+                    .await
+            }
         }
         .map_err(HotelError::Content)?;
-        let rows = data["data"]
-            .as_array()
-            .ok_or_else(|| HotelError::Content("HabboAssets returned an unexpected furniture list.".into()))?;
-        let mut seen = HashSet::new();
-        let mut items = Vec::new();
-        let search = search.to_lowercase();
-        for row in rows {
-            let Some(name) = row["subject"].as_str().or_else(|| row["classname"].as_str()) else {
-                continue;
-            };
-            let label = row["data"]["name"]
-                .as_str()
-                .or_else(|| row["name"].as_str())
-                .unwrap_or(name);
-            if name.len() > 70
-                || !valid_name(name)
-                || !seen.insert(name)
-                || (!name.to_lowercase().contains(&search) && !label.to_lowercase().contains(&search))
-            {
-                continue;
-            }
-            items.push(Selection {
-                name: name.into(),
-                label: label.chars().take(100).collect(),
-                installed: false,
-            });
-        }
+        let mut suggestions = source.parse(&data, search)?;
         let existing: Vec<String> =
             sqlx::query_scalar("SELECT item_name FROM furniture WHERE FIND_IN_SET(item_name,?)>0")
                 .bind(
-                    items
+                    suggestions
+                        .items
                         .iter()
                         .map(|item| item.name.as_str())
                         .collect::<Vec<_>>()
@@ -113,10 +145,10 @@ impl Hotel {
                 )
                 .fetch_all(pool)
                 .await?;
-        for item in &mut items {
+        for item in &mut suggestions.items {
             item.installed = existing.iter().any(|name| item.name.eq_ignore_ascii_case(name));
         }
-        Ok(items)
+        Ok(suggestions)
     }
 
     pub async fn edit_item(&self, id: u32, edit: &Edit) -> Result<String> {
