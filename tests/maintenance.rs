@@ -45,7 +45,6 @@ async fn maintenance_shows_only_safe_status_and_listed_backups(app: Application)
             "maintenance",
             json!({
                 "backups": [{"id": BACKUP, "bytes": 42, "assets": true}],
-                "rollback": BACKUP,
                 "last": {"action":"check", "state":"available", "started": 123}
             }),
         );
@@ -82,7 +81,7 @@ async fn maintenance_viewers_cannot_run_or_restore_backups(app: Application) -> 
     let viewer = admin_with(&[Permission::MaintenanceView]).await?;
     let creator = admin_with(&[Permission::MaintenanceView, Permission::BackupsCreate]).await?;
     let processes = process::fake();
-    for action in ["check", "update", "rollback", "backup", "restore", "assets"] {
+    for action in ["check", "update", "backup", "restore", "assets"] {
         app.post("/maintenance")
             .acting_as(&viewer)
             .form([("action", action)])
@@ -112,13 +111,13 @@ async fn maintenance_refuses_unconfirmed_changes_and_invalid_targets(app: Applic
     for (action, target, confirmation, field) in [
         ("other", "", "", "action"),
         ("update", "", "", "confirmation"),
-        ("rollback", BACKUP, "UPDATE", "confirmation"),
+        ("rollback", BACKUP, "ROLLBACK", "action"),
         ("restore", BACKUP, "", "confirmation"),
         ("assets", BACKUP, "yes", "confirmation"),
         ("restore", "../../etc", "RESTORE", "target"),
         ("restore", "--help", "RESTORE", "target"),
         ("assets", "20261212-041234-12345678X", "RESTORE", "target"),
-        ("rollback", "", "ROLLBACK", "target"),
+        ("rollback", "", "ROLLBACK", "action"),
         ("update", BACKUP, "UPDATE", "target"),
     ] {
         app.post("/maintenance")
@@ -147,7 +146,6 @@ async fn maintenance_starts_only_the_confirmed_job_and_audits_its_target(app: Ap
         ("check", "", ""),
         ("backup", "", ""),
         ("update", "", "UPDATE"),
-        ("rollback", BACKUP, "ROLLBACK"),
         ("restore", BACKUP, "RESTORE"),
         ("assets", BACKUP, "RESTORE"),
     ] {
