@@ -6,6 +6,16 @@ import type { AuditEntry, Paginated } from '@/types';
 type Props = { entries: Paginated<AuditEntry> };
 
 const actions: Record<string, string> = {
+    'hotel.update': 'Changed a hotel setting',
+    'database.check': 'Checked a table',
+    'database.analyze': 'Refreshed table statistics',
+    'furniture.create': 'Added furniture',
+    'furniture.update': 'Changed furniture',
+    'furniture.import': 'Imported furniture from HabboAssets',
+    'catalogue.page_create': 'Added a catalogue page',
+    'catalogue.page_update': 'Changed a catalogue page',
+    'catalogue.offer_create': 'Created a catalogue offer',
+    'catalogue.offer_update': 'Changed a catalogue offer',
     'auth.login': 'Logged in',
     'auth.logout': 'Logged out',
     'account.password': 'Changed own password',

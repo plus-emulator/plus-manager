@@ -19,6 +19,16 @@ pub struct AuditLog {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuditAction {
+    HotelUpdate,
+    DatabaseCheck,
+    DatabaseAnalyze,
+    FurnitureCreate,
+    FurnitureUpdate,
+    FurnitureImport,
+    PageCreate,
+    PageUpdate,
+    OfferCreate,
+    OfferUpdate,
     Login,
     Logout,
     AccountPassword,
@@ -61,6 +71,16 @@ pub enum AuditAction {
 impl AuditAction {
     pub fn key(self) -> &'static str {
         match self {
+            Self::HotelUpdate => "hotel.update",
+            Self::DatabaseCheck => "database.check",
+            Self::DatabaseAnalyze => "database.analyze",
+            Self::FurnitureCreate => "furniture.create",
+            Self::FurnitureUpdate => "furniture.update",
+            Self::FurnitureImport => "furniture.import",
+            Self::PageCreate => "catalogue.page_create",
+            Self::PageUpdate => "catalogue.page_update",
+            Self::OfferCreate => "catalogue.offer_create",
+            Self::OfferUpdate => "catalogue.offer_update",
             Self::Login => "auth.login",
             Self::Logout => "auth.logout",
             Self::AccountPassword => "account.password",

@@ -15,6 +15,7 @@ pub mod emulator_reloads;
 pub mod firewall;
 pub mod firewall_rules;
 pub mod firewall_switch;
+pub mod hotel;
 mod inputs;
 pub mod plugins;
 pub mod roles;

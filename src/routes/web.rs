@@ -5,8 +5,8 @@ use laravel::http::middleware::LimitUploads;
 
 use crate::http::handlers::{
     account, account_passwords, admins, asset_files, assets, audit, client_plugins, dashboard, emulator,
-    emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch, plugins, roles, server, service_logs,
-    service_power, sessions, theme_settings, themes, web_server, web_server_config, web_server_restores,
+    emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch, hotel, plugins, roles, server,
+    service_logs, service_power, sessions, theme_settings, themes, web_server, web_server_config, web_server_restores,
     web_server_sites,
 };
 use crate::http::middleware::require_permission;
@@ -23,6 +23,7 @@ pub fn routes(route: &mut Router) {
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", sessions::destroy);
 
+        hotel::routes(route);
         route.get("/", dashboard::show);
         route.get("/account", account::edit);
         route.put("/account/password", account_passwords::update);

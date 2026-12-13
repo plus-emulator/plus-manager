@@ -19,7 +19,15 @@ export type Permission =
     | 'assets.view'
     | 'assets.manage'
     | 'themes.view'
-    | 'themes.manage';
+    | 'themes.manage'
+    | 'hotel.view'
+    | 'hotel.manage'
+    | 'database.view'
+    | 'database.manage'
+    | 'furniture.view'
+    | 'furniture.manage'
+    | 'catalogue.view'
+    | 'catalogue.manage';
 
 export type AuthUser = { id: number; name: string; username: string; is_super_admin: boolean };
 

@@ -1,0 +1,210 @@
+mod assets;
+
+use laravel::http::UploadedFile;
+use serde::Serialize;
+use sqlx::FromRow;
+use std::collections::HashSet;
+use std::path::Path;
+
+use super::{Hotel, HotelError, Result};
+use crate::services::habbo_assets::{HabboAssets, valid_name};
+use assets::{Bundle, StagedFiles};
+
+#[derive(Serialize, FromRow)]
+pub struct Item {
+    id: u32,
+    item_name: String,
+    name: String,
+    description: String,
+    kind: String,
+    sprite_id: i32,
+    width: i32,
+    length: i32,
+    allow_trade: bool,
+    allow_gift: bool,
+}
+
+#[derive(Serialize)]
+pub struct Selection {
+    name: String,
+    label: String,
+    installed: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Edit {
+    #[validate(required, max_length(56))]
+    name: String,
+    #[validate(max_length(1024))]
+    description: Option<String>,
+    allow_trade: bool,
+    allow_gift: bool,
+}
+
+pub fn names(input: &str) -> Option<Vec<String>> {
+    let names: Vec<_> = input.split(',').map(str::trim).map(str::to_string).collect();
+    if !(1..=25).contains(&names.len())
+        || names.iter().any(|name| name.len() > 70 || !valid_name(name))
+        || names.iter().collect::<HashSet<_>>().len() != names.len()
+    {
+        return None;
+    }
+    Some(names)
+}
+
+impl Hotel {
+    pub async fn furniture(&self, search: &str, offset: u32) -> Result<Vec<Item>> {
+        Ok(sqlx::query_as("SELECT id,item_name,COALESCE(NULLIF(name,''),public_name) AS name, COALESCE(description,'') AS description, CAST(type AS CHAR) AS kind, sprite_id,width,length,allow_trade,allow_gift FROM furniture WHERE type IN ('s','i') AND (item_name LIKE ? OR name LIKE ? OR id=?) ORDER BY id DESC LIMIT 41 OFFSET ?")
+            .bind(format!("%{search}%")).bind(format!("%{search}%")).bind(search.parse::<u32>().ok()).bind(offset).fetch_all(self.pool()?).await?)
+    }
+
+    pub async fn suggestions(&self, provider: &HabboAssets, page: u32, search: &str) -> Result<Vec<Selection>> {
+        let pool = self.pool()?;
+        let page = page.to_string();
+        let data = if search.is_empty() || provider.config().token.is_none() {
+            provider
+                .get(
+                    "feed",
+                    &[("category", "furniture"), ("per_page", "100"), ("page", &page)],
+                )
+                .await
+        } else {
+            provider
+                .get("furniture", &[("search", search), ("per_page", "100"), ("page", &page)])
+                .await
+        }
+        .map_err(HotelError::Content)?;
+        let rows = data["data"]
+            .as_array()
+            .ok_or_else(|| HotelError::Content("HabboAssets returned an unexpected furniture list.".into()))?;
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        let search = search.to_lowercase();
+        for row in rows {
+            let Some(name) = row["subject"].as_str().or_else(|| row["classname"].as_str()) else {
+                continue;
+            };
+            let label = row["data"]["name"]
+                .as_str()
+                .or_else(|| row["name"].as_str())
+                .unwrap_or(name);
+            if name.len() > 70
+                || !valid_name(name)
+                || !seen.insert(name)
+                || (!name.to_lowercase().contains(&search) && !label.to_lowercase().contains(&search))
+            {
+                continue;
+            }
+            items.push(Selection {
+                name: name.into(),
+                label: label.chars().take(100).collect(),
+                installed: false,
+            });
+        }
+        let existing: Vec<String> =
+            sqlx::query_scalar("SELECT item_name FROM furniture WHERE FIND_IN_SET(item_name,?)>0")
+                .bind(
+                    items
+                        .iter()
+                        .map(|item| item.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                )
+                .fetch_all(pool)
+                .await?;
+        for item in &mut items {
+            item.installed = existing.iter().any(|name| item.name.eq_ignore_ascii_case(name));
+        }
+        Ok(items)
+    }
+
+    pub async fn edit_item(&self, id: u32, edit: &Edit) -> Result<String> {
+        let result=sqlx::query("UPDATE furniture SET name=?,public_name=?,description=?,allow_trade=?,tradeable=?,allow_gift=? WHERE id=? AND type IN ('s','i')")
+            .bind(&edit.name).bind(&edit.name).bind(&edit.description).bind(edit.allow_trade).bind(edit.allow_trade).bind(edit.allow_gift).bind(id).execute(self.pool()?).await?;
+        if result.rows_affected() != 1 {
+            return Err(HotelError::Conflict);
+        }
+        Ok(id.to_string())
+    }
+
+    pub async fn upload(&self, provider: &HabboAssets, file: &UploadedFile, label: &str, wall: bool) -> Result<String> {
+        let _lock = self.imports.try_lock().map_err(|_| HotelError::Conflict)?;
+        let root = self.asset_root(provider)?;
+        let (name, extension) = file
+            .client_name()
+            .rsplit_once('.')
+            .filter(|(name, ext)| valid_name(name) && name.len() <= 70 && matches!(*ext, "hab" | "nitro"))
+            .ok_or_else(|| HotelError::Content("Choose a .hab or .nitro file with a valid class name.".into()))?;
+        let bytes = tokio::fs::read(file.path()).await?;
+        let bytes = if extension == "nitro" {
+            provider.convert(name, &bytes).await.map_err(HotelError::Content)?
+        } else {
+            bytes
+        };
+        let bundle = Bundle::new(name, bytes, None)?;
+        self.publish(root, vec![bundle], Some(label), wall).await
+    }
+
+    pub async fn sync(&self, provider: &HabboAssets, names: Vec<String>, wall: bool) -> Result<String> {
+        let _lock = self.imports.try_lock().map_err(|_| HotelError::Conflict)?;
+        let root = self.asset_root(provider)?;
+        let archive = provider.furniture_archive(&names).await.map_err(HotelError::Content)?;
+        let sources = tokio::task::spawn_blocking(move || assets::unpack(&names, archive))
+            .await
+            .map_err(|_| HotelError::Conflict)??;
+        let mut bundles = Vec::new();
+        for (name, nitro, icon) in sources {
+            let bytes = provider.convert(&name, &nitro).await.map_err(HotelError::Content)?;
+            bundles.push(Bundle::new(&name, bytes, icon)?);
+        }
+        self.publish(root, bundles, None, wall).await
+    }
+
+    fn asset_root<'a>(&self, provider: &'a HabboAssets) -> Result<&'a Path> {
+        self.pool()?;
+        provider
+            .config()
+            .hotel_files
+            .as_deref()
+            .map(Path::new)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| HotelError::Content("Set HOTEL_FILES_PATH before importing furniture.".into()))
+    }
+
+    async fn publish(&self, root: &Path, bundles: Vec<Bundle>, label: Option<&str>, wall: bool) -> Result<String> {
+        let lock = std::fs::File::open(root)?;
+        lock.try_lock()
+            .map_err(|_| HotelError::Content("Hotel maintenance is in progress. Try again later.".into()))?;
+        let files = StagedFiles::prepare(root, &bundles)?;
+        let mut tx = self.pool()?.begin().await?;
+        let kind = if wall { "i" } else { "s" };
+        let mut sprite: i32 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(sprite_id),0) FROM furniture WHERE type=? FOR UPDATE")
+                .bind(kind)
+                .fetch_one(&mut *tx)
+                .await?;
+        for bundle in &bundles {
+            sprite = sprite.checked_add(1).ok_or(HotelError::Conflict)?;
+            let existing = sqlx::query("SELECT id FROM furniture WHERE item_name=? LIMIT 1")
+                .bind(&bundle.name)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if existing.is_some() {
+                return Err(HotelError::Content(format!(
+                    "{} is already installed. No items were added.",
+                    bundle.name
+                )));
+            }
+            let title = label.unwrap_or(&bundle.name);
+            sqlx::query("INSERT INTO furniture (item_name,public_name,name,type,width,length,xdim,ydim,height,stack_height,sprite_id,has_furnidata,allow_recycle,allow_trade,allow_marketplace_sell,allow_gift,tradeable,recyclable)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,1,0,0,0,0,0,0)")
+                .bind(&bundle.name).bind(title.chars().take(56).collect::<String>()).bind(title).bind(kind)
+                .bind(bundle.x).bind(bundle.y).bind(bundle.x).bind(bundle.y).bind(bundle.z).bind(bundle.z).bind(sprite).execute(&mut *tx).await?;
+        }
+        let published = files.publish()?;
+        tx.commit().await?;
+        published.keep();
+        Ok(bundles.into_iter().map(|item| item.name).collect::<Vec<_>>().join(","))
+    }
+}

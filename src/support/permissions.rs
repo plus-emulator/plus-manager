@@ -53,6 +53,14 @@ permissions! {
     AssetsManage, "assets.manage", "Assets", "Upload and delete hotel assets";
     ThemesView, "themes.view", "Themes", "See the themes";
     ThemesManage, "themes.manage", "Themes", "Upload, delete and choose themes";
+    HotelView, "hotel.view", "Hotel settings", "See hotel settings";
+    HotelManage, "hotel.manage", "Hotel settings", "Change hotel settings";
+    DatabaseView, "database.view", "Database", "See database";
+    DatabaseManage, "database.manage", "Database", "Check tables and refresh database statistics";
+    FurnitureView, "furniture.view", "Furniture", "See furniture";
+    FurnitureManage, "furniture.manage", "Furniture", "Edit furniture and import asset bundles";
+    CatalogueView, "catalogue.view", "Catalogue", "See catalogue";
+    CatalogueManage, "catalogue.manage", "Catalogue", "Edit pages, offers and prices";
 }
 
 impl Permission {

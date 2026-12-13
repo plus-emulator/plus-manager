@@ -1,5 +1,9 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
+    BookOpenIcon,
+    DatabaseIcon,
+    SofaIcon,
+    SettingsIcon,
     BrickWallIcon,
     ChevronsUpDownIcon,
     GlobeIcon,
@@ -58,6 +62,9 @@ const navigation: { label: string; items: NavItem[] }[] = [
         label: 'Hotel',
         items: [
             { title: 'Dashboard', href: '/', icon: LayoutDashboardIcon },
+            { title: 'Settings', href: '/hotel', icon: SettingsIcon, permission: 'hotel.view' },
+            { title: 'Furniture', href: '/furniture', icon: SofaIcon, permission: 'furniture.view' },
+            { title: 'Catalogue', href: '/catalogue', icon: BookOpenIcon, permission: 'catalogue.view' },
             { title: 'Emulator', href: '/emulator', icon: ServerIcon, permission: 'emulator.view' },
             { title: 'Plugins', href: '/plugins', icon: PuzzleIcon, permission: 'plugins.view' },
             { title: 'Themes', href: '/themes', icon: PaletteIcon, permission: 'themes.view' },
@@ -68,6 +75,7 @@ const navigation: { label: string; items: NavItem[] }[] = [
         label: 'Server',
         items: [
             { title: 'Server', href: '/server', icon: ServerCogIcon, permission: 'server.view' },
+            { title: 'Database', href: '/database', icon: DatabaseIcon, permission: 'database.view' },
             { title: 'Web server', href: '/web-server', icon: GlobeIcon, permission: 'webserver.view' },
             { title: 'Firewall', href: '/firewall', icon: BrickWallIcon, permission: 'firewall.view' },
         ],
