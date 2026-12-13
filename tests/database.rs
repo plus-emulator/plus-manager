@@ -1,0 +1,145 @@
+mod support;
+
+use app::models::User;
+use app::support::permissions::Permission;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn database_maintenance_cannot_read_or_change_rows(app: Application) -> laravel::Result<()> {
+    let admin = support::admin_with(&[Permission::DatabaseView, Permission::DatabaseManage]).await?;
+    for path in ["/database/queries", "/database/edits"] {
+        app.post(path).await.assert_redirect_to("/login");
+        app.post(path).acting_as(&admin).await.assert_forbidden();
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn database_edit_requires_the_current_password(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().super_admin().create().await?;
+    app.post("/database/edits")
+        .acting_as(&admin)
+        .json(edit("Front Page", "Home", "wrong"))
+        .await
+        .assert_invalid(&["current_password"]);
+    Ok(())
+}
+
+fn edit(original: &str, value: &str, password: &str) -> serde_json::Value {
+    json!({"table":"catalog_pages","column":"caption","keys":r#"{"id":"2123950"}"#,"original":original,"value":value,"confirmation":"catalog_pages.caption","current_password":password})
+}
+
+fn with_browser() -> Application {
+    let url = std::env::var("TEST_HOTEL_DATABASE_URL").unwrap();
+    app::testing::configure()
+        .with_envs([
+            ("HOTEL_DATABASE_URL", url.as_str()),
+            ("BROWSER_DATABASE_URL", url.as_str()),
+        ])
+        .create()
+}
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn database_queries_only_read_approved_columns(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let path = "/database/queries";
+    app.post(path).acting_as(&owner).json(json!({"sql":"SELECT id, caption FROM catalog_pages WHERE id = 2123950 AND caption LIKE 'Front%' ORDER BY id DESC LIMIT 1","page":1})).await.assert_ok()
+        .assert_json(json!({"result":{"table":"catalog_pages","columns":[{"name":"id","primary":true,"editable":false},{"name":"caption","editable":true}],"rows":[["2123950","Front Page"]]},"error":null}));
+    app.post(path)
+        .acting_as(&owner)
+        .json(json!({"sql":"SELECT * FROM users","page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path("result.table", "users")
+        .assert_json_missing(json!({"name":"password"}));
+    app.post(path)
+        .acting_as(&owner)
+        .json(json!({"sql":"SELECT id FROM furniture LIMIT 2","page":2}))
+        .await
+        .assert_ok()
+        .assert_json_count_at("result.rows", 2)
+        .assert_json_path("result.more", true);
+    for sql in [
+        "UPDATE rooms SET caption = 'gone'",
+        "DELETE FROM users",
+        "DROP TABLE users",
+        "TRUNCATE TABLE items",
+        "SELECT * FROM rooms; SELECT * FROM items",
+        "SELECT * FROM rooms /*!50000 FOR UPDATE */",
+        "SELECT * FROM rooms FOR UPDATE",
+        "SELECT * FROM users INTO OUTFILE 'file'",
+        "SELECT sleep(10) FROM users",
+        "SELECT * FROM mysql.user",
+        "SELECT * FROM users UNION SELECT * FROM rooms",
+        "SELECT password FROM users",
+        "SELECT id FROM users WHERE mail LIKE '%'",
+        "SELECT id FROM users ORDER BY auth_ticket",
+        "SELECT * FROM rooms LIMIT 10000",
+        "SELECT * FROM rooms WHERE id = 1 OR id = 2",
+        "SELECT * FROM rooms WHERE id IN (SELECT id FROM users)",
+        "SELECT id FROM users WHERE username = 'a' --",
+    ] {
+        app.post(path)
+            .acting_as(&owner)
+            .json(json!({"sql":sql,"page":1}))
+            .await
+            .assert_ok()
+            .assert_json_path("result", json!(null))
+            .assert_json_path_where("error", |message: String| !message.is_empty());
+    }
+    Ok(())
+}
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn database_edits_require_exact_keys_confirmation_and_unchanged_value(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let path = "/database/edits";
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let before = "Front Page";
+    let after = "Owner's page";
+    for (field, input) in [
+        ("keys", "{}"),
+        ("keys", r#"{"id":"2123950 OR 1=1"}"#),
+        ("keys", r#"{"id":"2123950","other":"1"}"#),
+        ("column", "id"),
+        ("confirmation", "other"),
+        ("original", "front page"),
+        ("value", "<script>"),
+        ("value", "   "),
+    ] {
+        let mut payload = edit(before, after, "password");
+        payload[field] = json!(input);
+        app.post(path)
+            .acting_as(&owner)
+            .json(payload)
+            .await
+            .assert_ok()
+            .assert_json_path_where("error", |message: String| !message.is_empty());
+    }
+    for (from, to) in [(before, after), (after, before)] {
+        app.post(path)
+            .acting_as(&owner)
+            .json(edit(from, to, "password"))
+            .await
+            .assert_ok()
+            .assert_json_path("error", json!(null));
+        let actual: String = sqlx::query_scalar("SELECT caption FROM catalog_pages WHERE id=2123950")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(actual, to);
+        app.post(path)
+            .acting_as(&owner)
+            .json(edit(from, "Stale", "password"))
+            .await
+            .assert_ok()
+            .assert_json_path_where("error", |message: String| !message.is_empty());
+    }
+    app.assert_database_has("audit_logs", json!({"action":"database.edit"}))
+        .await;
+    Ok(())
+}
