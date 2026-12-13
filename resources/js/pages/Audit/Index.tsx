@@ -7,6 +7,10 @@ type Props = { entries: Paginated<AuditEntry> };
 
 const actions: Record<string, string> = {
     'hotel.update': 'Changed a hotel setting',
+    'database.denied': 'Database request failed',
+    'database.pending': 'Prepared a database change',
+    'database.query': 'Ran a database query',
+    'database.edit': 'Changed a database value',
     'database.check': 'Checked a table',
     'database.analyze': 'Refreshed table statistics',
     'furniture.create': 'Added furniture',

@@ -25,6 +25,8 @@ export type Permission =
     | 'hotel.view'
     | 'hotel.manage'
     | 'database.view'
+    | 'database.browse'
+    | 'database.edit'
     | 'database.manage'
     | 'furniture.view'
     | 'furniture.manage'
