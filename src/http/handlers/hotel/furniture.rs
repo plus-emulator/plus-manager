@@ -1,10 +1,12 @@
+use crate::http::handlers::authorize_write;
 use crate::models::{AuditAction, User};
 use crate::services::habbo_assets::HabboAssets;
 use crate::services::hotel::{
-    Hotel,
-    furniture::{Edit, names},
+    Hotel, Result as HotelResult,
+    furniture::{Edit, PreparedImport, names},
 };
 use crate::services::rcon::Rcon;
+use crate::support::permissions::Permission;
 use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -60,14 +62,22 @@ pub async fn store(
     let result = hotel
         .upload(&provider, &input.bundle, &input.name, input.wall.unwrap_or(false))
         .await;
-    super::finish(
-        &user,
-        input.request(),
-        AuditAction::FurnitureCreate,
-        result,
-        Some((&rcon, "items")),
-    )
-    .await
+    publish(user.id, input.request(), AuditAction::FurnitureCreate, result, &rcon).await
+}
+
+async fn publish(
+    user_id: u64,
+    request: &Request,
+    action: AuditAction,
+    result: HotelResult<PreparedImport<'_>>,
+    rcon: &Rcon,
+) -> laravel::Result<Redirect> {
+    let prepared = match result {
+        Ok(prepared) => prepared,
+        Err(error) => return Ok(Redirect::back().with("error", error.to_string())),
+    };
+    let (actor, _) = authorize_write(user_id, Permission::FurnitureManage).await?;
+    super::finish(&actor, request, action, prepared.publish().await, Some((rcon, "items"))).await
 }
 
 pub async fn update(
@@ -108,13 +118,6 @@ pub mod imports {
             invalid!(selection=>"Choose 1 to 25 different class names.");
         };
         let result = hotel.sync(&provider, names, input.wall.unwrap_or(false)).await;
-        super::super::finish(
-            &user,
-            input.request(),
-            AuditAction::FurnitureImport,
-            result,
-            Some((&rcon, "items")),
-        )
-        .await
+        publish(user.id, input.request(), AuditAction::FurnitureImport, result, &rcon).await
     }
 }

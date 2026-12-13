@@ -6,7 +6,10 @@ use laravel::http::UploadedFile;
 use serde::Serialize;
 use sqlx::FromRow;
 use std::collections::HashSet;
+use std::fs::File;
 use std::path::Path;
+use std::time::Duration;
+use tokio::sync::MutexGuard;
 
 use super::{Hotel, HotelError, Result};
 use crate::services::habbo_assets::{HabboAssets, valid_name};
@@ -27,7 +30,7 @@ pub struct Item {
 }
 
 #[derive(Serialize)]
-pub struct Selection {
+struct Selection {
     name: String,
     label: String,
     installed: bool,
@@ -38,6 +41,8 @@ pub struct Suggestions {
     items: Vec<Selection>,
     more: bool,
 }
+
+const PAGE_SIZE: usize = 100;
 
 enum Source {
     Feed,
@@ -63,7 +68,9 @@ impl Source {
             if name.len() > 70
                 || !valid_name(name)
                 || !seen.insert(name)
-                || (!name.to_lowercase().contains(&search) && !label.to_lowercase().contains(&search))
+                || (matches!(self, Self::Feed)
+                    && !name.to_lowercase().contains(&search)
+                    && !label.to_lowercase().contains(&search))
             {
                 continue;
             }
@@ -74,7 +81,7 @@ impl Source {
             });
         }
         Ok(Suggestions {
-            more: !items.is_empty(),
+            more: rows.len() >= PAGE_SIZE,
             items,
         })
     }
@@ -111,6 +118,7 @@ impl Hotel {
     pub async fn suggestions(&self, provider: &HabboAssets, page: u32, search: &str) -> Result<Suggestions> {
         let pool = self.pool()?;
         let page = page.to_string();
+        let per_page = PAGE_SIZE.to_string();
         let source = if search.is_empty() || provider.config().token.is_none() {
             Source::Feed
         } else {
@@ -121,18 +129,24 @@ impl Hotel {
                 provider
                     .get(
                         "feed",
-                        &[("category", "furniture"), ("per_page", "100"), ("page", &page)],
+                        &[("category", "furniture"), ("per_page", &per_page), ("page", &page)],
                     )
                     .await
             }
             Source::Archive => {
                 provider
-                    .get("furniture", &[("search", search), ("per_page", "100"), ("page", &page)])
+                    .get(
+                        "furniture",
+                        &[("search", search), ("per_page", &per_page), ("page", &page)],
+                    )
                     .await
             }
         }
         .map_err(HotelError::Content)?;
         let mut suggestions = source.parse(&data, search)?;
+        if suggestions.items.is_empty() {
+            return Ok(suggestions);
+        }
         let existing: Vec<String> =
             sqlx::query_scalar("SELECT item_name FROM furniture WHERE FIND_IN_SET(item_name,?)>0")
                 .bind(
@@ -160,63 +174,119 @@ impl Hotel {
         Ok(id.to_string())
     }
 
-    pub async fn upload(&self, provider: &HabboAssets, file: &UploadedFile, label: &str, wall: bool) -> Result<String> {
-        let _lock = self.imports.try_lock().map_err(|_| HotelError::Conflict)?;
-        let root = self.asset_root(provider)?;
-        let (name, extension) = file
-            .client_name()
-            .rsplit_once('.')
-            .filter(|(name, ext)| valid_name(name) && name.len() <= 70 && matches!(*ext, "hab" | "nitro"))
-            .ok_or_else(|| HotelError::Content("Choose a .hab or .nitro file with a valid class name.".into()))?;
-        let bytes = tokio::fs::read(file.path()).await?;
-        let bytes = if extension == "nitro" {
-            provider.convert(name, &bytes).await.map_err(HotelError::Content)?
-        } else {
-            bytes
-        };
-        let bundle = Bundle::new(name, bytes, None)?;
-        self.publish(root, vec![bundle], Some(label), wall).await
+    pub async fn upload(
+        &self,
+        provider: &HabboAssets,
+        file: &UploadedFile,
+        label: &str,
+        wall: bool,
+    ) -> Result<PreparedImport<'_>> {
+        self.prepare(provider, Some(label), wall, async {
+            let (name, extension) = file
+                .client_name()
+                .rsplit_once('.')
+                .filter(|(name, ext)| valid_name(name) && name.len() <= 70 && matches!(*ext, "hab" | "nitro"))
+                .ok_or_else(|| HotelError::Content("Choose a .hab or .nitro file with a valid class name.".into()))?;
+            let bytes = tokio::fs::read(file.path()).await?;
+            let bytes = if extension == "nitro" {
+                provider.convert(name, &bytes).await.map_err(HotelError::Content)?
+            } else {
+                bytes
+            };
+            let name = name.to_owned();
+            let bundle = blocking(move || Bundle::new(&name, bytes, None)).await?;
+            Ok(vec![bundle])
+        })
+        .await
     }
 
-    pub async fn sync(&self, provider: &HabboAssets, names: Vec<String>, wall: bool) -> Result<String> {
-        let _lock = self.imports.try_lock().map_err(|_| HotelError::Conflict)?;
-        let root = self.asset_root(provider)?;
-        let archive = provider.furniture_archive(&names).await.map_err(HotelError::Content)?;
-        let sources = tokio::task::spawn_blocking(move || assets::unpack(&names, archive))
-            .await
-            .map_err(|_| HotelError::Conflict)??;
-        let mut bundles = Vec::new();
-        for (name, nitro, icon) in sources {
-            let bytes = provider.convert(&name, &nitro).await.map_err(HotelError::Content)?;
-            bundles.push(Bundle::new(&name, bytes, icon)?);
-        }
-        self.publish(root, bundles, None, wall).await
+    pub async fn sync(&self, provider: &HabboAssets, names: Vec<String>, wall: bool) -> Result<PreparedImport<'_>> {
+        self.prepare(provider, None, wall, async {
+            let archive = provider.furniture_archive(&names).await.map_err(HotelError::Content)?;
+            let sources = blocking(move || assets::unpack(&names, archive)).await?;
+            let mut bundles = Vec::new();
+            for (name, nitro, icon) in sources {
+                let bytes = provider.convert(&name, &nitro).await.map_err(HotelError::Content)?;
+                bundles.push(blocking(move || Bundle::new(&name, bytes, icon)).await?);
+            }
+            Ok(bundles)
+        })
+        .await
     }
 
-    fn asset_root<'a>(&self, provider: &'a HabboAssets) -> Result<&'a Path> {
-        self.pool()?;
-        provider
+    async fn prepare(
+        &self,
+        provider: &HabboAssets,
+        label: Option<&str>,
+        wall: bool,
+        load: impl Future<Output = Result<Vec<Bundle>>>,
+    ) -> Result<PreparedImport<'_>> {
+        let guard = self
+            .imports
+            .try_lock()
+            .map_err(|_| HotelError::Content("Another furniture import is in progress. Try again later.".into()))?;
+        let pool = self.pool()?;
+        let root = provider
             .config()
             .hotel_files
             .as_deref()
             .map(Path::new)
             .filter(|path| path.is_absolute())
-            .ok_or_else(|| HotelError::Content("Set HOTEL_FILES_PATH before importing furniture.".into()))
-    }
+            .ok_or_else(|| HotelError::Content("Set HOTEL_FILES_PATH before importing furniture.".into()))?
+            .to_owned();
 
-    async fn publish(&self, root: &Path, bundles: Vec<Bundle>, label: Option<&str>, wall: bool) -> Result<String> {
-        let lock = std::fs::File::open(root)?;
-        lock.try_lock()
-            .map_err(|_| HotelError::Content("Hotel maintenance is in progress. Try again later.".into()))?;
-        let files = StagedFiles::prepare(root, &bundles)?;
-        let mut tx = self.pool()?.begin().await?;
-        let kind = if wall { "i" } else { "s" };
+        let (bundles, files, lock) = tokio::time::timeout(Duration::from_secs(75), async {
+            let bundles = load.await?;
+            blocking(move || {
+                let lock = File::open(&root)?;
+                lock.try_lock()
+                    .map_err(|_| HotelError::Content("Hotel maintenance is in progress. Try again later.".into()))?;
+                let files = StagedFiles::prepare(&root, &bundles)?;
+                Ok((bundles, files, lock))
+            })
+            .await
+        })
+        .await
+        .map_err(|_| HotelError::Content("The furniture import timed out. Try a smaller selection.".into()))??;
+
+        Ok(PreparedImport {
+            pool,
+            bundles,
+            files,
+            lock,
+            _guard: guard,
+            label: label.map(str::to_owned),
+            wall,
+        })
+    }
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| HotelError::Content("Could not process the furniture files.".into()))?
+}
+
+pub struct PreparedImport<'a> {
+    pool: &'a sqlx::MySqlPool,
+    bundles: Vec<Bundle>,
+    files: StagedFiles,
+    lock: File,
+    _guard: MutexGuard<'a, ()>,
+    label: Option<String>,
+    wall: bool,
+}
+
+impl PreparedImport<'_> {
+    pub async fn publish(self) -> Result<String> {
+        let mut tx = self.pool.begin().await?;
+        let kind = if self.wall { "i" } else { "s" };
         let mut sprite: i32 =
             sqlx::query_scalar("SELECT COALESCE(MAX(sprite_id),0) FROM furniture WHERE type=? FOR UPDATE")
                 .bind(kind)
                 .fetch_one(&mut *tx)
                 .await?;
-        for bundle in &bundles {
+        for bundle in &self.bundles {
             sprite = sprite.checked_add(1).ok_or(HotelError::Conflict)?;
             let existing = sqlx::query("SELECT id FROM furniture WHERE item_name=? LIMIT 1")
                 .bind(&bundle.name)
@@ -228,15 +298,20 @@ impl Hotel {
                     bundle.name
                 )));
             }
-            let title = label.unwrap_or(&bundle.name);
+            let title = self.label.as_deref().unwrap_or(&bundle.name);
             sqlx::query("INSERT INTO furniture (item_name,public_name,name,type,width,length,xdim,ydim,height,stack_height,sprite_id,has_furnidata,allow_recycle,allow_trade,allow_marketplace_sell,allow_gift,tradeable,recyclable)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,1,0,0,0,0,0,0)")
                 .bind(&bundle.name).bind(title.chars().take(56).collect::<String>()).bind(title).bind(kind)
                 .bind(bundle.x).bind(bundle.y).bind(bundle.x).bind(bundle.y).bind(bundle.z).bind(bundle.z).bind(sprite).execute(&mut *tx).await?;
         }
-        let published = files.publish()?;
+        let (published, _lock) = blocking(move || Ok((self.files.publish()?, self.lock))).await?;
         tx.commit().await?;
         published.keep();
-        Ok(bundles.into_iter().map(|item| item.name).collect::<Vec<_>>().join(","))
+        Ok(self
+            .bundles
+            .into_iter()
+            .map(|item| item.name)
+            .collect::<Vec<_>>()
+            .join(","))
     }
 }
