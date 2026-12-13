@@ -64,7 +64,7 @@ permissions! {
     ClothingView, "clothing.view", "Clothing", "See the clothing";
     ClothingManage, "clothing.manage", "Clothing", "Import clothing and change who can wear it";
     MaintenanceView, "maintenance.view", "Maintenance", "See updates and backups";
-    UpdatesManage, "updates.manage", "Maintenance", "Check, install and roll back updates";
+    UpdatesManage, "updates.manage", "Maintenance", "Check for and install updates";
     BackupsCreate, "backups.create", "Maintenance", "Create backups";
     BackupsRestore, "backups.restore", "Maintenance", "Restore the hotel database or assets";
 }

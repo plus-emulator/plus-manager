@@ -48,3 +48,16 @@ See the [HabboAssets API v2 reference](https://www.habboassets.com/api) for auth
 3. Copy the furniture ID shown beside the name. The sprite ID is a different number.
 4. In **Catalogue**, select a page and choose **Add offer**. Enter the furniture ID, quantity and price. Set **Available to buy** to **Yes** when ready. Save and check the offer. If an offer appears on several pages, editing its price affects all of them.
 5. Follow the saved message. If Manager could not reload the emulator, ask someone with `emulator.reload` to reload **Furniture** and **Catalog** from **Emulator**. Check **Audit log** and confirm the item appears in the game client.
+
+## Check a development installation
+
+Use MariaDB 11.8 with the [PlusEMU starter schema](https://github.com/plus-emulator/PlusEMU/blob/cfae8f8e2dc8a689ffaaf3163767a9ec389f1564/Database/FreshInstall.sql). Manager sets MariaDB session timeouts. Its SQLite migrations only prepare the panel database.
+
+To run the database checks locally, import the starter schema into a **disposable** database. The tests change settings, edit furniture and create offers. Never point them at a running hotel. Replace the sample connection details with those of your test database.
+
+```sh
+export TEST_HOTEL_DATABASE_URL='mysql://manager:REPLACE_ME@127.0.0.1:3306/hotel_test'
+cargo test --locked --test hotel -- --include-ignored
+```
+
+PlusEMU builds client furniture data from the database at `/api/gamedata/furnidata`. Make sure the client uses that endpoint. If an item is missing after an import, reload **Furniture** and then **Catalog**. Reconnect the client to load the updated data.

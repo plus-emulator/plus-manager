@@ -71,7 +71,7 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "clothing.view", "group": "Clothing", "label": "See the clothing", "grantable": false },
                 { "key": "clothing.manage", "group": "Clothing", "label": "Import clothing and change who can wear it", "grantable": false },
                 { "key": "maintenance.view", "group": "Maintenance", "label": "See updates and backups", "grantable": false },
-                { "key": "updates.manage", "group": "Maintenance", "label": "Check, install and roll back updates", "grantable": false },
+                { "key": "updates.manage", "group": "Maintenance", "label": "Check for and install updates", "grantable": false },
                 { "key": "backups.create", "group": "Maintenance", "label": "Create backups", "grantable": false },
                 { "key": "backups.restore", "group": "Maintenance", "label": "Restore the hotel database or assets", "grantable": false },
             ]),
