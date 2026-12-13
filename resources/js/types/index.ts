@@ -18,6 +18,8 @@ export type Permission =
     | 'firewall.manage'
     | 'assets.view'
     | 'assets.manage'
+    | 'clothing.view'
+    | 'clothing.manage'
     | 'themes.view'
     | 'themes.manage'
     | 'hotel.view'

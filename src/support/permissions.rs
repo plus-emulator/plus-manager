@@ -61,6 +61,8 @@ permissions! {
     FurnitureManage, "furniture.manage", "Furniture", "Edit furniture and import asset bundles";
     CatalogueView, "catalogue.view", "Catalogue", "See catalogue";
     CatalogueManage, "catalogue.manage", "Catalogue", "Edit pages, offers and prices";
+    ClothingView, "clothing.view", "Clothing", "See the clothing";
+    ClothingManage, "clothing.manage", "Clothing", "Import clothing and change who can wear it";
 }
 
 impl Permission {

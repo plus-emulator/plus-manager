@@ -68,6 +68,8 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "furniture.manage", "group": "Furniture", "label": "Edit furniture and import asset bundles", "grantable": false },
                 { "key": "catalogue.view", "group": "Catalogue", "label": "See catalogue", "grantable": false },
                 { "key": "catalogue.manage", "group": "Catalogue", "label": "Edit pages, offers and prices", "grantable": false },
+                { "key": "clothing.view", "group": "Clothing", "label": "See the clothing", "grantable": false },
+                { "key": "clothing.manage", "group": "Clothing", "label": "Import clothing and change who can wear it", "grantable": false },
             ]),
         );
 

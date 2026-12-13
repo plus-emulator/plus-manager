@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod clothing;
 mod config_file;
 pub mod firewall;
 pub mod habbo_assets;

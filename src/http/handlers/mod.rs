@@ -8,6 +8,8 @@ pub mod asset_files;
 pub mod assets;
 pub mod audit;
 pub mod client_plugins;
+pub mod clothing;
+pub mod clothing_sync;
 pub mod dashboard;
 pub mod emulator;
 pub mod emulator_power;
