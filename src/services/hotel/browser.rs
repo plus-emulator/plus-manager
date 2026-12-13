@@ -1,4 +1,6 @@
 mod edit;
+pub(super) mod rows;
+pub use rows::Action;
 mod select;
 
 use crate::config::hotel::HotelConfig;
@@ -43,6 +45,8 @@ pub struct Page {
     columns: Vec<Column>,
     rows: Vec<Vec<Option<String>>>,
     more: bool,
+    create_fields: Vec<rows::Field>,
+    deletable: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -55,6 +59,12 @@ struct Column {
     #[serde(skip)]
     integer: bool,
     #[serde(skip)]
+    insertable: bool,
+    #[serde(skip)]
+    extra: String,
+    #[serde(skip)]
+    data_type: String,
+    #[serde(skip)]
     max_chars: Option<i64>,
 }
 
@@ -62,6 +72,7 @@ struct Table {
     name: String,
     columns: Vec<Column>,
     full_key: bool,
+    row_actions: bool,
 }
 
 fn unavailable() -> HotelError {
@@ -161,6 +172,8 @@ impl Browser {
             rows.push(cells);
         }
         let keyed = table.full_key && table.keys().all(|key| projection.iter().any(|c| c.name == key.name));
+        let deletable = table.row_actions && projection.len() == table.columns.len();
+        let create_fields = table.create_fields();
         if !select.columns.is_empty() {
             table.columns.retain(|c| select.columns.contains(&c.name));
             table
@@ -175,6 +188,8 @@ impl Browser {
             columns: table.columns,
             rows,
             more,
+            create_fields,
+            deletable,
         })
     }
 }
@@ -195,6 +210,8 @@ impl Table {
         let mut columns = sqlx::query_as::<_, Column>(
             "SELECT c.COLUMN_NAME AS name, c.COLUMN_KEY='PRI' AS `primary`,
                 c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint') AS `integer`,
+                c.EXTRA AS extra, c.DATA_TYPE AS data_type,
+                FIND_IN_SET('insert', c.PRIVILEGES)>0 AS insertable,
                 FIND_IN_SET('select', c.PRIVILEGES)>0 AND c.IS_GENERATED='NEVER'
                   AND c.DATA_TYPE NOT IN ('blob','tinyblob','mediumblob','longblob','binary','varbinary','bit') AS readable,
                 FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.COLUMN_KEY IN ('','MUL') AND c.DATA_TYPE IN ('char','varchar','text')
@@ -208,6 +225,7 @@ impl Table {
         .bind(&name)
         .fetch_all(&mut *conn)
         .await?;
+        let column_count = columns.len();
         let key_count = columns.iter().filter(|c| c.primary).count();
         columns.retain_mut(|column| {
             let Some(field) = fields.clone().find(|f| f.trim_start_matches('+') == column.name) else {
@@ -220,6 +238,7 @@ impl Table {
             return Err(unavailable());
         }
         let full_key = key_count > 0 && columns.iter().filter(|c| c.primary).count() == key_count;
+        let row_actions = full_key && column_count == columns.len() && rows::allowed(conn, &name, &columns).await?;
         let safe = full_key
             && columns.iter().filter(|c| c.primary).all(|c| c.integer)
             && columns.iter().any(|column| column.editable)
@@ -237,6 +256,7 @@ impl Table {
             name,
             columns,
             full_key,
+            row_actions,
         })
     }
 

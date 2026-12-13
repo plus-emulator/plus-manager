@@ -17,6 +17,17 @@ pub async fn store(
     browser: Inject<Browser>,
     input: ValidRequest<QueryInput>,
 ) -> laravel::Result<Json<Value>> {
+    if !user
+        .permissions()
+        .await?
+        .contains(&crate::support::permissions::Permission::DatabaseQuery)
+        && !input
+            .sql
+            .strip_prefix("SELECT * FROM ")
+            .is_some_and(|name| !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+    {
+        laravel::abort!(403);
+    }
     let (result, error) = super::page_data(browser.query(&input.sql, input.page).await);
     if let Some(page) = &result {
         AuditLog::record(

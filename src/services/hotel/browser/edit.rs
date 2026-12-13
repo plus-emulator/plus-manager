@@ -13,7 +13,7 @@ pub struct Change<'a> {
 
 pub struct PendingEdit {
     pub target: String,
-    tx: sqlx::Transaction<'static, MySql>,
+    pub(super) tx: sqlx::Transaction<'static, MySql>,
 }
 
 impl PendingEdit {
@@ -33,14 +33,12 @@ impl Browser {
             value,
             confirmation,
         } = change;
+        super::rows::validate_edit(table, column, value)?;
         if confirmation != format!("{table}.{column}")
-            || value.trim().is_empty()
+            || !plain_text(value)
             || value == original
-            || value.contains(['<', '>'])
-            || value.trim() != value || value.chars().any(|c| {
-            c.is_control()
-                || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
-        }) || original.ends_with('…') || value.chars().count() > 512 || original.chars().count() > 512
+            || original.ends_with('…')
+            || original.chars().count() > 512
         {
             return Err(HotelError::Content(
                 "Confirm one changed, nonempty plain text value of up to 512 characters.".into(),
@@ -112,4 +110,15 @@ impl Browser {
             tx,
         })
     }
+}
+
+pub(super) fn plain_text(value: &str) -> bool {
+    !value.is_empty()
+        && value.trim() == value
+        && value.chars().count() <= 512
+        && !value.contains(['<', '>'])
+        && !value.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+        })
 }

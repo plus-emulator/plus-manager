@@ -1,0 +1,276 @@
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use serde::{Deserialize, Serialize};
+use sqlx::{MySqlConnection, Row};
+
+use super::{Browser, Column, HotelError, MySql, PendingEdit, QueryBuilder, Result, Table, unavailable};
+
+type Values = BTreeMap<String, Option<String>>;
+static RULES: LazyLock<BTreeMap<String, Vec<Field>>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../database/browser-rows.json")).expect("invalid row policy")
+});
+
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Auto,
+    Timestamp,
+    Number,
+    Flag,
+    Video,
+    Image,
+    Text,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub(super) struct Field {
+    name: String,
+    kind: Kind,
+    #[serde(default)]
+    max: u64,
+    #[serde(default)]
+    primary: bool,
+}
+
+impl Field {
+    fn supplied(&self) -> bool {
+        !matches!(self.kind, Kind::Auto | Kind::Timestamp)
+    }
+
+    fn matches(&self, column: &Column) -> bool {
+        if self.name != column.name || self.primary != column.primary || !column.readable {
+            return false;
+        }
+        let extra = if self.kind == Kind::Auto { "auto_increment" } else { "" };
+        column.extra == extra
+            && match self.kind {
+                Kind::Auto | Kind::Number | Kind::Flag => column.integer,
+                Kind::Timestamp => column.data_type == "timestamp",
+                _ => {
+                    matches!(column.data_type.as_str(), "varchar" | "text")
+                        && column.max_chars.is_some_and(|max| max >= self.max as i64)
+                }
+            }
+    }
+
+    fn validate(&self, value: &str) -> Result<()> {
+        let valid = match self.kind {
+            Kind::Number => value
+                .parse::<u64>()
+                .is_ok_and(|n| n.to_string() == value && n <= self.max && (n > 0 || self.name == "slot")),
+            Kind::Flag => matches!(value, "0" | "1"),
+            Kind::Video => {
+                value.len() == 11
+                    && value
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            }
+            Kind::Image => {
+                !value.is_empty()
+                    && value.len() <= self.max as usize
+                    && !value.starts_with('.')
+                    && !value.contains("..")
+                    && value
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+            }
+            Kind::Text => super::edit::plain_text(value) && value.chars().count() <= self.max as usize,
+            _ => false,
+        };
+        if !valid {
+            return Err(HotelError::Content(format!("Check the value for {}.", self.name)));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn validate_edit(table: &str, column: &str, value: &str) -> Result<()> {
+    if let Some(fields) = RULES.get(table) {
+        let field = fields.iter().find(|f| f.name == column).ok_or_else(unavailable)?;
+        field.validate(value)?;
+    }
+    Ok(())
+}
+
+pub(in crate::services::hotel) fn reviewed(name: &str) -> bool {
+    RULES.contains_key(name)
+}
+
+pub(super) async fn allowed(conn: &mut MySqlConnection, name: &str, columns: &[Column]) -> Result<bool> {
+    let Some(fields) = RULES.get(name) else {
+        return Ok(false);
+    };
+    if fields.len() != columns.len()
+        || !fields.iter().any(|f| f.primary)
+        || fields
+            .iter()
+            .any(|f| !columns.iter().any(|c| f.matches(c) && (!f.supplied() || c.insertable)))
+    {
+        return Ok(false);
+    }
+    let grant: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM information_schema.TABLE_PRIVILEGES
+         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND PRIVILEGE_TYPE='DELETE')",
+    )
+    .bind(name)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !grant {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM plus_manager_guard.row_tables WHERE db_name=DATABASE() AND table_name=?)",
+    )
+    .bind(name)
+    .fetch_one(conn)
+    .await?)
+}
+
+impl Table {
+    pub(super) fn create_fields(&self) -> Vec<Field> {
+        if !self.row_actions {
+            return Vec::new();
+        }
+        RULES[&self.name]
+            .iter()
+            .filter(|field| field.supplied())
+            .cloned()
+            .collect()
+    }
+}
+
+fn key_label(fields: &[Field], values: &Values) -> Result<String> {
+    let mut keys = Vec::new();
+    for field in fields.iter().filter(|field| field.primary) {
+        let id = values
+            .get(&field.name)
+            .and_then(Option::as_deref)
+            .ok_or_else(unavailable)?;
+        if !id.parse::<u64>().is_ok_and(|number| number.to_string() == id) {
+            return Err(unavailable());
+        }
+        keys.push(format!("{}={id}", field.name));
+    }
+    keys.sort();
+    Ok(keys.join(", "))
+}
+
+pub enum Action {
+    Create,
+    Delete,
+}
+
+impl Browser {
+    pub async fn prepare_row(&self, action: Action, name: &str, data: &str, confirmation: &str) -> Result<PendingEdit> {
+        let fields = RULES.get(name).ok_or_else(unavailable)?;
+        let values: Values = serde_json::from_str(data).map_err(|_| unavailable())?;
+        let mut tx = self.connection()?.begin().await?;
+        let table = Table::load(&mut tx, name).await?;
+        if !table.row_actions {
+            return Err(unavailable());
+        }
+        let target = match action {
+            Action::Create => {
+                if confirmation != format!("CREATE {name}") {
+                    return Err(unavailable());
+                }
+                let inserted = insert(&mut tx, &table, &values).await?;
+                format!("CREATE {name} {}", key_label(fields, &inserted)?)
+            }
+            Action::Delete => {
+                let target = format!("DELETE {name} {}", key_label(fields, &values)?);
+                if confirmation != target {
+                    return Err(unavailable());
+                }
+                delete(&mut tx, &table, &values).await?;
+                target
+            }
+        };
+        Ok(PendingEdit { target, tx })
+    }
+}
+
+async fn insert(conn: &mut MySqlConnection, table: &Table, values: &Values) -> Result<Values> {
+    let fields = table.create_fields();
+    if fields.len() != values.len() || fields.is_empty() {
+        return Err(unavailable());
+    }
+    let names = fields
+        .iter()
+        .map(|f| format!("`{}`", f.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut query = QueryBuilder::<MySql>::new(format!("INSERT INTO `{}` ({names}) VALUES (", table.name));
+    let mut params = query.separated(", ");
+    for field in &fields {
+        let value = values
+            .get(&field.name)
+            .and_then(Option::as_deref)
+            .ok_or_else(unavailable)?;
+        field.validate(value)?;
+        params.push_bind(value);
+    }
+    query.push(")");
+    let result = query.build().persistent(false).execute(&mut *conn).await?;
+    if result.rows_affected() != 1 {
+        return Err(HotelError::Conflict);
+    }
+    let mut verify = QueryBuilder::<MySql>::new("SELECT ");
+    let mut returned = verify.separated(", ");
+    for c in &table.columns {
+        returned.push(format!("CAST(`{}` AS CHAR CHARACTER SET utf8mb4)", c.name));
+    }
+    verify.push(format!(" FROM `{}` WHERE ", table.name));
+    let mut terms = verify.separated(" AND ");
+    for key in table.keys() {
+        terms.push(format!("`{}` = ", key.name));
+        if key.extra == "auto_increment" {
+            terms.push_bind_unseparated(result.last_insert_id());
+        } else {
+            terms.push_bind_unseparated(
+                values
+                    .get(&key.name)
+                    .and_then(Option::as_deref)
+                    .ok_or_else(unavailable)?,
+            );
+        }
+    }
+    let row = verify.build().persistent(false).fetch_one(conn).await?;
+    let mut stored = Values::new();
+    for (index, column) in table.columns.iter().enumerate() {
+        stored.insert(column.name.clone(), row.try_get(index)?);
+    }
+    if values.iter().any(|(key, value)| stored.get(key) != Some(value)) {
+        return Err(HotelError::Conflict);
+    }
+    Ok(stored)
+}
+
+async fn delete(conn: &mut MySqlConnection, table: &Table, values: &Values) -> Result<()> {
+    if values.len() != table.columns.len() || !table.full_key {
+        return Err(unavailable());
+    }
+    let mut query = QueryBuilder::<MySql>::new(format!("DELETE FROM `{}` WHERE ", table.name));
+    let mut terms = query.separated(" AND ");
+    for column in &table.columns {
+        let value = values.get(&column.name).ok_or_else(unavailable)?.as_deref();
+        if value.is_some_and(|s| s.chars().count() > 512 || s.ends_with('…')) {
+            return Err(unavailable());
+        }
+        if column.primary {
+            terms.push(format!("`{}` = ", column.name)).push_bind_unseparated(value);
+        }
+        terms
+            .push(format!(
+                "BINARY CAST(`{}` AS CHAR CHARACTER SET utf8mb4) <=> BINARY ",
+                column.name
+            ))
+            .push_bind_unseparated(value);
+    }
+    query.push(" LIMIT 1");
+    if query.build().persistent(false).execute(conn).await?.rows_affected() != 1 {
+        return Err(HotelError::Conflict);
+    }
+    Ok(())
+}

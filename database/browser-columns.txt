@@ -11,7 +11,7 @@ bots_pet_commands id
 bots_pet_responses pet_id
 bots_petdata id type race color energy experience nutrition respect createstamp have_saddle hairdye pethair anyone_ride allow_breeding
 bots_responses id bot_ai response_mode response_beverage
-bots_speech id bot_id
+bots_speech id bot_id +text
 cache expiration
 cache_locks expiration
 camera_accounts user_id last_publish_at
@@ -30,9 +30,9 @@ catalog_marketplace_offers offer_id item_id user_id asking_price total_price pub
 catalog_offer_limited offer_id stack sold
 catalog_offer_products offer_id position product_type furniture_id effect_id badge_code bot_preset_id pet_type habbicon_id amount
 catalog_offers id localization_key cost_credits cost_points points_type club_level bulk_purchase enabled preview_image
-catalog_page_images page_id slot image
+catalog_page_images page_id slot +image
 catalog_page_offers page_id offer_id position
-catalog_page_texts page_id slot
+catalog_page_texts page_id slot +text
 catalog_pages id parent_id +caption icon required_permission position layout catalog_mode visible enabled required_club_level
 catalog_pet_races raceid color1 color2 has1color has2color
 catalog_promotions id +title image position item_type offer_id product_code expires_at
@@ -198,7 +198,7 @@ users_reward_track_prizes user_id track_id prize_id claimed_at
 users_reward_track_tasks user_id track_id task_id progress_count
 users_reward_tracks user_id track_id points premium
 users_settings user_id home_room block_newfriends focus_preference chat_preference pets_muted bots_muted ignore_invites allow_gifts friend_bar_state disable_forced_effects allow_mimic home_room_ref wired_menu_button wired_inspect_button wired_play_test wired_whisper_disabled wired_show_all_notifications wired_ui_style chat_font_size chat_mode chat_bubble_width chat_scroll_speed friend_online_indicator
-website_ads id image created_at updated_at
+website_ads id +image created_at updated_at
 website_api_idempotency_keys id user_id operation expires_at created_at updated_at
 website_article_comments id article_id user_id created_at updated_at
 website_article_reactions id user_id article_id reaction active
@@ -223,7 +223,7 @@ website_permissions id permission min_rank description created_at updated_at
 website_rare_value_categories id name badge priority created_at updated_at
 website_rare_values id category_id item_id name credit_value currency_value currency_type furniture_icon created_at updated_at
 website_rule_categories id name badge created_at updated_at
-website_rules id category_id paragraph created_at updated_at
+website_rules id category_id +paragraph +rule created_at updated_at
 website_settings id key
 website_shop_categories id name slug icon sort_order is_active created_at updated_at
 website_shop_items id name image type is_active created_at updated_at

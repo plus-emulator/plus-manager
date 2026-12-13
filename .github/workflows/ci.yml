@@ -80,7 +80,9 @@ jobs:
                   admin -e "CREATE USER 'plus_browser'@'%' IDENTIFIED BY 'browser_ci_only'"
                   admin -NBe 'SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()' |
                     python3 scripts/browser-grants.py hotel --host % | admin
-                  cargo test --locked --test database --test database_keys -- --ignored --test-threads=1
+                  admin -NBe 'SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()' |
+                    python3 scripts/browser-grants.py hotel --host % --row-actions | admin
+                  cargo test --locked --test database --test database_keys --test database_rows -- --ignored --test-threads=1
 
     frontend:
         name: Frontend

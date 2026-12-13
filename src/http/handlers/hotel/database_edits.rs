@@ -48,14 +48,23 @@ pub async fn store(
             json!({"error":"Use the exact original value and remove extra spaces from the new value."}),
         ));
     }
-    let (pending, error) = super::page_data(browser.prepare_edit(change).await);
+    finish(&user, ip, AuditAction::DatabaseEdit, browser.prepare_edit(change).await).await
+}
+
+pub(super) async fn finish(
+    user: &User,
+    ip: std::net::IpAddr,
+    action: AuditAction,
+    result: crate::services::hotel::Result<crate::services::hotel::browser::PendingEdit>,
+) -> laravel::Result<Json<Value>> {
+    let (pending, error) = super::page_data(result);
     let Some(pending) = pending else {
-        AuditLog::record(&user, AuditAction::DatabaseDenied, None, ip).await?;
+        AuditLog::record(user, AuditAction::DatabaseDenied, None, ip).await?;
         return Ok(Json(json!({"error":error})));
     };
     let target = pending.target.clone();
-    AuditLog::record(&user, AuditAction::DatabasePending, Some(&target), ip).await?;
+    AuditLog::record(user, AuditAction::DatabasePending, Some(&target), ip).await?;
     pending.commit().await?;
-    AuditLog::record(&user, AuditAction::DatabaseEdit, Some(&target), ip).await?;
+    AuditLog::record(user, action, Some(&target), ip).await?;
     Ok(Json(json!({"error":null})))
 }

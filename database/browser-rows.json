@@ -1,0 +1,38 @@
+{
+    "bots_speech": [
+        { "name": "id", "kind": "auto", "primary": true },
+        { "name": "bot_id", "kind": "number", "max": 4294967295 },
+        { "name": "text", "kind": "text", "max": 200 }
+    ],
+    "catalog_page_images": [
+        { "name": "page_id", "kind": "number", "max": 2147483647, "primary": true },
+        { "name": "slot", "kind": "number", "max": 255, "primary": true },
+        { "name": "image", "kind": "image", "max": 255 }
+    ],
+    "catalog_page_texts": [
+        { "name": "page_id", "kind": "number", "max": 2147483647, "primary": true },
+        { "name": "slot", "kind": "number", "max": 255, "primary": true },
+        { "name": "text", "kind": "text", "max": 512 }
+    ],
+    "items_youtube": [
+        { "name": "id", "kind": "auto", "primary": true },
+        { "name": "youtube_id", "kind": "video", "max": 11 },
+        { "name": "title", "kind": "text", "max": 50 },
+        { "name": "description", "kind": "text", "max": 150 },
+        { "name": "enabled", "kind": "flag", "max": 1 }
+    ],
+    "website_ads": [
+        { "name": "id", "kind": "auto", "primary": true },
+        { "name": "image", "kind": "image", "max": 255 },
+        { "name": "created_at", "kind": "timestamp" },
+        { "name": "updated_at", "kind": "timestamp" }
+    ],
+    "website_rules": [
+        { "name": "id", "kind": "auto", "primary": true },
+        { "name": "category_id", "kind": "number", "max": 9007199254740991 },
+        { "name": "paragraph", "kind": "text", "max": 8 },
+        { "name": "rule", "kind": "text", "max": 512 },
+        { "name": "created_at", "kind": "timestamp" },
+        { "name": "updated_at", "kind": "timestamp" }
+    ]
+}

@@ -2,6 +2,7 @@ pub(crate) mod catalogue;
 pub(crate) mod database;
 pub(crate) mod database_edits;
 pub(crate) mod database_queries;
+pub(crate) mod database_rows;
 pub(crate) mod furniture;
 pub(crate) mod settings;
 

@@ -1,5 +1,6 @@
 use crate::models::{AuditAction, AuditLog, User};
 use crate::services::hotel::{Hotel, browser::Browser, database::supported};
+use crate::support::permissions::Permission;
 use laravel::http::{Next, Response, middleware};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -18,6 +19,21 @@ pub async fn show(hotel: Inject<Hotel>, browser: Inject<Browser>) -> Page {
     inertia::render("Database/Index", props! {database,problem})
 }
 
+#[middleware]
+pub async fn maintenance(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
+    let permissions = user.permissions().await?;
+    if !permissions.contains(&Permission::DatabaseView)
+        || !(permissions.contains(&Permission::DatabaseManage) || permissions.contains(&Permission::DatabaseAnalyze))
+    {
+        laravel::abort!(403);
+    }
+    Ok(next.run(request).await)
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     hotel: Inject<Hotel>,
@@ -31,6 +47,12 @@ pub async fn store(
         "check" => AuditAction::DatabaseCheck,
         _ => invalid!(operation=>"Choose a database operation."),
     };
+    let permission = if action == AuditAction::DatabaseAnalyze {
+        Permission::DatabaseAnalyze
+    } else {
+        Permission::DatabaseManage
+    };
+    super::super::authorize_write(user.id, permission).await?;
     let result = hotel
         .check(&input.table, action == AuditAction::DatabaseAnalyze)
         .await

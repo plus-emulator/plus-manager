@@ -197,6 +197,14 @@ fn hotel_routes(route: &mut Router) {
                         .post("/database/queries", hotel::database_queries::store)
                         .middleware(hotel::database::limit_requests(false));
                     route
+                        .post("/database/rows", hotel::database_rows::store)
+                        .middleware(require_permission(Permission::DatabaseCreate))
+                        .middleware(hotel::database::limit_requests(true));
+                    route
+                        .delete("/database/rows", hotel::database_rows::destroy)
+                        .middleware(require_permission(Permission::DatabaseDelete))
+                        .middleware(hotel::database::limit_requests(true));
+                    route
                         .post("/database/edits", hotel::database_edits::store)
                         .middleware(require_permission(Permission::DatabaseEdit))
                         .middleware(hotel::database::limit_requests(true));
@@ -204,7 +212,7 @@ fn hotel_routes(route: &mut Router) {
         });
     route
         .post("/database/checks", database::store)
-        .middleware(require_permission(Permission::DatabaseManage));
+        .middleware(hotel::database::maintenance);
     route
         .get("/catalogue", catalogue::index)
         .middleware(require_permission(Permission::CatalogueView));

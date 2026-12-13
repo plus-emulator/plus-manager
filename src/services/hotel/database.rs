@@ -21,6 +21,8 @@ struct Table {
     maintainable: bool,
     #[sqlx(default)]
     browsable: bool,
+    #[sqlx(default)]
+    row_actions: bool,
 }
 
 fn statement(table: &str, analyze: bool) -> Option<&'static str> {
@@ -59,6 +61,7 @@ impl Hotel {
         .fetch_all(pool)
         .await?;
         for table in &mut tables {
+            table.row_actions = browser.pool.is_some() && super::browser::rows::reviewed(&table.name);
             table.maintainable = supported(&table.name);
             table.browsable = table.engine == "InnoDB" && browser.supports(&table.name);
         }
