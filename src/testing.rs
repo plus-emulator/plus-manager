@@ -11,6 +11,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_envs([
             ("DB_CONNECTION", "sqlite"),
             ("HOTEL_DATABASE_URL", ""),
+            ("BROWSER_DATABASE_URL", ""),
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
             ("BCRYPT_ROUNDS", "4"),

@@ -506,6 +506,8 @@ fn all_keys() -> Vec<String> {
         "hotel.view",
         "hotel.manage",
         "database.view",
+        "database.browse",
+        "database.edit",
         "database.manage",
         "furniture.view",
         "furniture.manage",

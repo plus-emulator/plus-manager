@@ -56,6 +56,8 @@ permissions! {
     HotelView, "hotel.view", "Hotel settings", "See hotel settings";
     HotelManage, "hotel.manage", "Hotel settings", "Change hotel settings";
     DatabaseView, "database.view", "Database", "See database";
+    DatabaseBrowse, "database.browse", "Database", "Browse rows and run limited SELECT queries";
+    DatabaseEdit, "database.edit", "Database", "Change approved display fields with password confirmation";
     DatabaseManage, "database.manage", "Database", "Check tables and refresh database statistics";
     FurnitureView, "furniture.view", "Furniture", "See furniture";
     FurnitureManage, "furniture.manage", "Furniture", "Edit furniture and import asset bundles";
