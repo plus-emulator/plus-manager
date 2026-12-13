@@ -80,10 +80,12 @@ impl Source {
                 installed: false,
             });
         }
-        Ok(Suggestions {
-            more: rows.len() >= PAGE_SIZE,
-            items,
-        })
+        let meta = &data["meta"];
+        let more = match (meta["page"].as_u64(), meta["last_page"].as_u64()) {
+            (Some(page), Some(last_page)) => page < last_page,
+            _ => rows.len() >= PAGE_SIZE,
+        };
+        Ok(Suggestions { items, more })
     }
 }
 
@@ -111,8 +113,20 @@ pub fn names(input: &str) -> Option<Vec<String>> {
 
 impl Hotel {
     pub async fn furniture(&self, search: &str, offset: u32) -> Result<Vec<Item>> {
-        Ok(sqlx::query_as("SELECT id,item_name,COALESCE(NULLIF(name,''),public_name) AS name, COALESCE(description,'') AS description, CAST(type AS CHAR) AS kind, sprite_id,width,length,allow_trade,allow_gift FROM furniture WHERE type IN ('s','i') AND (item_name LIKE ? OR name LIKE ? OR id=?) ORDER BY id DESC LIMIT 41 OFFSET ?")
-            .bind(format!("%{search}%")).bind(format!("%{search}%")).bind(search.parse::<u32>().ok()).bind(offset).fetch_all(self.pool()?).await?)
+        Ok(sqlx::query_as(
+            "SELECT id, item_name, COALESCE(NULLIF(name, ''), public_name) AS name,
+                    COALESCE(description, '') AS description, CAST(type AS CHAR) AS kind,
+                    sprite_id, width, length, allow_trade, allow_gift
+             FROM furniture
+             WHERE type IN ('s', 'i') AND (item_name LIKE ? OR name LIKE ? OR id = ?)
+             ORDER BY id DESC LIMIT 41 OFFSET ?",
+        )
+        .bind(format!("%{search}%"))
+        .bind(format!("%{search}%"))
+        .bind(search.parse::<u32>().ok())
+        .bind(offset)
+        .fetch_all(self.pool()?)
+        .await?)
     }
 
     pub async fn suggestions(&self, provider: &HabboAssets, page: u32, search: &str) -> Result<Suggestions> {
@@ -166,8 +180,20 @@ impl Hotel {
     }
 
     pub async fn edit_item(&self, id: u32, edit: &Edit) -> Result<String> {
-        let result=sqlx::query("UPDATE furniture SET name=?,public_name=?,description=?,allow_trade=?,tradeable=?,allow_gift=? WHERE id=? AND type IN ('s','i')")
-            .bind(&edit.name).bind(&edit.name).bind(&edit.description).bind(edit.allow_trade).bind(edit.allow_trade).bind(edit.allow_gift).bind(id).execute(self.pool()?).await?;
+        let result = sqlx::query(
+            "UPDATE furniture
+             SET name = ?, public_name = ?, description = ?, allow_trade = ?, tradeable = ?, allow_gift = ?
+             WHERE id = ? AND type IN ('s', 'i')",
+        )
+        .bind(&edit.name)
+        .bind(&edit.name)
+        .bind(&edit.description)
+        .bind(edit.allow_trade)
+        .bind(edit.allow_trade)
+        .bind(edit.allow_gift)
+        .bind(id)
+        .execute(self.pool()?)
+        .await?;
         if result.rows_affected() != 1 {
             return Err(HotelError::Conflict);
         }
@@ -299,10 +325,26 @@ impl PreparedImport<'_> {
                 )));
             }
             let title = self.label.as_deref().unwrap_or(&bundle.name);
-            sqlx::query("INSERT INTO furniture (item_name,public_name,name,type,width,length,xdim,ydim,height,stack_height,sprite_id,has_furnidata,allow_recycle,allow_trade,allow_marketplace_sell,allow_gift,tradeable,recyclable)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,1,0,0,0,0,0,0)")
-                .bind(&bundle.name).bind(title.chars().take(56).collect::<String>()).bind(title).bind(kind)
-                .bind(bundle.x).bind(bundle.y).bind(bundle.x).bind(bundle.y).bind(bundle.z).bind(bundle.z).bind(sprite).execute(&mut *tx).await?;
+            sqlx::query(
+                "INSERT INTO furniture (
+                    item_name, public_name, name, type, width, length, xdim, ydim, height,
+                    stack_height, sprite_id, has_furnidata, allow_recycle, allow_trade,
+                    allow_marketplace_sell, allow_gift, tradeable, recyclable
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, 0, 0, 0)",
+            )
+            .bind(&bundle.name)
+            .bind(title.chars().take(56).collect::<String>())
+            .bind(title)
+            .bind(kind)
+            .bind(bundle.x)
+            .bind(bundle.y)
+            .bind(bundle.x)
+            .bind(bundle.y)
+            .bind(bundle.z)
+            .bind(bundle.z)
+            .bind(sprite)
+            .execute(&mut *tx)
+            .await?;
         }
         let (published, _lock) = blocking(move || Ok((self.files.publish()?, self.lock))).await?;
         tx.commit().await?;
