@@ -15,9 +15,41 @@ SELECT id, caption FROM catalog_pages WHERE caption LIKE 'Furni%' ORDER BY id LI
 
 Include the primary key in the result. Choose the pencil next to a value, review the row key and both values, type the table and column name, and enter your current Manager password. Five failed confirmations block further attempts for 15 minutes.
 
-Only fields marked with `+` in [the column list](../database/browser-columns.txt) can change. Edits require a complete numeric primary key, the original value and a matching database grant. Nulls, truncated values, occupied rooms and online users are protected. Tables with update triggers, automatic timestamp updates or cascading updates are read-only. The browser has no action to add, delete or bulk edit rows. Existing hotel editors and backup tools have their own permissions.
+Only fields marked with `+` in [the column list](../database/browser-columns.txt) can change. Edits require a complete numeric primary key, the original value and a matching database grant. Nulls, truncated values, occupied rooms and online users are protected. Tables with update triggers, automatic timestamp updates or cascading updates are read-only. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
 
 Manager checks the saved value before committing. A pending audit entry identifies the admin, field and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log leaves out passwords, query text and cell values. Keep backups for recovery. A running emulator may cache data until you reload it.
+
+## Create or delete a row
+
+Use **Row actions** to find supported tables. Open **Browse** and choose **Create row** or the delete button on one row. Review the values. Type the exact confirmation shown and enter your current Manager password.
+
+Deletion is permanent. The confirmation includes the table and every primary key value. Manager checks every column against the reviewed row inside the transaction. If a value changed, reload and review the row again. A partial result, a truncated value or a table with incoming foreign keys or triggers cannot be used for deletion. The SQL editor stays read-only even for admins with delete access.
+
+Only these tables have a [row policy](../database/browser-rows.json). Database grants and the schema must also match.
+
+- `bots_speech`
+- `catalog_page_images`
+- `catalog_page_texts`
+- `items_youtube`
+- `website_ads`
+- `website_rules`
+
+## Assign staff permissions
+
+Start with `database.view`. Add only the actions each person needs. Super admins have all permissions.
+
+| Permission | Action | Also requires |
+| --- | --- | --- |
+| `database.view` | List tables and sizes | None |
+| `database.browse` | Browse approved rows | View |
+| `database.query` | Use the read-only SQL editor | View and browse |
+| `database.create` | Add one approved row | View and browse |
+| `database.edit` | Edit one approved display value | View and browse |
+| `database.delete` | Permanently delete one approved row | View and browse |
+| `database.manage` | Check supported tables | View |
+| `database.analyze` | Refresh statistics | View |
+
+When upgrading from `v0.2.0`, assign `database.query` and `database.analyze` explicitly to staff who still need those actions. Existing staff roles receive no new permissions automatically.
 
 ## Set up the browser account
 
@@ -44,6 +76,25 @@ unset password
 ```
 
 4. Keep a single `BROWSER_DATABASE_URL` entry in the service's private `.env`. Match the host, port and database in `HOTEL_DATABASE_URL`. Restart Manager and open **Database**. The account receives table metadata access through `REFERENCES`, column grants and read access to a guard view. The view checks for side effects without granting Manager trigger administration.
-5. Give trusted staff `database.view` for the table list, add `database.browse` for queries, then add `database.edit` only for staff allowed to change values. `database.manage` still covers checks and statistics only.
+5. Assign the permissions above. Keep the browser account separate from the hotel editor account.
 
 For a read-only installation, remove the column-level `UPDATE` clauses before applying the grants. To disable the browser, remove its URL and restart Manager. Lock the dedicated account in MariaDB. Review and reconcile grants when the schema or the column list changes. New tables appear in the list but stay protected until reviewed.
+
+## Enable row creation and deletion
+
+For a new installation, finish the base setup first. On an existing `v0.2.0` installation, keep the same account and run only this additional step. Back up the hotel first. Run the following commands once as a database administrator who can see all triggers and foreign keys.
+
+```sh
+umask 077
+mariadb plus -NBe 'SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()' |
+  python3 scripts/browser-grants.py plus --row-actions > rows.sql
+less rows.sql
+```
+
+Check the output before applying it. This adds a guard view and grants the browser account permission to insert and delete rows on the listed tables. It also enables reading and editing the listed content fields. Remove the entire grant line for any table you want to exclude. Database grants cover the whole account, while Manager checks each admin's role.
+
+```sh
+mariadb < rows.sql
+```
+
+Open **Database** and choose **Row actions**. Check the available controls under **Browse**. To turn off creation and deletion for one table, revoke its added insert and delete privileges and remove the corresponding staff permissions as needed.

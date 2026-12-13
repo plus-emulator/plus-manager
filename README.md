@@ -5,7 +5,7 @@ Plus Manager is a web panel for PlusEMU hotels. Manage hotel settings, furniture
 ## Connect your hotel
 
 - [Set up HabboAssets and import furniture](docs/habboassets.md). Connect the hotel database, get a free API token for archive searches, and put an item on sale.
-- [Set up the database browser](docs/database.md). Browse hotel tables, run limited read-only queries and confirm individual text edits.
+- [Set up the database browser](docs/database.md). Browse hotel tables, run limited read-only queries and confirm individual edits, additions and deletions.
 - [Manage clothing](docs/clothing.md). Import libraries and choose who can wear each set.
 - [Set up updates, backups and recovery](docs/maintenance.md). These actions require the Linux installer helper. Maintenance is off by default.
 
