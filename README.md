@@ -1,6 +1,14 @@
 # Plus Manager
 
-Plus Manager controls hotel services, emulator plugins, themes, assets, nginx and firewall rules. It stores manager accounts, roles and the audit log in its own SQLite database.
+Plus Manager is a web panel for PlusEMU hotels. Manage hotel settings, furniture, catalogue offers, clothing, services, plugins, themes, assets, nginx and firewall rules. Manager stores admin accounts, roles and the audit log in its own SQLite database.
+
+## Connect your hotel
+
+- [Set up HabboAssets and import furniture](docs/habboassets.md). Connect the hotel database, get a free API token for archive searches, and put an item on sale.
+- [Manage clothing](docs/clothing.md). Import libraries and choose who can wear each set.
+- [Set up updates, backups and recovery](docs/maintenance.md). These actions require the Linux installer helper. Maintenance is off by default.
+
+After you connect the hotel database, open **Settings** to change one gameplay setting at a time. Open **Database** to check supported tables or refresh MariaDB statistics. Use **Roles** to grant staff only the pages and actions they need. Check **Audit log** for saved changes.
 
 ## First local run
 
