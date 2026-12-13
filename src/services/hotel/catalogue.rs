@@ -57,6 +57,10 @@ pub struct Pricing {
     pub page_id: Option<i32>,
 }
 
+fn missing_page() -> HotelError {
+    HotelError::Content("Choose an existing catalogue page. Refresh the list and try again.".into())
+}
+
 impl Hotel {
     pub async fn catalogue(&self, selected: Option<i32>, offset: u32) -> Result<Catalogue> {
         let pool = self.pool()?;
@@ -82,8 +86,9 @@ impl Hotel {
         if let Some(id) = details.parent_id {
             sqlx::query("SELECT id FROM catalog_pages WHERE id=? AND catalog_mode='NORMAL'")
                 .bind(id)
-                .fetch_one(pool)
-                .await?;
+                .fetch_optional(pool)
+                .await?
+                .ok_or_else(missing_page)?;
         }
         let result = sqlx::query("INSERT INTO catalog_pages (caption,parent_id,position,visible) VALUES (?,?,?,?)")
             .bind(&details.caption)
@@ -114,8 +119,9 @@ impl Hotel {
         let mut tx = self.pool()?.begin().await?;
         sqlx::query("SELECT id FROM catalog_pages WHERE id=? AND catalog_mode='NORMAL' FOR UPDATE")
             .bind(page)
-            .fetch_one(&mut *tx)
-            .await?;
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(missing_page)?;
         let key: String = sqlx::query_scalar("SELECT item_name FROM furniture WHERE id=? AND type IN ('s','i')")
             .bind(furniture)
             .fetch_optional(&mut *tx)

@@ -43,7 +43,12 @@ impl Files {
             return Err(UNAVAILABLE.into());
         }
         let lock = File::open(root).map_err(|_| UNAVAILABLE)?;
-        if write { lock.lock() } else { lock.lock_shared() }.map_err(|_| UNAVAILABLE)?;
+        if write { lock.try_lock() } else { lock.try_lock_shared() }.map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => {
+                "Hotel files are in use. Try again after the current change or maintenance finishes."
+            }
+            std::fs::TryLockError::Error(_) => UNAVAILABLE,
+        })?;
         let paths = [
             gamedata.join("FigureData.json"),
             gamedata.join("FigureMap.json"),

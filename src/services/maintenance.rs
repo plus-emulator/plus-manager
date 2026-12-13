@@ -99,6 +99,16 @@ pub struct Status {
     last: Option<Job>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("Turn on maintenance in the panel settings first.")]
+    Disabled,
+    #[error("Another job is running. Wait for it to finish.")]
+    Busy,
+    #[error("Could not confirm the job started. Refresh maintenance before trying again.")]
+    Unconfirmed,
+}
+
 pub struct Maintenance {
     pub enabled: bool,
 }
@@ -134,9 +144,9 @@ impl Maintenance {
         Some(status)
     }
 
-    pub async fn start(&self, action: Action, target: Option<&str>) -> Result<(), &'static str> {
+    pub async fn start(&self, action: Action, target: Option<&str>) -> Result<(), StartError> {
         if !self.enabled {
-            return Err("Turn on maintenance in the panel settings first.");
+            return Err(StartError::Disabled);
         }
         let verb = match action {
             Action::Check => "check",
@@ -151,8 +161,8 @@ impl Maintenance {
         command.extend(target);
         match Process::new(command).timeout(10.seconds()).run().await {
             Ok(output) if output.successful() => Ok(()),
-            Ok(output) if output.exit_code() == Some(75) => Err("Another job is running. Wait for it to finish."),
-            _ => Err("Could not confirm the job started. Refresh maintenance before trying again."),
+            Ok(output) if output.exit_code() == Some(75) => Err(StartError::Busy),
+            _ => Err(StartError::Unconfirmed),
         }
     }
 }

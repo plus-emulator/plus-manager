@@ -4,7 +4,7 @@ use crate::services::hotel::{
     Hotel,
     furniture::{Edit, names},
 };
-use crate::services::rcon::Rcon;
+use crate::services::rcon::{Rcon, Reload};
 use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -65,7 +65,7 @@ pub async fn store(
         input.request(),
         AuditAction::FurnitureCreate,
         result,
-        Some((&rcon, "items")),
+        Some((&rcon, &[Reload::ITEMS, Reload::CATALOG])),
     )
     .await
 }
@@ -83,7 +83,7 @@ pub async fn update(
         input.request(),
         AuditAction::FurnitureUpdate,
         result,
-        Some((&rcon, "items")),
+        Some((&rcon, &[Reload::ITEMS, Reload::CATALOG])),
     )
     .await
 }
@@ -113,7 +113,7 @@ pub mod imports {
             input.request(),
             AuditAction::FurnitureImport,
             result,
-            Some((&rcon, "items")),
+            Some((&rcon, &[Reload::ITEMS, Reload::CATALOG])),
         )
         .await
     }

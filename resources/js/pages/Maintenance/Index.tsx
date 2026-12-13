@@ -153,7 +153,7 @@ function JobStatus({ job }: { job: Job }) {
     );
 }
 
-function JobProgress() {
+function StatusPoll() {
     usePoll(3_000, { only: ['maintenance'] });
     return null;
 }
@@ -183,7 +183,6 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                     {error}
                 </p>
             )}
-            {running && <JobProgress />}
             {last && <JobStatus job={last} />}
             <section className="grid gap-4 rounded-xl border bg-card p-4 shadow-xs">
                 <div className="grid gap-1">
@@ -192,7 +191,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                         Updates can restart the hotel and replace custom game data. Manager saves a backup first.
                     </p>
                     <p className="text-sm text-muted-foreground">
-                        {rollback ? 'Latest rollback point · ' + backupTime(rollback) : 'No rollback point yet.'}
+                        {rollback ? 'Latest rollback point · ' + backupTime(rollback) : 'Rollback is unavailable.'}
                     </p>
                 </div>
                 {can('updates.manage') && (
@@ -279,6 +278,12 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
 }
 
 export default function Index({ configured, maintenance }: Props) {
+    const [lastJob, setLastJob] = useState(maintenance?.last);
+    if (maintenance && maintenance.last !== lastJob) {
+        setLastJob(maintenance.last);
+    }
+    const retry = configured && (!maintenance || maintenance.last?.state === 'running');
+
     return (
         <>
             <PageHeader
@@ -292,6 +297,7 @@ export default function Index({ configured, maintenance }: Props) {
                     )
                 }
             />
+            {retry && <StatusPoll />}
             {maintenance ? (
                 <Controls maintenance={maintenance} />
             ) : (
@@ -299,9 +305,15 @@ export default function Index({ configured, maintenance }: Props) {
                     <h2 className="font-medium">{configured ? 'Maintenance unavailable' : 'Connect the installer'}</h2>
                     <p className="max-w-prose text-muted-foreground">
                         {configured
-                            ? 'Manager could not read the backup list. Check the maintenance helper and its permissions on the server.'
+                            ? 'Manager will retry automatically. If this continues, check the maintenance helper and its permissions.'
                             : 'To use updates and backups, install the Linux maintenance helper and turn on MAINTENANCE_ENABLED in the panel settings.'}
                     </p>
+                    {configured && lastJob && (
+                        <>
+                            <p className="mt-3 text-sm">Last known status</p>
+                            <JobStatus job={lastJob} />
+                        </>
+                    )}
                 </div>
             )}
         </>

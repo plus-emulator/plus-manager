@@ -1,6 +1,6 @@
 use crate::models::{AuditAction, User};
 use crate::services::hotel::{Hotel, settings::limit};
-use crate::services::rcon::Rcon;
+use crate::services::rcon::{Rcon, Reload};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
@@ -11,8 +11,8 @@ pub struct Change {
     #[validate(required, max_length(100))]
     key: String,
     value: u32,
-    #[validate(required, max_length(10))]
-    previous: String,
+    #[validate(max_length(10))]
+    previous: Option<String>,
 }
 
 pub async fn index(hotel: Inject<Hotel>) -> Page {
@@ -33,7 +33,7 @@ pub async fn update(
         invalid!(value=>"This value is outside the allowed range.");
     }
     let result = hotel
-        .save_setting(&input.key, input.value, &input.previous)
+        .save_setting(&input.key, input.value, input.previous.as_deref().unwrap_or_default())
         .await
         .map(|_| input.key.clone());
     super::finish(
@@ -41,7 +41,7 @@ pub async fn update(
         input.request(),
         AuditAction::HotelUpdate,
         result,
-        Some((&rcon, "server_settings")),
+        Some((&rcon, &[Reload::SETTINGS])),
     )
     .await
 }

@@ -3,7 +3,7 @@ use crate::services::hotel::{
     Hotel,
     catalogue::{PageDetails, Pricing},
 };
-use crate::services::rcon::Rcon;
+use crate::services::rcon::{Rcon, Reload};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
@@ -36,7 +36,7 @@ pub mod pages {
             input.request(),
             AuditAction::PageCreate,
             result,
-            Some((&rcon, "catalog")),
+            Some((&rcon, &[Reload::CATALOG])),
         )
         .await
     }
@@ -54,7 +54,7 @@ pub mod pages {
             input.request(),
             AuditAction::PageUpdate,
             result,
-            Some((&rcon, "catalog")),
+            Some((&rcon, &[Reload::CATALOG])),
         )
         .await
     }
@@ -80,7 +80,7 @@ pub mod offers {
             input.request(),
             AuditAction::OfferCreate,
             result,
-            Some((&rcon, "catalog")),
+            Some((&rcon, &[Reload::CATALOG])),
         )
         .await
     }
@@ -98,7 +98,7 @@ pub mod offers {
             input.request(),
             AuditAction::OfferUpdate,
             result,
-            Some((&rcon, "catalog")),
+            Some((&rcon, &[Reload::CATALOG])),
         )
         .await
     }

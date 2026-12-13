@@ -23,7 +23,7 @@ pub fn routes(route: &mut Router) {
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", sessions::destroy);
 
-        hotel::routes(route);
+        hotel_routes(route);
         route.get("/", dashboard::show);
         route.get("/account", account::edit);
         route.put("/account/password", account_passwords::update);
@@ -174,4 +174,43 @@ pub fn routes(route: &mut Router) {
     });
 
     route.fallback(async || laravel::abort(404));
+}
+
+fn hotel_routes(route: &mut Router) {
+    use hotel::{catalogue, database, furniture, settings};
+    route
+        .get("/hotel", settings::index)
+        .middleware(require_permission(Permission::HotelView));
+    route
+        .put("/hotel", settings::update)
+        .middleware(require_permission(Permission::HotelManage));
+    route
+        .get("/database", database::show)
+        .middleware(require_permission(Permission::DatabaseView));
+    route
+        .post("/database/checks", database::store)
+        .middleware(require_permission(Permission::DatabaseManage));
+    route
+        .get("/catalogue", catalogue::index)
+        .middleware(require_permission(Permission::CatalogueView));
+    route
+        .middleware(require_permission(Permission::CatalogueManage))
+        .group(|route| {
+            route.post("/catalogue/pages", catalogue::pages::store);
+            route.put("/catalogue/pages/{id}", catalogue::pages::update);
+            route.post("/catalogue/offers", catalogue::offers::store);
+            route.put("/catalogue/offers/{id}", catalogue::offers::update);
+        });
+    route
+        .get("/furniture", furniture::index)
+        .middleware(require_permission(Permission::FurnitureView));
+    route
+        .middleware(require_permission(Permission::FurnitureManage))
+        .group(|route| {
+            route
+                .post("/furniture", furniture::store)
+                .middleware(laravel::http::middleware::LimitUploads::megabytes(17));
+            route.put("/furniture/{id}", furniture::update);
+            route.post("/furniture/imports", furniture::imports::store);
+        });
 }

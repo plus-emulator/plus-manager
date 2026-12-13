@@ -31,6 +31,7 @@ const actions: Record<string, string> = {
     'roles.create': 'Added a role',
     'roles.update': 'Changed a role',
     'roles.delete': 'Deleted a role',
+    'maintenance.unconfirmed': 'Could not confirm maintenance started',
     'maintenance.check': 'Requested an update check',
     'maintenance.update': 'Requested a hotel update',
     'maintenance.rollback': 'Requested an update rollback',
