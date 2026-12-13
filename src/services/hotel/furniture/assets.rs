@@ -151,3 +151,95 @@ impl Drop for Published {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use zip::write::SimpleFileOptions;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+    fn archive(icon: &[u8]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in [
+            ("chair.nitro", b"chair".as_slice()),
+            ("icons/chair_icon.png", icon),
+            ("table.nitro", b"table"),
+        ] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn unpacks_requested_bundles_in_order_with_optional_icons() {
+        let items = unpack(&["table".into(), "chair".into()], archive(PNG)).unwrap();
+        assert_eq!(
+            items,
+            vec![
+                ("table".into(), b"table".to_vec(), None),
+                ("chair".into(), b"chair".to_vec(), Some(PNG.to_vec())),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_missing_bundles_and_invalid_icons() {
+        assert!(unpack(&["chair".into(), "sofa".into()], archive(PNG)).is_err());
+        assert!(unpack(&["chair".into()], archive(b"invalid")).is_err());
+    }
+
+    fn stage(root: &Path) -> StagedFiles {
+        fs::create_dir_all(root.join("assets/furniture")).unwrap();
+        fs::create_dir_all(root.join("c_images/hof_furni/icons")).unwrap();
+        let chair = Bundle {
+            name: "chair".into(),
+            x: 1,
+            y: 1,
+            z: 0.0,
+            bytes: b"bundle".to_vec(),
+            icon: Some(PNG.to_vec()),
+        };
+        StagedFiles::prepare(root, &[chair]).unwrap()
+    }
+
+    #[test]
+    fn failed_publish_rolls_back_earlier_files_and_preserves_existing_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = stage(dir.path());
+        let icon = dir.path().join("c_images/hof_furni/icons/chair_icon.png");
+        fs::write(&icon, b"existing").unwrap();
+        assert!(files.publish().is_err());
+        assert_eq!(fs::read(icon).unwrap(), b"existing");
+        assert!(!dir.path().join("assets/furniture/chair.hab").exists());
+    }
+
+    #[test]
+    fn uncommitted_publish_removes_only_its_own_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let published = stage(dir.path()).publish().unwrap();
+        let bundle = dir.path().join("assets/furniture/chair.hab");
+        assert_eq!(fs::read(&bundle).unwrap(), b"bundle");
+        fs::remove_file(&bundle).unwrap();
+        fs::write(&bundle, b"replacement").unwrap();
+        drop(published);
+        assert_eq!(fs::read(bundle).unwrap(), b"replacement");
+        assert!(!dir.path().join("c_images/hof_furni/icons/chair_icon.png").exists());
+    }
+
+    #[test]
+    fn committed_publish_keeps_both_files() {
+        let dir = tempfile::tempdir().unwrap();
+        stage(dir.path()).publish().unwrap().keep();
+        assert_eq!(
+            fs::read(dir.path().join("assets/furniture/chair.hab")).unwrap(),
+            b"bundle"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("c_images/hof_furni/icons/chair_icon.png")).unwrap(),
+            PNG
+        );
+    }
+}
