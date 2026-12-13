@@ -29,7 +29,11 @@ export type Permission =
     | 'furniture.view'
     | 'furniture.manage'
     | 'catalogue.view'
-    | 'catalogue.manage';
+    | 'catalogue.manage'
+    | 'maintenance.view'
+    | 'updates.manage'
+    | 'backups.create'
+    | 'backups.restore';
 
 export type AuthUser = { id: number; name: string; username: string; is_super_admin: boolean };
 

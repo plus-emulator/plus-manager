@@ -19,6 +19,7 @@ pub mod firewall_rules;
 pub mod firewall_switch;
 pub mod hotel;
 mod inputs;
+pub mod maintenance;
 pub mod plugins;
 pub mod roles;
 pub mod server;

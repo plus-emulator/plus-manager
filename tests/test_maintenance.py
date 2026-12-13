@@ -1,0 +1,118 @@
+import os
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import maintenance as jobs
+
+
+STAMP = "20261212-041234-123456789"
+
+
+class MaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.hotel = self.root / "hotel"
+        self.backups = self.root / "backups"
+        self.nightly = self.backups / "nightly"
+        self.nightly.mkdir(parents=True, mode=0o700)
+        self.backups.chmod(0o700)
+        self.archive = self.root / "assets.zip"
+        for name, value in {
+            "HOTEL": self.hotel,
+            "BACKUPS": self.backups,
+            "LOCK": self.root / "installer.lock",
+            "OWNER": os.getuid(),
+        }.items():
+            override = patch.object(jobs, name, value, create=True)
+            override.start()
+            self.addCleanup(override.stop)
+        self.command = patch.object(jobs, "command", create=True)
+        self.calls = self.command.start()
+        self.addCleanup(self.command.stop)
+
+    def test_bad_arguments_are_refused_before_any_system_call(self):
+        for action, target in [
+            ("--help", None), ("restore", "../x"), ("assets", ""),
+            ("update", STAMP), ("backup", "--help"), ("rollback", "latest"),
+            ("restore", "20261212-041234-123456789\n"),
+        ]:
+            with self.assertRaises(ValueError):
+                jobs.validate(action, target)
+        self.calls.assert_not_called()
+
+    def test_only_complete_backups_and_the_newest_snapshot_are_listed(self):
+        for name in [STAMP, STAMP + ".partial", "20261211-041234-123456789"]:
+            folder = self.nightly / name
+            folder.mkdir(mode=0o700)
+            if name.startswith("20261212"):
+                (folder / "database.sql.gz").write_bytes(b"dump")
+        (self.nightly / "20261210-041234-123456789").symlink_to(self.nightly / STAMP)
+        snapshot = self.backups / STAMP
+        snapshot.mkdir(mode=0o700)
+        (snapshot / "files.tar.gz").write_bytes(b"files")
+        (snapshot / "database.sql.gz").write_bytes(b"dump")
+        self.assertEqual(jobs.inventory(), {
+            "backups": [{"id": STAMP, "bytes": 4, "assets": False}],
+            "rollback": STAMP,
+        })
+
+    def test_asset_backup_and_recovery_only_cover_installed_game_data(self):
+        paths = ["hotel-files/assets/figure/hat.hab", "hotel-files/assets/furniture/chair.hab",
+                 "hotel-files/gamedata/FigureMap.json", "hotel-files/gamedata/FigureData.json",
+                 "hotel-files/gamedata/FurnitureData.json", "emulator/Config/figuredata.xml"]
+        for path in paths + ["emulator/Config/config.json", "hotel-files/assets/figure/ignore.php"]:
+            file = self.hotel / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"original")
+        jobs.save_assets(self.archive)
+        with zipfile.ZipFile(self.archive) as saved:
+            self.assertCountEqual(saved.namelist(), paths)
+        for path in paths:
+            (self.hotel / path).write_bytes(b"changed")
+        jobs.restore_assets(self.archive)
+        for path in paths:
+            self.assertEqual((self.hotel / path).read_bytes(), b"original")
+
+    def test_restore_refuses_unlisted_paths_and_symlinked_directories(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.hotel / "emulator").mkdir(parents=True)
+        (self.hotel / "emulator/Config").symlink_to(outside)
+        for name in ["emulator/Config/figuredata.xml", "../outside/file", "emulator/Config/config.json"]:
+            with zipfile.ZipFile(self.archive, "w") as archive:
+                archive.writestr(name, b"unsafe")
+            with self.assertRaises((ValueError, OSError)):
+                jobs.restore_assets(self.archive)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_stale_rollback_and_missing_backups_do_not_run_the_installer(self):
+        for action in ["rollback", "restore", "assets"]:
+            with self.assertRaises(ValueError):
+                jobs.run_job(action, STAMP)
+        self.calls.assert_not_called()
+
+    def test_check_reports_available_updates_without_exposing_process_output(self):
+        self.calls.return_value = b"secret\n  Install the update with: sudo plusemu-update\n"
+        self.assertEqual(jobs.run_job("check", None), "available")
+        self.assertEqual(self.calls.call_args.args[0], ["/usr/local/sbin/plusemu-update", "--check"])
+        self.calls.return_value = b"Everything is up to date.\n"
+        self.assertEqual(jobs.run_job("check", None), "current")
+
+    def test_updates_and_rollback_abort_when_a_safety_backup_fails(self):
+        snapshot = self.backups / STAMP
+        snapshot.mkdir(mode=0o700)
+        (snapshot / "files.tar.gz").write_bytes(b"files")
+        (snapshot / "database.sql.gz").write_bytes(b"dump")
+        self.calls.side_effect = subprocess.CalledProcessError(1, ["backup"])
+        for action, target in [("update", None), ("rollback", STAMP)]:
+            with self.assertRaises(subprocess.CalledProcessError):
+                jobs.run_job(action, target)
+            self.calls.assert_called_once()
+            self.assertEqual(self.calls.call_args.args[0], ["/usr/local/sbin/plusemu-backup"])
+            self.calls.reset_mock()
