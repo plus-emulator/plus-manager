@@ -20,6 +20,18 @@ fn restore(id: &str) -> String {
     format!("/backups/{id}/restores")
 }
 
+fn status() -> String {
+    format!("{HELPER} status")
+}
+
+fn starts() -> String {
+    format!("{HELPER} start *")
+}
+
+fn ready() -> String {
+    json!({"backups":[], "last":null, "r2":true, "recover":true, "bucket":"hotel"}).to_string()
+}
+
 #[laravel::test]
 async fn restoring_needs_a_login_and_the_restore_permission(app: Application) -> laravel::Result<()> {
     app.swap(Maintenance::new(true));
@@ -38,7 +50,7 @@ async fn restoring_needs_a_login_and_the_restore_permission(app: Application) ->
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_r2)]
 async fn starts_the_selected_restore_and_audits_it(app: Application) -> laravel::Result<()> {
     app.swap(Maintenance::new(true));
     let owner = User::factory().super_admin().create().await?;
@@ -51,7 +63,7 @@ async fn starts_the_selected_restore_and_audits_it(app: Application) -> laravel:
         (database.as_str(), "database"),
         (files.as_str(), "assets"),
     ] {
-        let processes = process::fake();
+        let processes = process::fake().with(&status(), ready());
         app.post(restore(id))
             .acting_as(&owner)
             .from("/backups")
@@ -124,7 +136,7 @@ async fn only_installer_archives_can_be_restored(app: Application) -> laravel::R
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_r2)]
 async fn a_restore_cannot_start_while_maintenance_is_off_or_busy(app: Application) -> laravel::Result<()> {
     let owner = User::factory().super_admin().create().await?;
     let send = || {
@@ -143,7 +155,9 @@ async fn a_restore_cannot_start_while_maintenance_is_off_or_busy(app: Applicatio
     processes.assert_nothing_ran();
 
     app.swap(Maintenance::new(true));
-    let _processes = process::fake().with("*", process::result().exit_code(75));
+    let _processes = process::fake()
+        .with(&status(), ready())
+        .with(&starts(), process::result().exit_code(75));
     send()
         .await
         .assert_redirect_to("/backups")
@@ -156,11 +170,13 @@ async fn a_restore_cannot_start_while_maintenance_is_off_or_busy(app: Applicatio
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_r2)]
 async fn an_unconfirmed_restore_is_audited_without_exposing_output(app: Application) -> laravel::Result<()> {
     app.swap(Maintenance::new(true));
     let owner = User::factory().super_admin().create().await?;
-    let _processes = process::fake().with("*", process::result().exit_code(1).error_output("secret"));
+    let _processes = process::fake()
+        .with(&status(), ready())
+        .with(&starts(), process::result().exit_code(1).error_output("secret"));
     app.post(restore(FULL))
         .acting_as(&owner)
         .from("/backups")
@@ -180,9 +196,55 @@ async fn an_unconfirmed_restore_is_audited_without_exposing_output(app: Applicat
 }
 
 #[laravel::test(app = with_r2)]
+async fn a_restore_needs_a_helper_that_reads_the_listed_bucket(app: Application) -> laravel::Result<()> {
+    app.swap(Maintenance::new(true));
+    let owner = User::factory().super_admin().create().await?;
+    for helper in [
+        json!({"backups":[], "last":null, "r2":true, "recover":true, "bucket":"other"}),
+        json!({"backups":[], "last":null, "r2":true, "recover":true}),
+        json!({"backups":[], "last":null, "r2":true, "recover":false, "bucket":"hotel"}),
+        json!({"backups":[], "last":null, "actions":["backup"], "r2":true}),
+    ] {
+        let processes = process::fake().with(&status(), helper.to_string());
+        app.post(restore(FULL))
+            .acting_as(&owner)
+            .from("/backups")
+            .form([("parts", "database"), ("confirmation", "RESTORE")])
+            .await
+            .assert_redirect_to("/backups")
+            .assert_session_where("error", |message: String| message.contains("cannot restore"))
+            .assert_session_missing("status");
+        processes.assert_not_ran(&starts());
+    }
+    app.assert_database_missing("audit_logs", json!({"action":"backups.restore"}))
+        .await;
+    app.assert_database_missing("audit_logs", json!({"action":"maintenance.unconfirmed"}))
+        .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_restore_needs_an_r2_bucket_in_the_panel(app: Application) -> laravel::Result<()> {
+    app.swap(Maintenance::new(true));
+    let owner = User::factory().super_admin().create().await?;
+    let processes = process::fake().with(&status(), ready());
+    app.post(restore(FULL))
+        .acting_as(&owner)
+        .from("/backups")
+        .form([("parts", "database"), ("confirmation", "RESTORE")])
+        .await
+        .assert_redirect_to("/backups")
+        .assert_session_where("error", |message: String| message.contains("cannot restore"))
+        .assert_session_missing("status");
+    processes.assert_nothing_ran();
+    app.assert_database_missing("audit_logs", json!({"action":"backups.restore"}))
+        .await;
+    Ok(())
+}
+
+#[laravel::test(app = with_r2)]
 async fn the_page_offers_restores_only_when_the_helper_supports_them(app: Application) -> laravel::Result<()> {
     let viewer = admin_with(&[Permission::MaintenanceView]).await?;
-    let status = format!("{HELPER} status");
     for (helper, offered) in [
         (
             json!({"backups":[], "last":null, "r2":true, "recover":true, "bucket":"hotel"}),
@@ -203,7 +265,7 @@ async fn the_page_offers_restores_only_when_the_helper_supports_them(app: Applic
         ),
     ] {
         app.swap(Maintenance::new(true));
-        let _processes = process::fake().with(&status, helper.to_string());
+        let _processes = process::fake().with(&status(), helper.to_string());
         app.get("/backups")
             .acting_as(&viewer)
             .await
