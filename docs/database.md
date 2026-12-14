@@ -1,6 +1,10 @@
 # Browse the hotel database
 
-Open **Database** and choose **Browse** next to a table. **SQL query** accepts a single read-only query on one table. This example finds catalogue pages whose names start with Furni.
+Open **Database** and choose **Browse** next to a table. Use **Data** to browse rows and **Structure** to search the columns in the result. Structure shows the MariaDB type, primary key, nullability, access, choices and limits. Manager reads the schema again when you load rows and when you save. A new column stays hidden until its access has been reviewed.
+
+If you have query access, choose a filter column, comparison and value. Select a sort column and direction, then choose **Apply**. Use **Reset** to clear the filter and sorting. Choose **Edit SQL** for more conditions.
+
+**SQL query** accepts a single read-only query on one table. This example finds catalogue pages whose names start with Furni.
 
 ```sql
 SELECT id, caption FROM catalog_pages WHERE caption LIKE 'Furni%' ORDER BY id LIMIT 20
@@ -15,13 +19,13 @@ SELECT id, caption FROM catalog_pages WHERE caption LIKE 'Furni%' ORDER BY id LI
 
 1. Choose **Browse** for all approved columns, or include the full primary key in your query.
 2. Choose **Edit row**. A pencil opens the same form at that field. Use **Find a field** on wide tables. Changing the search keeps your edits.
-3. Edit the values. Use the undo arrow to reset one field.
+3. Edit the values. Choose from the listed options for an enum. Check the character count or number range as you type. Use the undo arrow to reset one field. You can use **Set NULL** on eligible optional text fields. This clears the stored value. Typing `NULL` saves four letters.
 4. Choose **Review changes**. Check the row key and each before and after value. Choose **Back** to make corrections.
 5. Enter your current Manager password once and choose **Save row**. Five failed password confirmations block further attempts for 15 minutes.
 
 Manager saves the changed fields together. If a changed field no longer matches the original value or any new value fails validation, Manager saves none of the changes. Reload the row before retrying a conflict. Fields you left alone keep their latest values.
 
-Only fields marked with `+` in [the column list](../database/browser-columns.txt) can change. Edits require a complete numeric primary key, the original value and a matching database grant. Nulls, truncated values, occupied rooms and online users are protected. Wait until a player is offline and the room is empty before editing related records, including balances, items and bots. Tables with update triggers, automatic timestamp updates or cascading updates on mutable keys are read-only. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
+Only fields marked with `+` in [the column list](../database/browser-columns.txt) can change. Edits require a complete numeric primary key, the original value and a matching database grant. Manager restricts changes to or from `NULL` even when MariaDB permits it. Check **Structure** for each field. Truncated values, occupied rooms and online users are protected. Wait until a player is offline and the room is empty before editing related records, including balances, items and bots. Tables with update triggers, automatic timestamp updates or cascading updates on mutable keys are read-only. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
 
 Manager checks all saved values before committing. A pending audit entry identifies the admin, fields and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log records the previous and new values for integer edits. It leaves out passwords, query text and text values. Keep backups for recovery. A running emulator may cache data until you reload it.
 
@@ -120,4 +124,4 @@ less edits.sql
 
 Check each column and the target account. Run `mariadb < edits.sql` as a database administrator after review. This adds update grants and keeps existing permissions. It does not enable row creation or deletion.
 
-The editor needs the complete numeric primary key. Use **Browse** to include all available fields. The editor skips keys, generated values, nulls and truncated values. It cannot change a primary key, so cascading references to that key do not block unrelated edits.
+The editor needs the complete numeric primary key. Use **Browse** to include all available fields. The editor skips keys, generated values, protected nulls and truncated values. It cannot change a primary key, so cascading references to that key do not block unrelated edits.

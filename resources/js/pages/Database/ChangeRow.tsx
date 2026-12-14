@@ -1,59 +1,28 @@
 import { useState } from 'react';
 
-import { NativeSelect } from '@/components/native-select';
-import { Input } from '@/components/ui/input';
-
 import { ChangeDialog, type ChangeHandlers } from './ChangeDialog';
+import { Field, fieldError, type FieldSchema } from './Field';
 
 export type CreateField = {
     name: string;
     kind: 'text' | 'number' | 'image' | 'video' | 'flag';
     max: number;
+    schema: FieldSchema;
 };
 
 export type RowAction =
     | { kind: 'create'; fields: CreateField[] }
     | { kind: 'delete'; keys: Record<string, string>; values: Record<string, string | null> };
 
-function fieldRule({ name, kind, max }: CreateField, value: string) {
-    const length = Array.from(value).length;
-    switch (kind) {
-        case 'flag':
-            return { valid: value === '0' || value === '1', hint: '' };
-        case 'number': {
-            const min = name === 'slot' ? 0 : 1;
-            return {
-                valid: /^(0|[1-9][0-9]*)$/.test(value) && Number(value) >= min && Number(value) <= max,
-                hint: 'Use a whole number from ' + min + ' to ' + max + ' with no leading zeros.',
-            };
-        }
-        case 'image':
-            return {
-                valid: length <= max && /^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(value) && !value.includes('..'),
-                hint:
-                    'Use a file name up to ' +
-                    max +
-                    ' characters. Use A-Z, a-z, 0-9, _ or -. A single dot is allowed after the first character.',
-            };
-        case 'video':
-            return { valid: /^[a-zA-Z0-9_-]{11}$/.test(value), hint: 'Use the 11-character YouTube video ID.' };
-        case 'text':
-            return {
-                valid: length > 0 && length <= max && value.trim() === value && !/[<>]/.test(value),
-                hint: 'Use up to ' + max + ' characters with no angle brackets or extra spaces at either end.',
-            };
-    }
-}
-
 type Props = ChangeHandlers & { table: string; action: RowAction };
 
 export function ChangeRow({ table, action, ...handlers }: Props) {
-    const [draft, setDraft] = useState<Record<string, string>>({});
+    const [draft, setDraft] = useState<Record<string, string | null>>({});
     const fields =
         action.kind === 'create'
             ? action.fields.map((field) => {
                   const value = draft[field.name] ?? '';
-                  return { ...field, value, ...fieldRule(field, value) };
+                  return { ...field, value, valid: !fieldError(field.schema, value) };
               })
             : [];
     const values =
@@ -88,51 +57,19 @@ export function ChangeRow({ table, action, ...handlers }: Props) {
                     </>
                 )
             }
-            editor={fields.map(({ name, kind, value, valid, hint }) => (
-                <div key={name} className="grid gap-1.5">
-                    <label className="font-medium" htmlFor={'row-' + name}>
-                        {name}
-                    </label>
-                    {kind === 'flag' ? (
-                        <NativeSelect
-                            id={'row-' + name}
-                            className="max-sm:h-11"
-                            required
+            editor={
+                <div className="min-h-0 divide-y overflow-y-auto overscroll-contain rounded-lg border">
+                    {fields.map(({ name, value, schema }) => (
+                        <Field
+                            key={name}
+                            name={name}
+                            schema={schema}
                             value={value}
-                            onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
-                        >
-                            <option value="" disabled>
-                                Choose a value
-                            </option>
-                            <option value="1">1 - Yes</option>
-                            <option value="0">0 - No</option>
-                        </NativeSelect>
-                    ) : (
-                        <>
-                            <Input
-                                id={'row-' + name}
-                                aria-describedby={'hint-' + name}
-                                required
-                                inputMode={kind === 'number' ? 'numeric' : 'text'}
-                                autoComplete="off"
-                                autoCapitalize="off"
-                                spellCheck={false}
-                                value={value}
-                                aria-invalid={!!value && !valid}
-                                onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
-                            />
-                            <span
-                                id={'hint-' + name}
-                                className={
-                                    value && !valid ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'
-                                }
-                            >
-                                {hint}
-                            </span>
-                        </>
-                    )}
+                            onChange={(next) => setDraft({ ...draft, [name]: next })}
+                        />
+                    ))}
                 </div>
-            ))}
+            }
         >
             <dl className="grid gap-3 rounded-lg bg-muted p-3">
                 {Object.entries(values).map(([name, value]) => (

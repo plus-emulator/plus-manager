@@ -15,6 +15,8 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 
+import type { FieldControl } from './Field';
+
 export type ChangeHandlers = {
     onClose: () => void;
     onSaved: () => void;
@@ -27,7 +29,7 @@ type Props = ChangeHandlers & {
     description: ReactNode;
     payload: Record<string, string>;
     editor?: ReactNode;
-    initialField?: RefObject<HTMLInputElement | null>;
+    initialField?: RefObject<FieldControl | null>;
     valid: boolean;
     children: ReactNode;
 };
@@ -61,7 +63,7 @@ export function ChangeDialog({
         const field = !review && initialField?.current;
         if (field) {
             field.focus();
-            field.select();
+            if ('select' in field) field.select();
         } else {
             heading.current?.focus();
         }
@@ -108,7 +110,9 @@ export function ChangeDialog({
         >
             <DialogContent
                 initialFocus={() => initialField?.current ?? heading.current}
-                className={editing ? 'grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-2xl' : 'sm:max-w-md'}
+                className={
+                    removing ? 'sm:max-w-md' : 'grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-2xl'
+                }
                 showCloseButton={!form.processing}
             >
                 <DialogHeader>

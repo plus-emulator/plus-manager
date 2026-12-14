@@ -1,3 +1,4 @@
+import { Tabs } from '@base-ui/react/tabs';
 import { useForm, useHttp } from '@inertiajs/react';
 import {
     ArrowLeftIcon,
@@ -8,9 +9,10 @@ import {
     PencilIcon,
     PlayIcon,
     PlusIcon,
+    RefreshCwIcon,
     Trash2Icon,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Notice } from '@/components/hotel-editor';
@@ -24,8 +26,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useCan } from '@/hooks/use-can';
 import { formatBytes } from '@/lib/format';
 
+import { BrowseTools } from './BrowseTools';
 import { ChangeRow, type CreateField, type RowAction } from './ChangeRow';
 import { EditRow, type EditAction, type EditableField } from './EditRow';
+import { Structure, type Column } from './Structure';
 
 type TableInfo = {
     name: string;
@@ -40,7 +44,7 @@ type Database = { version: string; name: string; tables: TableInfo[]; browser_en
 type Query = { sql: string; page: number };
 type Result = {
     table: string;
-    columns: { name: string; editable: boolean; primary: boolean; integer: boolean }[];
+    columns: Column[];
     rows: (string | null)[][];
     more: boolean;
     create_fields: CreateField[];
@@ -49,9 +53,12 @@ type Result = {
 type Response = { result: Result; error: null } | { result: null; error: string };
 
 export default function Index({ database, problem }: { database: Database | null; problem: string | null }) {
+    const tableScroll = useRef(0);
     const [search, setSearch] = useState('');
     const [rowActionsOnly, setRowActionsOnly] = useState(false);
     const [view, setView] = useState<'tables' | 'editor' | 'results'>('tables');
+    const [manual, setManual] = useState(false);
+    const [draft, setDraft] = useState('');
     const query = useHttp<Query, Response>({ sql: '', page: 1 });
     const can = useCan();
     const browse = can('database.browse') && database?.browser_enabled;
@@ -68,24 +75,40 @@ export default function Index({ database, problem }: { database: Database | null
     const browsing = browse && view !== 'tables';
     const result = view === 'results' ? query.response?.result : null;
 
-    function showEditor(sql: string, page = 1) {
+    function backToTables() {
+        setView('tables');
+        requestAnimationFrame(() => window.scrollTo(0, tableScroll.current));
+    }
+
+    function editBrowseSql() {
+        if (draft && draft !== query.data.sql && !window.confirm('Replace your SQL draft with this query?')) return;
+        showEditor(query.data.sql);
+    }
+
+    function showEditor(sql: string) {
+        if (view === 'tables') tableScroll.current = window.scrollY;
         setView('editor');
-        query.setData({ sql, page });
+        setManual(true);
+        setDraft(sql);
         query.clearErrors();
     }
 
-    async function run(sql: string, page = 1, refresh = false) {
+    async function run(sql: string, page = 1) {
         if (query.processing) return;
-        if (!refresh) {
-            showEditor(sql, page);
+        if (view === 'tables') {
+            setView('editor');
+            setManual(false);
+            tableScroll.current = window.scrollY;
             window.scrollTo(0, 0);
         }
+        query.setData({ sql, page });
+        query.clearErrors();
         try {
             const response = await query.post('/database/queries');
             if (response?.result) setView('results');
-            else if (response !== undefined) {
+            else {
                 setView('editor');
-                query.setError('sql', response?.error ?? 'Could not load the rows.');
+                if (response !== undefined) query.setError('sql', response?.error ?? 'Could not load the rows.');
             }
         } catch {
             setView('editor');
@@ -100,7 +123,7 @@ export default function Index({ database, problem }: { database: Database | null
                 description={
                     !browsing
                         ? 'Inspect the hotel database. Table row counts are estimates.'
-                        : allowQuery
+                        : manual && allowQuery
                           ? 'Run a read-only SELECT on one table. Sensitive columns are hidden.'
                           : 'Browse approved columns. Up to 50 rows per page.'
                 }
@@ -112,14 +135,14 @@ export default function Index({ database, problem }: { database: Database | null
                             variant="outline"
                             className="max-sm:h-11"
                             disabled={query.processing}
-                            onClick={() => setView('tables')}
+                            onClick={backToTables}
                         >
                             <ArrowLeftIcon />
                             Back to tables
                         </Button>
                     ) : (
                         allowQuery && (
-                            <Button className="max-sm:h-11" onClick={() => showEditor('')}>
+                            <Button className="max-sm:h-11" onClick={() => showEditor(draft)}>
                                 <CodeIcon />
                                 SQL query
                             </Button>
@@ -131,7 +154,7 @@ export default function Index({ database, problem }: { database: Database | null
                 <Notice>{problem}</Notice>
             ) : browsing ? (
                 <div className="grid grid-cols-1 gap-4">
-                    {allowQuery ? (
+                    {manual && allowQuery ? (
                         <section className="grid gap-3 rounded-xl border bg-card p-4 text-sm shadow-xs">
                             <label htmlFor="sql" className="font-medium">
                                 SQL query
@@ -144,7 +167,7 @@ export default function Index({ database, problem }: { database: Database | null
                                 spellCheck={false}
                                 readOnly={query.processing}
                                 placeholder="SELECT * FROM furniture ORDER BY id DESC LIMIT 10"
-                                value={query.data.sql}
+                                value={draft}
                                 onChange={(event) => showEditor(event.target.value)}
                                 className="min-h-20 w-full resize-y max-sm:text-base rounded-lg border border-input bg-muted/40 p-3 font-mono outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                             />
@@ -154,8 +177,8 @@ export default function Index({ database, problem }: { database: Database | null
                                 </p>
                                 <Button
                                     className="max-sm:h-11"
-                                    disabled={query.processing || !query.data.sql.trim()}
-                                    onClick={() => run(query.data.sql)}
+                                    disabled={query.processing || !draft.trim()}
+                                    onClick={() => run(draft)}
                                 >
                                     <PlayIcon />
                                     <PendingLabel pending={query.processing} idle="Run query" busy="Running..." />
@@ -163,7 +186,7 @@ export default function Index({ database, problem }: { database: Database | null
                             </div>
                         </section>
                     ) : (
-                        query.processing && <Notice>Loading rows...</Notice>
+                        !result && query.processing && <Notice>Loading rows...</Notice>
                     )}
                     {query.hasErrors && <Alert variant="destructive">{Object.values(query.errors).join(' ')}</Alert>}
                     {result && (
@@ -171,10 +194,15 @@ export default function Index({ database, problem }: { database: Database | null
                             refreshing={query.processing}
                             result={result}
                             page={query.data.page}
+                            browse={
+                                !manual && allowQuery
+                                    ? { sql: query.data.sql, onApply: run, onSql: editBrowseSql }
+                                    : undefined
+                            }
                             onPage={(page) => run(query.data.sql, page)}
                             onSaved={(message, page) => {
                                 toast.success(message);
-                                void run(query.data.sql, page, page === query.data.page);
+                                void run(query.data.sql, page);
                             }}
                             onFailure={(message) => {
                                 setView('editor');
@@ -281,6 +309,7 @@ function rowKeys(columns: Result['columns'], row: Result['rows'][number]) {
 }
 
 type ResultsProps = {
+    browse?: { sql: string; onApply: (sql: string) => void; onSql: () => void };
     refreshing: boolean;
     result: Result;
     page: number;
@@ -289,7 +318,7 @@ type ResultsProps = {
     onFailure: (message: string) => void;
 };
 
-function Results({ refreshing, result, page, onPage, onSaved, onFailure }: ResultsProps) {
+function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure }: ResultsProps) {
     const [action, setAction] = useState<RowAction | EditAction | null>(null);
     const can = useCan();
     const allowCreate = can('database.create') && result.create_fields.length > 0;
@@ -299,10 +328,10 @@ function Results({ refreshing, result, page, onPage, onSaved, onFailure }: Resul
         const keys = canEdit || allowDelete ? rowKeys(result.columns, row) : null;
         const cells = new Map<number, EditableField>();
         if (canEdit && keys) {
-            result.columns.forEach(({ name, editable, integer }, index) => {
+            result.columns.forEach(({ name, editable, primary, schema }, index) => {
                 const original = row[index];
-                if (editable && isComplete(original)) {
-                    cells.set(index, { column: name, original, integer });
+                if (editable && !primary && (original === null ? schema.allow_null : isComplete(original))) {
+                    cells.set(index, { column: name, original, schema });
                 }
             });
         }
@@ -329,18 +358,27 @@ function Results({ refreshing, result, page, onPage, onSaved, onFailure }: Resul
                     <h2 className="font-semibold wrap-anywhere">{result.table}</h2>
                     <p role="status" className="text-xs text-muted-foreground tabular-nums">
                         {result.rows.length === 1 ? '1 row' : result.rows.length + ' rows'}
-                        {allowEdit && ' · Choose Edit row to change several fields at once.'}
-                        {!allowEdit && !allowCreate && !allowDelete && ' · Read only'}
+                        {' · '}
+                        {result.columns.length === 1 ? '1 column' : result.columns.length + ' columns'}
+                        {!allowCreate &&
+                            !allowDelete &&
+                            !(canEdit && result.columns.some(({ editable }) => editable)) &&
+                            ' · Read only'}
                     </p>
                     {!allowEdit && rows.length > 0 && (
                         <p className="max-w-prose text-sm text-muted-foreground">
                             {canEdit
-                                ? 'Editing needs the full primary key and a complete, unprotected value. Choose Back to tables, then Browse to include all available columns.'
+                                ? 'Editing needs the full primary key and a complete, editable value. Check Structure for column access.'
                                 : 'Your account does not have permission to edit values.'}
                         </p>
                     )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
+                    {browse && (
+                        <Button variant="outline" className="max-sm:h-11" onClick={browse.onSql}>
+                            <CodeIcon /> Edit SQL
+                        </Button>
+                    )}
                     {allowCreate && (
                         <Button
                             className="max-sm:h-11"
@@ -350,6 +388,15 @@ function Results({ refreshing, result, page, onPage, onSaved, onFailure }: Resul
                         </Button>
                     )}
                     <nav aria-label="Query results" className="flex items-center gap-3">
+                        <Button
+                            size="icon"
+                            className="max-sm:size-11"
+                            variant="outline"
+                            aria-label="Refresh rows"
+                            onClick={() => onPage(page)}
+                        >
+                            <RefreshCwIcon className={refreshing ? 'animate-spin' : undefined} />
+                        </Button>
                         <Button
                             size="icon"
                             className="max-sm:size-11"
@@ -365,7 +412,7 @@ function Results({ refreshing, result, page, onPage, onSaved, onFailure }: Resul
                             size="icon"
                             className="max-sm:size-11"
                             variant="outline"
-                            disabled={!result.more}
+                            disabled={!result.more || page >= 10000}
                             aria-label="Next page"
                             onClick={() => onPage(page + 1)}
                         >
@@ -374,108 +421,140 @@ function Results({ refreshing, result, page, onPage, onSaved, onFailure }: Resul
                     </nav>
                 </div>
             </div>
-            <div className="overflow-hidden rounded-b-xl [&>[data-slot=table-container]]:max-h-[55dvh]">
-                <Table aria-label={result.table}>
-                    <TableHeader className="sticky top-0 z-10 bg-muted">
-                        <TableRow>
-                            {(allowEdit || allowDelete) && (
-                                <TableHead className="bg-muted sm:sticky sm:left-0" scope="col">
-                                    Actions
-                                </TableHead>
-                            )}
-                            {result.columns.map((column) => (
-                                <TableHead key={column.name} scope="col">
-                                    {column.primary && (
-                                        <KeyRoundIcon className="mr-1 inline size-3" aria-label="Primary key" />
-                                    )}
-                                    {column.name}
-                                </TableHead>
-                            ))}
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        {rows.map(({ row, keys, cells, edit }, index) => {
-                            const complete =
-                                allowDelete && keys && row.every((value) => value === null || isComplete(value));
-                            return (
-                                <TableRow key={index}>
+            <Tabs.Root defaultValue="data">
+                <Tabs.List
+                    aria-label="Result view"
+                    className="flex gap-5 border-b px-4 font-medium text-muted-foreground *:min-h-11 *:border-b-2 *:border-transparent *:px-1 *:hover:text-foreground *:data-active:border-primary *:data-active:text-primary"
+                >
+                    <Tabs.Tab value="data">Data</Tabs.Tab>
+                    <Tabs.Tab value="structure">Structure</Tabs.Tab>
+                </Tabs.List>
+                <Tabs.Panel value="structure" keepMounted>
+                    <Structure columns={result.columns} canEdit={canEdit} />
+                </Tabs.Panel>
+                <Tabs.Panel value="data" keepMounted>
+                    {browse && (
+                        <BrowseTools
+                            table={result.table}
+                            columns={result.columns}
+                            sql={browse.sql}
+                            onApply={browse.onApply}
+                        />
+                    )}
+                    <div className="overflow-hidden rounded-b-xl [&>[data-slot=table-container]]:max-h-[55dvh]">
+                        <Table aria-label={result.table}>
+                            <TableHeader className="sticky top-0 z-10 bg-muted">
+                                <TableRow>
                                     {(allowEdit || allowDelete) && (
-                                        <TableCell className="w-px bg-card sm:sticky sm:left-0">
-                                            <div className="flex items-center gap-2">
-                                                {cells.size > 0 && (
-                                                    <Button
-                                                        variant="outline"
-                                                        aria-label={'Edit row ' + (index + 1)}
-                                                        className="max-sm:h-11"
-                                                        onClick={() => edit()}
-                                                    >
-                                                        Edit row
-                                                    </Button>
-                                                )}
-                                                {complete && (
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon-sm"
-                                                        className="text-destructive max-sm:size-11"
-                                                        aria-label={'Delete row ' + (index + 1)}
-                                                        onClick={() =>
-                                                            setAction({
-                                                                kind: 'delete',
-                                                                keys,
-                                                                values: Object.fromEntries(
-                                                                    result.columns.map(({ name }, i) => [name, row[i]]),
-                                                                ),
-                                                            })
-                                                        }
-                                                    >
-                                                        <Trash2Icon />
-                                                    </Button>
-                                                )}
-                                                {!complete && !cells.size && (
-                                                    <span className="text-xs text-muted-foreground">
-                                                        Incomplete row
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </TableCell>
+                                        <TableHead className="bg-muted sm:sticky sm:left-0" scope="col">
+                                            Actions
+                                        </TableHead>
                                     )}
-                                    {result.columns.map(({ name }, i) => {
-                                        const value = row[i];
-                                        const cell = cells.get(i);
-                                        return (
-                                            <TableCell key={name}>
-                                                <div className="flex items-center gap-2">
-                                                    <span className="w-max max-w-72 font-mono text-xs whitespace-pre-wrap wrap-anywhere">
-                                                        {value === null || value === '' ? (
-                                                            <em className="text-muted-foreground">
-                                                                {value === null ? 'NULL' : 'Empty'}
-                                                            </em>
-                                                        ) : (
-                                                            value
-                                                        )}
-                                                    </span>
-                                                    {cell && (
-                                                        <Button
-                                                            size="icon-sm"
-                                                            variant="ghost"
-                                                            className="text-muted-foreground max-sm:size-11"
-                                                            aria-label={'Edit ' + name + ' in row ' + (index + 1)}
-                                                            onClick={() => edit(name)}
-                                                        >
-                                                            <PencilIcon />
-                                                        </Button>
-                                                    )}
-                                                </div>
-                                            </TableCell>
-                                        );
-                                    })}
+                                    {result.columns.map((column) => (
+                                        <TableHead key={column.name} scope="col">
+                                            {column.primary && (
+                                                <KeyRoundIcon
+                                                    className="mr-1 inline size-3 text-primary"
+                                                    aria-label="Primary key"
+                                                />
+                                            )}
+                                            {column.name}
+                                        </TableHead>
+                                    ))}
                                 </TableRow>
-                            );
-                        })}
-                    </TableBody>
-                </Table>
-            </div>
-            {!result.rows.length && <p className="p-4 text-muted-foreground">No matching rows.</p>}
+                            </TableHeader>
+                            <TableBody>
+                                {rows.map(({ row, keys, cells, edit }, index) => {
+                                    const complete =
+                                        allowDelete &&
+                                        keys &&
+                                        row.every((value) => value === null || isComplete(value));
+                                    return (
+                                        <TableRow key={index}>
+                                            {(allowEdit || allowDelete) && (
+                                                <TableCell className="w-px bg-card sm:sticky sm:left-0">
+                                                    <div className="flex items-center gap-2">
+                                                        {cells.size > 0 && (
+                                                            <Button
+                                                                variant="outline"
+                                                                aria-label={'Edit row ' + (index + 1)}
+                                                                className="max-sm:h-11"
+                                                                onClick={() => edit()}
+                                                            >
+                                                                Edit row
+                                                            </Button>
+                                                        )}
+                                                        {complete && (
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="icon-sm"
+                                                                className="text-destructive max-sm:size-11"
+                                                                aria-label={'Delete row ' + (index + 1)}
+                                                                onClick={() =>
+                                                                    setAction({
+                                                                        kind: 'delete',
+                                                                        keys,
+                                                                        values: Object.fromEntries(
+                                                                            result.columns.map(({ name }, i) => [
+                                                                                name,
+                                                                                row[i],
+                                                                            ]),
+                                                                        ),
+                                                                    })
+                                                                }
+                                                            >
+                                                                <Trash2Icon />
+                                                            </Button>
+                                                        )}
+                                                        {!complete && !cells.size && (
+                                                            <span className="text-xs text-muted-foreground">
+                                                                Incomplete row
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </TableCell>
+                                            )}
+                                            {result.columns.map(({ name }, i) => {
+                                                const value = row[i];
+                                                const cell = cells.get(i);
+                                                return (
+                                                    <TableCell key={name}>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="w-max max-w-72 font-mono text-xs whitespace-pre-wrap wrap-anywhere">
+                                                                {value === null || value === '' ? (
+                                                                    <em className="text-muted-foreground">
+                                                                        {value === null ? 'NULL' : 'Empty'}
+                                                                    </em>
+                                                                ) : (
+                                                                    value
+                                                                )}
+                                                            </span>
+                                                            {cell && (
+                                                                <Button
+                                                                    size="icon-sm"
+                                                                    variant="ghost"
+                                                                    className="text-muted-foreground max-sm:size-11"
+                                                                    aria-label={
+                                                                        'Edit ' + name + ' in row ' + (index + 1)
+                                                                    }
+                                                                    onClick={() => edit(name)}
+                                                                >
+                                                                    <PencilIcon />
+                                                                </Button>
+                                                            )}
+                                                        </div>
+                                                    </TableCell>
+                                                );
+                                            })}
+                                        </TableRow>
+                                    );
+                                })}
+                            </TableBody>
+                        </Table>
+                    </div>
+                    {!result.rows.length && <p className="p-4 text-muted-foreground">No matching rows.</p>}
+                </Tabs.Panel>
+            </Tabs.Root>
             {action?.kind === 'edit' && allowEdit && (
                 <EditRow
                     table={result.table}
