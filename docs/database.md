@@ -4,7 +4,7 @@ Open **Database** and choose **Browse** next to a table. Use **Data** to browse 
 
 If you have query access, choose a filter column, comparison and value. Select a sort column and direction, then choose **Apply**. Use **Reset** to clear the filter and sorting. Choose **Edit SQL** for more conditions.
 
-**SQL query** accepts a single read-only query on one table. This example finds catalogue pages whose names start with Furni.
+**SQL query** accepts one statement on one table. This example finds catalogue pages whose names start with Furni.
 
 ```sql
 SELECT id, caption FROM catalog_pages WHERE caption LIKE 'Furni%' ORDER BY id LIMIT 20
@@ -12,8 +12,22 @@ SELECT id, caption FROM catalog_pages WHERE caption LIKE 'Furni%' ORDER BY id LI
 
 - Select named columns or use `*` for all approved columns. Protected tables show their size and estimated row count only.
 - Filter with up to eight conditions joined by `AND`. Use `=`, `!=`, `<`, `<=`, `>`, `>=`, `LIKE`, `IS NULL` or `IS NOT NULL`. Put text in single quotes. Use two single quotes for an apostrophe.
-- Sort by one column with `ORDER BY` and optional `ASC` or `DESC`. `LIMIT` sets the page size from 1 to 50. Omit the final semicolon.
-- The server builds a new statement and binds the filter values. It rejects joins, functions, subqueries, comments, multiple statements and writes. The browser allows 60 requests per minute and 1,000 per day per admin.
+- Sort by one column with `ORDER BY` and optional `ASC` or `DESC`. `LIMIT` sets the page size from 1 to 50. A final semicolon is optional.
+- The server builds a new statement and binds the filter values. It rejects joins, functions, subqueries, comments, multiple statements and bulk changes. The browser allows 60 requests per minute and 1,000 per day per admin.
+
+## Review a change from SQL
+
+You need query access and the matching create, edit or delete permission. **Run query** opens the same review you use for row actions. Manager reads the current values and asks for your password before saving. It never sends your SQL text to MariaDB.
+
+- For `INSERT`, list the columns shown in **Create row** and provide one set of values.
+- For `UPDATE`, assign literal values to editable columns. Use `NULL` only where **Structure** allows it.
+- For `UPDATE` and `DELETE`, use `WHERE` with every primary key column exactly once. Join comparisons with `AND`. Check **Structure** for the key names. For example, `catalog_offer_products` uses both `offer_id` and `position`.
+
+```sql
+UPDATE catalog_offer_products SET amount = 2 WHERE offer_id = 5 AND position = 0
+```
+
+**Row actions** lists the tables that support creation and deletion. When reviewing a `DELETE`, choose **Do not show again on this browser** to skip the first warning for your account. You still need to review the row, type the confirmation and give your password.
 
 ## Edit a row
 
@@ -33,7 +47,7 @@ Manager checks all saved values before committing. A pending audit entry identif
 
 Use **Row actions** to find supported tables. Open **Browse** and choose **Create row** or the delete button on one row. Review the values. Type the exact confirmation shown and enter your current Manager password.
 
-Deletion is permanent. The confirmation includes the table and every primary key value. Manager checks every column against the reviewed row inside the transaction. If a value changed, reload and review the row again. A partial result, a truncated value or a table with incoming foreign keys or triggers cannot be used for deletion. The SQL editor stays read-only even for admins with delete access.
+Deletion is permanent. The confirmation includes the table and every primary key value. Manager checks every column against the reviewed row inside the transaction. If a value changed, reload and review the row again. A partial result, a truncated value or a table with incoming foreign keys or triggers cannot be used for deletion.
 
 Only these tables have a [row policy](../database/browser-rows.json). Database grants and the schema must also match.
 
@@ -52,7 +66,7 @@ Start with `database.view`. Add only the actions each person needs. Super admins
 | --- | --- | --- |
 | `database.view` | List tables and sizes | None |
 | `database.browse` | Browse approved rows | View |
-| `database.query` | Use the read-only SQL editor | View and browse |
+| `database.query` | Run SELECT and preview permitted row changes | View and browse |
 | `database.create` | Add one approved row | View and browse |
 | `database.edit` | Change approved fields in one row, including prices and balances | View and browse |
 | `database.delete` | Permanently delete one approved row | View and browse |

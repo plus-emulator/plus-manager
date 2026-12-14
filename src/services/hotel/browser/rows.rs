@@ -237,11 +237,31 @@ impl Browser {
     }
 }
 
+pub(super) fn validate_insert(fields: &[CreateField], values: &Values) -> Result<()> {
+    if fields.is_empty() {
+        return Err(HotelError::Content(
+            "Creation is unavailable for this table. Check Row actions for supported tables.".into(),
+        ));
+    }
+    if fields.len() != values.len() {
+        return Err(HotelError::Content(
+            "Supply every field shown in Create row once.".into(),
+        ));
+    }
+    for CreateField { rule: field, schema } in fields {
+        let value = values
+            .get(&field.name)
+            .and_then(Option::as_deref)
+            .ok_or_else(unavailable)?;
+        schema.validate(value)?;
+        field.validate(value)?;
+    }
+    Ok(())
+}
+
 async fn insert(conn: &mut MySqlConnection, table: &Table, values: &Values) -> Result<Values> {
     let fields = table.create_fields();
-    if fields.len() != values.len() || fields.is_empty() {
-        return Err(unavailable());
-    }
+    validate_insert(&fields, values)?;
     let names = fields
         .iter()
         .map(|f| format!("`{}`", f.rule.name))
@@ -249,14 +269,8 @@ async fn insert(conn: &mut MySqlConnection, table: &Table, values: &Values) -> R
         .join(", ");
     let mut query = QueryBuilder::<MySql>::new(format!("INSERT INTO `{}` ({names}) VALUES (", table.name));
     let mut params = query.separated(", ");
-    for CreateField { rule: field, schema } in &fields {
-        let value = values
-            .get(&field.name)
-            .and_then(Option::as_deref)
-            .ok_or_else(unavailable)?;
-        schema.validate(value)?;
-        field.validate(value)?;
-        params.push_bind(value);
+    for field in &fields {
+        params.push_bind(&values[&field.rule.name]);
     }
     query.push(")");
     let result = query.build().persistent(false).execute(&mut *conn).await?;

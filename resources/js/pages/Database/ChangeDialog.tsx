@@ -29,6 +29,7 @@ type Props = ChangeHandlers & {
     description: ReactNode;
     payload: Record<string, string>;
     editor?: ReactNode;
+    initialReview?: boolean;
     initialField?: RefObject<FieldControl | null>;
     valid: boolean;
     children: ReactNode;
@@ -47,6 +48,7 @@ export function ChangeDialog({
     payload,
     editor,
     initialField,
+    initialReview = false,
     valid,
     children,
     onClose,
@@ -55,7 +57,7 @@ export function ChangeDialog({
 }: Props) {
     const removing = kind === 'delete';
     const editing = kind === 'edit';
-    const [review, setReview] = useState(removing);
+    const [review, setReview] = useState(removing || initialReview);
     const heading = useRef<HTMLHeadingElement>(null);
     const [failure, setFailure] = useState('');
 

@@ -12,6 +12,7 @@ export type EditAction = {
     keys: Record<string, string>;
     fields: EditableField[];
     focus?: string;
+    prefill?: Record<string, string | null>;
 };
 
 export function EditRow({
@@ -20,9 +21,10 @@ export function EditRow({
     onClose,
     ...handlers
 }: ChangeHandlers & { table: string; action: EditAction }) {
-    const [draft, setDraft] = useState(() =>
-        Object.fromEntries(action.fields.map(({ column, original }) => [column, original])),
-    );
+    const [draft, setDraft] = useState(() => ({
+        ...Object.fromEntries(action.fields.map(({ column, original }) => [column, original])),
+        ...action.prefill,
+    }));
     const [search, setSearch] = useState('');
     const focus = useRef<FieldControl>(null);
     const changes = action.fields
@@ -67,10 +69,13 @@ export function EditRow({
         <ChangeDialog
             {...handlers}
             kind="edit"
+            initialReview={!!action.prefill && dirty && valid}
             target={table}
             initialField={focus}
             onClose={() => {
-                if (!dirty || window.confirm('Discard your changes to this row?')) onClose();
+                const unchanged =
+                    action.prefill && action.fields.every(({ column }) => action.prefill?.[column] === draft[column]);
+                if (!dirty || unchanged || window.confirm('Discard your changes to this row?')) onClose();
             }}
             payload={{
                 table,

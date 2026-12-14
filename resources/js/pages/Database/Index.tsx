@@ -29,6 +29,7 @@ import { formatBytes } from '@/lib/format';
 import { BrowseTools } from './BrowseTools';
 import { ChangeRow, type CreateField, type RowAction } from './ChangeRow';
 import { EditRow, type EditAction, type EditableField } from './EditRow';
+import { SqlPreview, type Preview } from './SqlPreview';
 import { Structure, type Column } from './Structure';
 
 type TableInfo = {
@@ -43,6 +44,7 @@ type TableInfo = {
 type Database = { version: string; name: string; tables: TableInfo[]; browser_enabled: boolean };
 type Query = { sql: string; page: number };
 type Result = {
+    preview: Preview | null;
     table: string;
     columns: Column[];
     rows: (string | null)[][];
@@ -63,6 +65,11 @@ export default function Index({ database, problem }: { database: Database | null
     const can = useCan();
     const browse = can('database.browse') && database?.browser_enabled;
     const allowQuery = browse && can('database.query');
+    const writes = [
+        can('database.create') && 'INSERT',
+        can('database.edit') && 'UPDATE',
+        can('database.delete') && 'DELETE',
+    ].filter(Boolean);
     const check = can('database.manage');
     const analyze = can('database.analyze');
     const allowRows = browse && (can('database.create') || can('database.delete'));
@@ -74,6 +81,11 @@ export default function Index({ database, problem }: { database: Database | null
         ) ?? [];
     const browsing = browse && view !== 'tables';
     const result = view === 'results' ? query.response?.result : null;
+
+    function queryFailed(message: string) {
+        setView('editor');
+        query.setError('sql', message);
+    }
 
     function backToTables() {
         setView('tables');
@@ -111,8 +123,7 @@ export default function Index({ database, problem }: { database: Database | null
                 if (response !== undefined) query.setError('sql', response?.error ?? 'Could not load the rows.');
             }
         } catch {
-            setView('editor');
-            query.setError('sql', 'Could not load the rows. Refresh the page and check your access.');
+            queryFailed('Could not run the query. Refresh the page and check your access.');
         }
     }
 
@@ -124,7 +135,9 @@ export default function Index({ database, problem }: { database: Database | null
                     !browsing
                         ? 'Inspect the hotel database. Table row counts are estimates.'
                         : manual && allowQuery
-                          ? 'Run a read-only SELECT on one table. Sensitive columns are hidden.'
+                          ? writes.length
+                              ? 'Run SELECT or review one row with ' + writes.join(', ') + '.'
+                              : 'Run a read-only SELECT on one table. Sensitive columns are hidden.'
                           : 'Browse approved columns. Up to 50 rows per page.'
                 }
                 actions={
@@ -173,7 +186,9 @@ export default function Index({ database, problem }: { database: Database | null
                             />
                             <div className="flex flex-wrap items-center justify-between gap-3">
                                 <p className="text-sm text-muted-foreground">
-                                    Use WHERE, ORDER BY and LIMIT. Up to 50 rows per page.
+                                    {writes.length
+                                        ? 'Use the full primary key after WHERE for UPDATE or DELETE. Changes need your password.'
+                                        : 'Use WHERE, ORDER BY and LIMIT. Up to 50 rows per page.'}
                                 </p>
                                 <Button
                                     className="max-sm:h-11"
@@ -194,26 +209,40 @@ export default function Index({ database, problem }: { database: Database | null
                             <CodeIcon /> Edit SQL
                         </Button>
                     )}
-                    {result && (
-                        <Results
-                            refreshing={query.processing}
-                            result={result}
-                            page={query.data.page}
-                            browse={
-                                !manual && allowQuery
-                                    ? { sql: query.data.sql, onApply: run, onSql: editBrowseSql }
-                                    : undefined
-                            }
-                            onPage={(page) => run(query.data.sql, page)}
-                            onSaved={(message, page) => {
-                                toast.success(message);
-                                void run(query.data.sql, page);
-                            }}
-                            onFailure={(message) => {
+                    {result?.preview ? (
+                        <SqlPreview
+                            table={result.table}
+                            columns={result.columns}
+                            create_fields={result.create_fields}
+                            rows={result.rows}
+                            preview={result.preview}
+                            onClose={() => setView('editor')}
+                            onSaved={() => {
                                 setView('editor');
-                                query.setError('sql', message);
+                                setDraft('');
+                                toast.success('Saved the change to ' + result.table + '.');
                             }}
+                            onFailure={queryFailed}
                         />
+                    ) : (
+                        result && (
+                            <Results
+                                refreshing={query.processing}
+                                result={result}
+                                page={query.data.page}
+                                browse={
+                                    !manual && allowQuery
+                                        ? { sql: query.data.sql, onApply: run, onSql: editBrowseSql }
+                                        : undefined
+                                }
+                                onPage={(page) => run(query.data.sql, page)}
+                                onSaved={(message, page) => {
+                                    toast.success(message);
+                                    void run(query.data.sql, page);
+                                }}
+                                onFailure={queryFailed}
+                            />
+                        )
                     )}
                 </div>
             ) : (

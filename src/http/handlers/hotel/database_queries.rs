@@ -1,5 +1,6 @@
 use crate::models::{AuditAction, AuditLog, User};
-use crate::services::hotel::browser::Browser;
+use crate::services::hotel::browser::{self, Browser, Preview};
+use crate::support::permissions::Permission;
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 use serde_json::{Value, json};
@@ -17,10 +18,8 @@ pub async fn store(
     browser: Inject<Browser>,
     input: ValidRequest<QueryInput>,
 ) -> laravel::Result<Json<Value>> {
-    if !user
-        .permissions()
-        .await?
-        .contains(&crate::support::permissions::Permission::DatabaseQuery)
+    let permissions = user.permissions().await?;
+    if !permissions.contains(&Permission::DatabaseQuery)
         && !input
             .sql
             .strip_prefix("SELECT * FROM ")
@@ -28,7 +27,22 @@ pub async fn store(
     {
         laravel::abort!(403);
     }
-    let (result, error) = super::page_data(browser.query(&input.sql, input.page).await);
+    let request = match browser::parse(&input.sql) {
+        Ok(query) => {
+            let required = match &query.preview {
+                Some(Preview::Create(_)) => Some(Permission::DatabaseCreate),
+                Some(Preview::Edit(_)) => Some(Permission::DatabaseEdit),
+                Some(Preview::Delete) => Some(Permission::DatabaseDelete),
+                None => None,
+            };
+            if required.is_some_and(|permission| !permissions.contains(&permission)) {
+                laravel::abort!(403);
+            }
+            browser.query(query, input.page).await
+        }
+        Err(error) => Err(error),
+    };
+    let (result, error) = super::page_data(request);
     if let Some(page) = &result {
         AuditLog::record(
             &user,
