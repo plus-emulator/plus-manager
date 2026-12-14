@@ -147,6 +147,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                                         <SidebarMenuItem key={item.href}>
                                             <SidebarMenuButton
                                                 isActive={isCurrent(url, item.href)}
+                                                aria-current={isCurrent(url, item.href) ? 'page' : undefined}
                                                 tooltip={item.title}
                                                 render={<Link href={item.href} prefetch={!demo} />}
                                             >
