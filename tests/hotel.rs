@@ -904,3 +904,25 @@ async fn preview_uses_only_regular_local_furniture_icons(app: Application) -> la
         });
     Ok(())
 }
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn catalogue_badge_previews_keep_the_product_code_in_bundles(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    app.get("/catalogue?page_id=2124007&q=WP010")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("catalogue.offers.0.id", 34014)
+        .equals("catalogue.offers.0.products.0.badge_code", "WP010")
+        .equals("catalogue.offers.0.products.1.furniture_id", 1000012089)
+        .equals("catalogue.offers.0.products.2.furniture_id", 1000012088);
+    app.get("/catalogue?page_id=2124021&q=RADZZ")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("catalogue.offers.0.products.0.badge_code", "RADZZ");
+    Ok(())
+}

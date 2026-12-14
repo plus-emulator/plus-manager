@@ -812,3 +812,51 @@ async fn bundle_previews_use_only_mapped_hotel_folders_and_authorized_icons(app:
         );
     Ok(())
 }
+
+#[laravel::test]
+async fn catalogue_badge_previews_only_read_badge_files(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&[Permission::CatalogueView]).await?;
+    let other = admin_with(&[Permission::AssetsView]).await?;
+    let roots = assets(&app);
+    let previews = roots.furniture();
+    fs::create_dir(previews.join("badges"))?;
+    fs::write(previews.join("badges/WP010.gif"), GIF)?;
+    fs::write(previews.join("badges/vip.gif"), GIF)?;
+    fs::write(previews.join("badges/Football_PT.png"), GIF)?;
+    fs::write(previews.join("header.gif"), GIF)?;
+    std::os::unix::fs::symlink(roots.badges().join("notes.txt"), roots.badges().join("alias.gif"))?;
+    std::os::unix::fs::symlink(previews.join("header.gif"), previews.join("badges/banner.gif"))?;
+    app.swap(Assets::new(AssetsConfig {
+        roots: format!("Badges={},Catalogue icons={}", text(&roots.badges()), text(&previews)),
+        max_upload_mb: 64,
+    }));
+    for (code, mime) in [
+        ("ADM", "image/gif"),
+        ("vip", "image/png"),
+        ("WP010", "image/gif"),
+        ("Football_PT", "image/png"),
+    ] {
+        let path = format!("/catalogue/icons?kind=badge&name={code}");
+        app.get(&path).acting_as(&other).await.assert_forbidden();
+        app.get(&path)
+            .acting_as(&viewer)
+            .await
+            .assert_ok()
+            .assert_header("content-type", mime);
+    }
+    for name in [
+        "alias",
+        "banner",
+        "header",
+        "ADM.gif",
+        "sub%2Finner",
+        "..%2FADM",
+        "not_found",
+    ] {
+        app.get(format!("/catalogue/icons?kind=badge&name={name}"))
+            .acting_as(&viewer)
+            .await
+            .assert_not_found();
+    }
+    Ok(())
+}
