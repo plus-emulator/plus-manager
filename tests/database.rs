@@ -217,3 +217,61 @@ async fn database_catalogue_prices_can_change_without_editing_cascading_keys(app
         .assert_json_path("result.columns.1.editable", true);
     Ok(())
 }
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires the disposable browser schema with live player fixtures"]
+async fn database_edits_respect_player_and_room_activity(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    for (table, column, keys, original, value, allowed) in [
+        (
+            "user_currencies",
+            "amount",
+            json!({"user_id":"71001","type":"5"}),
+            "25",
+            "30",
+            false,
+        ),
+        (
+            "user_currencies",
+            "amount",
+            json!({"user_id":"71002","type":"5"}),
+            "25",
+            "-10",
+            false,
+        ),
+        ("items", "x", json!({"id":"71004"}), "3", "5", false),
+        ("bots", "motto", json!({"id":"71005"}), "Hello", "Bye", false),
+        (
+            "user_currencies",
+            "amount",
+            json!({"user_id":"71002","type":"5"}),
+            "25",
+            "31",
+            true,
+        ),
+        (
+            "user_currencies",
+            "amount",
+            json!({"user_id":"71002","type":"5"}),
+            "31",
+            "25",
+            true,
+        ),
+    ] {
+        let response = app
+            .post("/database/edits")
+            .acting_as(&owner)
+            .json(json!({
+                "table":table,"column":column,"keys":keys.to_string(),"original":original,"value":value,
+                "confirmation":format!("{table}.{column}"),"current_password":"password"
+            }))
+            .await;
+        response.assert_ok();
+        if allowed {
+            response.assert_json_path("error", json!(null));
+        } else {
+            response.assert_json_path_where("error", |message: String| !message.is_empty());
+        }
+    }
+    Ok(())
+}
