@@ -23,7 +23,7 @@ import { useCan } from '@/hooks/use-can';
 import { PageBanner, PageIcon } from './Icons';
 import { OfferGrid } from './OfferGrid';
 import { PageActions, pagePath, type Action } from './PageActions';
-import { PageTree, pageIndex, type PageMenu } from './PageTree';
+import { PageTree, pageIndex, usePageDrag, type PageMenu } from './PageTree';
 import type { Page, Offer } from './types';
 
 type Catalogue = {
@@ -57,7 +57,11 @@ export default function Index({ catalogue, problem, page, q }: Props) {
         const actions = [
             { label: 'Edit page', icon: Pencil, run: () => setAction({ kind: 'edit', page: item }) },
             { label: 'Move page', icon: FolderInput, run: () => setAction({ kind: 'move', page: item }) },
-            { label: 'Add subpage', icon: FolderPlus, run: () => setAction({ kind: 'create', parent: item.id }) },
+            {
+                label: 'Add subpage',
+                icon: FolderPlus,
+                run: () => setAction({ kind: 'create', parent: item.id }),
+            },
             ...(childCount(item) > 1
                 ? [
                       {
@@ -122,7 +126,12 @@ export default function Index({ catalogue, problem, page, q }: Props) {
             setAction({ kind: 'transfer', page: current, target, offers: picked });
             return;
         }
-        save('moves', { page_id: current.id, target_id: target.id, offer_ids: JSON.stringify(ids), before_id: before });
+        save('moves', {
+            page_id: current.id,
+            target_id: target.id,
+            offer_ids: JSON.stringify(ids),
+            before_id: before,
+        });
     }
 
     function saved(done: Action, updated: Page[]) {
@@ -401,6 +410,7 @@ function ShopSections({
     visit: (id: number) => void;
     busy: boolean;
 }) {
+    const target = usePageDrag();
     const summary = new Map<number, { pages: number; offers: number }>();
     const byId = new Map(pages.map((item) => [item.id, item]));
     for (const page of pages) {
@@ -426,7 +436,11 @@ function ShopSections({
                         disabled={busy}
                         key={item.id}
                         onClick={() => visit(item.id)}
-                        className="group flex items-center gap-3 rounded-xl border p-3 text-left hover:border-primary/50 hover:bg-primary/5 motion-safe:transition-colors motion-safe:duration-150"
+                        {...target(
+                            item,
+                            'folder',
+                            'group flex items-center gap-3 rounded-xl border p-3 text-left hover:border-primary/50 hover:bg-primary/5 motion-safe:transition-colors motion-safe:duration-150',
+                        )}
                     >
                         <span className="grid size-10 shrink-0 place-items-center rounded-lg border bg-muted/50">
                             <PageIcon icon={item.icon} />
@@ -459,6 +473,7 @@ function PageDirectory({
     visit: (id: number) => void;
     busy: boolean;
 }) {
+    const target = usePageDrag();
     const sections: { path: Page[]; destinations: Page[] }[] = [];
     const seen = new Set<number>();
     function collect(parent: Page, path: Page[]) {
@@ -477,7 +492,10 @@ function PageDirectory({
             {sections.map(({ path, destinations }) => {
                 const parent = path.at(-1);
                 return (
-                    <div key={parent?.id ?? page.id} className="grid min-w-0 grid-cols-1 gap-2">
+                    <div
+                        key={parent?.id ?? page.id}
+                        {...target(parent ?? page, 'section', 'grid min-w-0 grid-cols-1 gap-2 rounded-lg')}
+                    >
                         {parent && (
                             <div className="flex flex-wrap items-center gap-1 border-t pt-2">
                                 {path.map((ancestor) =>
@@ -488,7 +506,11 @@ function PageDirectory({
                                             disabled={busy}
                                             key={ancestor.id}
                                             onClick={() => visit(ancestor.id)}
-                                            className="flex min-h-8 max-w-full items-center gap-2 rounded-md px-1 text-sm font-semibold hover:bg-muted focus-visible:outline-ring pointer-coarse:min-h-11"
+                                            {...target(
+                                                ancestor,
+                                                'group',
+                                                'flex min-h-8 max-w-full items-center gap-2 rounded-md px-1 text-sm font-semibold hover:bg-muted focus-visible:outline-ring pointer-coarse:min-h-11',
+                                            )}
                                         >
                                             <PageIcon icon={ancestor.icon} />
                                             <span className="truncate">{ancestor.caption}</span>
@@ -514,7 +536,11 @@ function PageDirectory({
                                             key={item.id}
                                             disabled={busy}
                                             onClick={() => visit(item.id)}
-                                            className="group flex min-h-14 min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-left hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-150"
+                                            {...target(
+                                                item,
+                                                'card',
+                                                'group flex min-h-14 min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-left hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-150',
+                                            )}
                                         >
                                             <PageIcon icon={item.icon} />
                                             <span className="grid min-w-0 flex-1 gap-0.5">

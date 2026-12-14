@@ -17,6 +17,7 @@ import { useRef, useState, type DragEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { CatalogueMenu } from './CatalogueMenu';
 import { FurniIcon } from './Icons';
+import { usePageDrag } from './PageTree';
 import { currency, MoveOffers, OfferEditors } from './OfferDialogs';
 import type { Offer, Page, Product } from './types';
 import { useOfferMarquee } from './useOfferMarquee';
@@ -150,6 +151,7 @@ export function OfferGrid({
     onDelete,
     onSaved,
 }: Props) {
+    const target = usePageDrag();
     const anchor = useRef<number | null>(null);
     const dragging = useRef<number[]>([]);
     const [marker, setMarker] = useState<{ id: number; after: boolean } | null>(null);
@@ -163,7 +165,10 @@ export function OfferGrid({
     const marquee = useOfferMarquee(ids, onSelect);
     const [dialog, setDialog] = useState<'move' | 'edit' | 'bundle' | null>(null);
     function dialogFor(kind: 'move' | 'edit' | 'bundle') {
-        return { open: dialog === kind, onOpenChange: (open: boolean) => setDialog(open ? kind : null) };
+        return {
+            open: dialog === kind,
+            onOpenChange: (open: boolean) => setDialog(open ? kind : null),
+        };
     }
     function selectRange(start: number, end: number, original: number[]) {
         const a = visible.indexOf(visible.includes(start) ? start : end);
@@ -209,7 +214,15 @@ export function OfferGrid({
                         </span>
                     </>
                 ) : overview ? (
-                    <span className="mr-auto text-sm font-medium">Shop pages</span>
+                    <span
+                        {...target(
+                            page,
+                            'section',
+                            'mr-auto flex min-h-8 flex-1 items-center rounded-md text-sm font-medium',
+                        )}
+                    >
+                        Shop pages
+                    </span>
                 ) : (
                     <span className="mr-auto text-sm text-muted-foreground">
                         {page.offer_count ? 'No matching offers.' : 'No offers on this page.'}

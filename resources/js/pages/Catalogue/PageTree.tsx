@@ -1,5 +1,7 @@
 import { ChevronRightIcon, EyeOffIcon, FolderRootIcon, GripVerticalIcon, PlusIcon, SearchIcon } from 'lucide-react';
 import {
+    createContext,
+    useContext,
     useEffect,
     useMemo,
     useRef,
@@ -36,6 +38,15 @@ type Props = {
 };
 
 type Drop = { kind: 'root'; target: null } | { kind: 'inside' | 'before' | 'after' | 'offers'; target: Page };
+
+type Surface = 'section' | 'group' | 'card' | 'folder';
+const PageDrag = createContext<(page: Page, surface: Surface, style: string) => React.HTMLAttributes<HTMLElement>>(
+    (_, __, className) => ({ className }),
+);
+
+export function usePageDrag() {
+    return useContext(PageDrag);
+}
 
 export function pageIndex(pages: Page[]) {
     const byId = new Map(pages.map((page) => [page.id, page]));
@@ -272,7 +283,13 @@ export function PageTree({
             return { kind: 'offers', target };
         }
         const rect = event.currentTarget.getBoundingClientRect();
-        if (target && event.currentTarget.hasAttribute('data-tab')) {
+        const surface = event.currentTarget.getAttribute('data-page-surface');
+        if (target && surface && tree.path(target.id).has(dragged.id)) return null;
+        if (target && (surface === 'section' || surface === 'group')) return { kind: 'inside', target };
+        if (target && surface === 'card') {
+            return { kind: event.clientX < rect.left + rect.width / 2 ? 'before' : 'after', target };
+        }
+        if (target && (surface === 'folder' || event.currentTarget.hasAttribute('data-tab'))) {
             if (target.id === dragged.id) return null;
             const x = (event.clientX - rect.left) / rect.width;
             return { kind: x < 0.2 ? 'before' : x > 0.8 ? 'after' : 'inside', target };
@@ -337,13 +354,42 @@ export function PageTree({
         setDragged(page);
     }
 
+    function directoryTarget(page: Page, surface: Surface, style: string) {
+        const handle = surface !== 'section';
+        const mark = drop?.target?.id === page.id ? drop.kind : null;
+        return {
+            'data-page-surface': surface,
+            draggable: handle && manage && !busy,
+            onDragStart: handle ? (event: DragEvent) => begin(event, page) : undefined,
+            onDragOver(event: DragEvent) {
+                event.stopPropagation();
+                hover(event, page);
+            },
+            onDragLeave(event: DragEvent) {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrop(null);
+            },
+            onDrop(event: DragEvent) {
+                event.stopPropagation();
+                place(event, page);
+            },
+            className: cn(
+                style,
+                handle && manage && !busy && 'cursor-grab active:cursor-grabbing',
+                handle && dragged?.id === page.id && 'opacity-45',
+                (mark === 'inside' || mark === 'offers') && 'bg-primary/10 ring-2 ring-primary ring-inset',
+                mark === 'before' && 'shadow-[-4px_0_0_-1px_var(--primary)]',
+                mark === 'after' && 'shadow-[4px_0_0_-1px_var(--primary)]',
+            ),
+        };
+    }
+
     return (
         <>
             <PageHeader
                 title="Catalogue"
                 description={
                     manage
-                        ? 'Drop a page on a tab to move it there. Drop at a tab’s edge to reorder sections.'
+                        ? 'Drag a page between cards to reorder it, or onto a section heading or tab to move it there.'
                         : 'Browse shop pages, furniture and bundles.'
                 }
                 actions={
@@ -672,7 +718,7 @@ export function PageTree({
                         </div>
                     </section>
                 )}
-                {children}
+                <PageDrag.Provider value={directoryTarget}>{children}</PageDrag.Provider>
             </div>
         </>
     );
