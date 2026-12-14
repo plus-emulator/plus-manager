@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{Browser, HotelError, MySql, QueryBuilder, Result, Table, unavailable};
+use super::{Browser, HotelError, MySql, QueryBuilder, Result, Table, product, unavailable};
 
 pub struct Change<'a> {
     pub table: &'a str,
@@ -129,10 +129,9 @@ impl Browser {
                     .original
                     .as_deref()
                     .is_some_and(|s| s.ends_with('…') || s.chars().count() > 512)
-                || change
-                    .value
-                    .as_deref()
-                    .is_some_and(|s| !plain_text(s) && !(s.is_empty() && field.data_type == "enum"))
+                || change.value.as_deref().is_some_and(|s| {
+                    !plain_text(s) && !(s.is_empty() && (field.data_type == "enum" || field.schema.allow_empty))
+                })
             {
                 return Err(HotelError::Content(format!(
                     "Enter a different, nonempty plain text value of up to 512 characters for {}.",
@@ -154,8 +153,21 @@ impl Browser {
             }
             ids.push((&key.name, number));
         }
+        let offers = if table == product::TABLE {
+            let destination = changes
+                .iter()
+                .find(|c| c.column == "offer_id")
+                .and_then(|c| c.value.as_deref());
+            let moving = fields.iter().any(|(field, _)| field.primary);
+            Some(product::Offers::lock(&mut tx, &keys, destination, moving).await?)
+        } else {
+            None
+        };
         let identify = |query: &mut QueryBuilder<MySql>, original: bool| {
             for (name, id) in &ids {
+                if !original && changes.iter().any(|c| c.column == **name) {
+                    continue;
+                }
                 query.push(format!("`{name}`=")).push_bind(*id).push(" AND ");
             }
             for (index, (field, change)) in fields.iter().enumerate() {
@@ -184,8 +196,23 @@ impl Browser {
         }
         identify(&mut query, true);
         query.push(" LIMIT 1");
-        if query.build().persistent(false).execute(&mut *tx).await?.rows_affected() != 1 {
+        let result = query
+            .build()
+            .persistent(false)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| {
+                if offers.is_some() {
+                    product::save_error(error)
+                } else {
+                    error.into()
+                }
+            })?;
+        if result.rows_affected() != 1 {
             return Err(HotelError::Conflict);
+        }
+        if let Some(offers) = offers {
+            offers.verify(&mut tx).await?;
         }
 
         let mut verify = QueryBuilder::<MySql>::new(format!("SELECT COUNT(*) FROM `{}` WHERE ", schema.name));

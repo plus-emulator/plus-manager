@@ -19,7 +19,7 @@ SELECT id, caption FROM catalog_pages WHERE caption LIKE 'Furni%' ORDER BY id LI
 
 1. Choose **Browse** for all approved columns, or include the full primary key in your query.
 2. Choose **Edit row**. A pencil opens the same form at that field. Use **Find a field** on wide tables. Changing the search keeps your edits.
-3. Edit the values. Choose from the listed options for an enum. Check the character count or number range as you type. Use the undo arrow to reset one field. You can use **Set NULL** on eligible optional text fields. This clears the stored value. Typing `NULL` saves four letters.
+3. Edit the values. Choose from the listed options for an enum. Check the character count or number range as you type. Use the undo arrow to reset one field. You can use **Set NULL** on eligible optional text fields and product references. This clears the stored value. Typing `NULL` saves four letters.
 4. Choose **Review changes**. Check the row key and each before and after value. Choose **Back** to make corrections.
 5. Enter your current Manager password once and choose **Save row**. Five failed password confirmations block further attempts for 15 minutes.
 
@@ -124,4 +124,17 @@ less edits.sql
 
 Check each column and the target account. Run `mariadb < edits.sql` as a database administrator after review. This adds update grants and keeps existing permissions. It does not enable row creation or deletion.
 
-The editor needs the complete numeric primary key. Use **Browse** to include all available fields. The editor skips keys, generated values, protected nulls and truncated values. It cannot change a primary key, so cascading references to that key do not block unrelated edits.
+The editor needs the complete numeric primary key. Use **Browse** to include all available fields. The editor skips generated values, protected nulls, truncated values and primary keys. The two keys in `catalog_offer_products` are the exception.
+
+## Edit catalogue products
+
+Open **Database**, browse `catalog_offer_products` and choose **Edit row**. The stock schema has 11 fields, including `extra_param`. Changing `product_type` clears the other references. Enter the matching value and check the changes before saving. For example, changing furniture to an effect clears `furniture_id` and needs an `effect_id`. Builders Club products use no reference. Manager checks database references. Check pet types and effect IDs against the client assets.
+
+Disable the affected offers before changing `offer_id` or `position`. Pick an existing offer and an unused position. Keep at least one product in each offer. A bundle needs furniture and can also include badges. Manager blocks changes to limited products and blocks moves if another table references the product or it has triggers. Reload the catalogue after saving.
+
+For an existing browser account with both guard views, you can grant only the extra product permissions. Replace the database name and account host as needed. If `plus_manager_guard.row_tables` is missing, use the upgrade steps above instead.
+
+```sql
+GRANT SELECT (extra_param), UPDATE (offer_id, position, product_type, extra_param)
+ON plus.catalog_offer_products TO 'plus_browser'@'localhost';
+```

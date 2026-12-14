@@ -28,7 +28,7 @@ catalog_club_offers id +enabled +name +days +credits +points +points_type +gifta
 catalog_marketplace_data id sprite sold avgprice
 catalog_marketplace_offers offer_id item_id user_id asking_price total_price public_name sprite_id item_type listed_at state furni_id limited_number limited_stack group_id
 catalog_offer_limited offer_id stack sold
-catalog_offer_products offer_id position product_type +furniture_id +effect_id +badge_code +bot_preset_id +pet_type +habbicon_id +amount
+catalog_offer_products +offer_id +position +product_type +furniture_id +effect_id +badge_code +bot_preset_id +pet_type +habbicon_id +amount +extra_param
 catalog_offers id +localization_key +cost_credits +cost_points +points_type +club_level +bulk_purchase +enabled +preview_image
 catalog_page_images page_id slot +image
 catalog_page_offers page_id offer_id +position

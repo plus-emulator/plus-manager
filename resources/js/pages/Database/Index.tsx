@@ -333,9 +333,9 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
         const keys = canEdit || allowDelete ? rowKeys(result.columns, row) : null;
         const cells = new Map<number, EditableField>();
         if (canEdit && keys) {
-            result.columns.forEach(({ name, editable, primary, schema }, index) => {
+            result.columns.forEach(({ name, editable, schema }, index) => {
                 const original = row[index];
-                if (editable && !primary && (original === null ? schema.allow_null : isComplete(original))) {
+                if (editable && (original === null ? schema.allow_null : isComplete(original))) {
                     cells.set(index, { column: name, original, schema });
                 }
             });

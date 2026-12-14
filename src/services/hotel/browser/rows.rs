@@ -154,6 +154,10 @@ pub(super) async fn allowed(conn: &mut MySqlConnection, name: &str, columns: &[C
     if !grant {
         return Ok(false);
     }
+    independent(conn, name).await
+}
+
+pub(super) async fn independent(conn: &mut MySqlConnection, name: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM plus_manager_guard.row_tables WHERE db_name=DATABASE() AND table_name=?)",
     )

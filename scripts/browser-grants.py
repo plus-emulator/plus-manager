@@ -25,6 +25,8 @@ def grants(database, host, inventory, *, upgrade=False):
         if not readable:
             continue
         if upgrade:
+            if table == "catalog_offer_products" and "extra_param" in columns:
+                yield f"GRANT SELECT (extra_param) ON {db}.{identifier(table)} TO {account};"
             if editable:
                 yield f"GRANT UPDATE ({', '.join(editable)}) ON {db}.{identifier(table)} TO {account};"
             continue
@@ -52,15 +54,11 @@ AND NOT EXISTS (
     AND NOT (r.UNIQUE_CONSTRAINT_NAME <=> 'PRIMARY')
     AND r.UPDATE_RULE NOT IN ('NO ACTION','RESTRICT'));"""
     yield f"GRANT SELECT ON plus_manager_guard.editable_tables TO {account};"
+    yield from row_guard(database, account)
 
 
-def row_grants(database, host, inventory):
-    db = identifier(database)
-    account = f"'plus_browser'@'{host}'"
-    rules = json.loads(Path(__file__).resolve().parents[1].joinpath("database/browser-rows.json").read_text())
-    policy = Path(__file__).resolve().parents[1].joinpath("database/browser-columns.txt").read_text()
-    edits = {t: [identifier(f[1:]) for f in columns if f.startswith("+")] for t, *columns in map(str.split, policy.splitlines())}
-    yield f"""CREATE SQL SECURITY DEFINER VIEW plus_manager_guard.row_tables AS
+def row_guard(database, account):
+    yield f"""CREATE SQL SECURITY DEFINER VIEW IF NOT EXISTS plus_manager_guard.row_tables AS
 SELECT t.TABLE_SCHEMA AS db_name, t.TABLE_NAME AS table_name
 FROM information_schema.TABLES t
 WHERE t.TABLE_SCHEMA = '{database}' AND t.TABLE_TYPE='BASE TABLE' AND t.ENGINE='InnoDB'
@@ -71,6 +69,15 @@ AND NOT EXISTS (
     SELECT 1 FROM information_schema.KEY_COLUMN_USAGE k
     WHERE k.REFERENCED_TABLE_SCHEMA=t.TABLE_SCHEMA AND k.REFERENCED_TABLE_NAME=t.TABLE_NAME);"""
     yield f"GRANT SELECT ON plus_manager_guard.row_tables TO {account};"
+
+
+def row_grants(database, host, inventory):
+    db = identifier(database)
+    account = f"'plus_browser'@'{host}'"
+    rules = json.loads(Path(__file__).resolve().parents[1].joinpath("database/browser-rows.json").read_text())
+    policy = Path(__file__).resolve().parents[1].joinpath("database/browser-columns.txt").read_text()
+    edits = {t: [identifier(f[1:]) for f in columns if f.startswith("+")] for t, *columns in map(str.split, policy.splitlines())}
+    yield from row_guard(database, account)
     for table, fields in rules.items():
         if inventory.get(table) != {f["name"] for f in fields}:
             continue

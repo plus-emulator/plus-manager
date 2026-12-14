@@ -1,4 +1,5 @@
 mod edit;
+mod product;
 pub(super) mod rows;
 pub use rows::Action;
 mod schema;
@@ -221,7 +222,9 @@ impl Table {
                 FIND_IN_SET('insert', c.PRIVILEGES)>0 AS insertable,
                 FIND_IN_SET('select', c.PRIVILEGES)>0 AND c.IS_GENERATED='NEVER'
                   AND c.DATA_TYPE NOT IN ('blob','tinyblob','mediumblob','longblob','binary','varbinary','bit') AS readable,
-                FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.COLUMN_KEY IN ('','MUL') AND c.EXTRA=''
+                FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.EXTRA=''
+                  AND (c.COLUMN_KEY IN ('','MUL') OR (BINARY c.TABLE_NAME='catalog_offer_products'
+                    AND c.COLUMN_KEY='PRI' AND c.COLUMN_NAME IN ('offer_id','position')))
                   AND (c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint','decimal','float','double')
                     OR (c.DATA_TYPE IN ('char','varchar','tinytext','text','mediumtext','longtext','enum')
                       AND c.CHARACTER_SET_NAME IN ('utf8mb4','utf8mb3','utf8'))) AS editable,
@@ -258,12 +261,16 @@ impl Table {
              WHERE db_name=DATABASE() AND table_name=?)",
             )
             .bind(&name)
-            .fetch_one(conn)
+            .fetch_one(&mut *conn)
             .await?;
-        let optional_text =
-            !rows::reviewed(&name) && name != "catalog_offer_products" && edit::activity_guard(&name).is_none();
+        let move_keys = safe
+            && name == product::TABLE
+            && key_count == 2
+            && columns.iter().filter(|c| c.primary).all(|c| c.editable)
+            && rows::independent(conn, &name).await?;
+        let optional_text = !rows::reviewed(&name) && name != product::TABLE && edit::activity_guard(&name).is_none();
         for column in &mut columns {
-            column.editable &= safe;
+            column.editable &= safe && (!column.primary || move_keys);
             column.apply_schema(&name, optional_text);
         }
         Ok(Self {
