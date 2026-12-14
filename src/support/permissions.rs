@@ -59,7 +59,7 @@ permissions! {
     DatabaseBrowse, "database.browse", "Database", "Browse approved rows";
     DatabaseQuery, "database.query", "Database", "Run limited SELECT queries";
     DatabaseCreate, "database.create", "Database", "Create approved rows with password confirmation";
-    DatabaseEdit, "database.edit", "Database", "Change approved display fields with password confirmation";
+    DatabaseEdit, "database.edit", "Database", "Edit hotel data, including prices and balances, with password confirmation";
     DatabaseDelete, "database.delete", "Database", "Delete one approved row with password confirmation";
     DatabaseManage, "database.manage", "Database", "Check supported tables";
     DatabaseAnalyze, "database.analyze", "Database", "Refresh table statistics";

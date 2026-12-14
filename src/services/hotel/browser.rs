@@ -214,8 +214,10 @@ impl Table {
                 FIND_IN_SET('insert', c.PRIVILEGES)>0 AS insertable,
                 FIND_IN_SET('select', c.PRIVILEGES)>0 AND c.IS_GENERATED='NEVER'
                   AND c.DATA_TYPE NOT IN ('blob','tinyblob','mediumblob','longblob','binary','varbinary','bit') AS readable,
-                FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.COLUMN_KEY IN ('','MUL') AND c.DATA_TYPE IN ('char','varchar','text')
-                  AND c.EXTRA='' AND c.CHARACTER_SET_NAME IN ('utf8mb4','utf8mb3','utf8') AS editable,
+                FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.COLUMN_KEY IN ('','MUL') AND c.EXTRA=''
+                  AND (c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint','decimal','float','double')
+                    OR (c.DATA_TYPE IN ('char','varchar','tinytext','text','mediumtext','longtext','enum')
+                      AND c.CHARACTER_SET_NAME IN ('utf8mb4','utf8mb3','utf8'))) AS editable,
                 CAST(c.CHARACTER_MAXIMUM_LENGTH AS SIGNED) AS max_chars
              FROM information_schema.COLUMNS c
              JOIN information_schema.TABLES t USING(TABLE_SCHEMA,TABLE_NAME)

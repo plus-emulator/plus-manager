@@ -1,6 +1,7 @@
 import { useForm, useHttp } from '@inertiajs/react';
 import {
     ArrowLeftIcon,
+    ChevronDownIcon,
     ChevronLeftIcon,
     ChevronRightIcon,
     CodeIcon,
@@ -19,6 +20,12 @@ import { PendingLabel } from '@/components/pending-label';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useCan } from '@/hooks/use-can';
@@ -273,6 +280,39 @@ function rowKeys(columns: Result['columns'], row: Result['rows'][number]) {
     return keys.length ? Object.fromEntries(keys) : null;
 }
 
+function EditRow({ cells, number, onEdit }: { cells: Cell[]; number: number; onEdit: (cell: Cell) => void }) {
+    const label = 'Edit row ' + number;
+    if (cells.length === 1) {
+        return (
+            <Button variant="outline" aria-label={label} className="max-sm:h-11" onClick={() => onEdit(cells[0])}>
+                Edit row
+            </Button>
+        );
+    }
+
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" aria-label={label} className="max-sm:h-11" />}>
+                Edit row <ChevronDownIcon />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-60 max-w-[85vw]" aria-label="Choose a field to edit">
+                {cells.map((cell) => (
+                    <DropdownMenuItem
+                        key={cell.column}
+                        className="grid gap-0.5 max-sm:min-h-11"
+                        onClick={() => onEdit(cell)}
+                    >
+                        <span className="font-medium wrap-anywhere">{cell.column}</span>
+                        <span className="truncate font-mono text-xs text-muted-foreground">
+                            {cell.original || 'Empty'}
+                        </span>
+                    </DropdownMenuItem>
+                ))}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+}
+
 type ResultsProps = {
     result: Result;
     page: number;
@@ -286,7 +326,25 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
     const can = useCan();
     const allowCreate = can('database.create') && result.create_fields.length > 0;
     const allowDelete = can('database.delete') && result.deletable;
-    const allowEdit = can('database.edit') && result.columns.some((column) => column.editable);
+    const canEdit = can('database.edit');
+    const rows = result.rows.map((row) => {
+        const keys = canEdit || allowDelete ? rowKeys(result.columns, row) : null;
+        const cells = new Map<number, Cell>();
+        if (canEdit && keys) {
+            result.columns.forEach(({ name, editable }, index) => {
+                const original = row[index];
+                if (editable && isComplete(original)) {
+                    cells.set(index, { table: result.table, column: name, keys, original });
+                }
+            });
+        }
+        return { row, keys, cells };
+    });
+    const allowEdit = rows.some(({ cells }) => cells.size > 0);
+
+    function edit(cell: Cell) {
+        setAction({ kind: 'edit', cell });
+    }
 
     function saved(message: string, nextPage = page) {
         setAction(null);
@@ -300,9 +358,16 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
                     <h2 className="font-semibold wrap-anywhere">{result.table}</h2>
                     <p role="status" className="text-xs text-muted-foreground tabular-nums">
                         {result.rows.length === 1 ? '1 row' : result.rows.length + ' rows'}
-                        {allowEdit && ' · Use the pencil to edit a value.'}
+                        {allowEdit && ' · Choose Edit row or a pencil to change one value.'}
                         {!allowEdit && !allowCreate && !allowDelete && ' · Read only'}
                     </p>
+                    {!allowEdit && rows.length > 0 && (
+                        <p className="max-w-prose text-sm text-muted-foreground">
+                            {canEdit
+                                ? 'Editing needs the full primary key and a complete, unprotected value. Choose Back to tables, then Browse to include all available columns.'
+                                : 'Your account does not have permission to edit values.'}
+                        </p>
+                    )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                     {allowCreate && (
@@ -342,7 +407,11 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
                 <Table aria-label={result.table}>
                     <TableHeader className="sticky top-0 z-10 bg-muted">
                         <TableRow>
-                            {allowDelete && <TableHead scope="col">Action</TableHead>}
+                            {(allowEdit || allowDelete) && (
+                                <TableHead className="bg-muted sm:sticky sm:left-0" scope="col">
+                                    Actions
+                                </TableHead>
+                            )}
                             {result.columns.map((column) => (
                                 <TableHead key={column.name} scope="col">
                                     {column.primary && (
@@ -354,39 +423,51 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
                         </TableRow>
                     </TableHeader>
                     <TableBody>
-                        {result.rows.map((row, index) => {
-                            const keys = allowEdit || allowDelete ? rowKeys(result.columns, row) : null;
+                        {rows.map(({ row, keys, cells }, index) => {
                             const complete =
                                 allowDelete && keys && row.every((value) => value === null || isComplete(value));
                             return (
                                 <TableRow key={index}>
-                                    {allowDelete && (
-                                        <TableCell>
-                                            {complete ? (
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon-sm"
-                                                    className="text-destructive max-sm:size-11"
-                                                    aria-label={'Delete row ' + (index + 1)}
-                                                    onClick={() =>
-                                                        setAction({
-                                                            kind: 'delete',
-                                                            keys,
-                                                            values: Object.fromEntries(
-                                                                result.columns.map(({ name }, i) => [name, row[i]]),
-                                                            ),
-                                                        })
-                                                    }
-                                                >
-                                                    <Trash2Icon />
-                                                </Button>
-                                            ) : (
-                                                <span className="text-xs text-muted-foreground">Incomplete row</span>
-                                            )}
+                                    {(allowEdit || allowDelete) && (
+                                        <TableCell className="w-px bg-card sm:sticky sm:left-0">
+                                            <div className="flex items-center gap-2">
+                                                {cells.size > 0 && (
+                                                    <EditRow
+                                                        cells={Array.from(cells.values())}
+                                                        number={index + 1}
+                                                        onEdit={edit}
+                                                    />
+                                                )}
+                                                {complete && (
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon-sm"
+                                                        className="text-destructive max-sm:size-11"
+                                                        aria-label={'Delete row ' + (index + 1)}
+                                                        onClick={() =>
+                                                            setAction({
+                                                                kind: 'delete',
+                                                                keys,
+                                                                values: Object.fromEntries(
+                                                                    result.columns.map(({ name }, i) => [name, row[i]]),
+                                                                ),
+                                                            })
+                                                        }
+                                                    >
+                                                        <Trash2Icon />
+                                                    </Button>
+                                                )}
+                                                {!complete && !cells.size && (
+                                                    <span className="text-xs text-muted-foreground">
+                                                        Incomplete row
+                                                    </span>
+                                                )}
+                                            </div>
                                         </TableCell>
                                     )}
-                                    {result.columns.map(({ name, editable }, i) => {
+                                    {result.columns.map(({ name }, i) => {
                                         const value = row[i];
+                                        const cell = cells.get(i);
                                         return (
                                             <TableCell key={name}>
                                                 <div className="flex items-center gap-2">
@@ -399,23 +480,13 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
                                                             value
                                                         )}
                                                     </span>
-                                                    {allowEdit && keys && editable && isComplete(value) && (
+                                                    {cell && (
                                                         <Button
                                                             size="icon-sm"
                                                             variant="ghost"
                                                             className="text-muted-foreground max-sm:size-11"
                                                             aria-label={'Edit ' + name + ' in row ' + (index + 1)}
-                                                            onClick={() =>
-                                                                setAction({
-                                                                    kind: 'edit',
-                                                                    cell: {
-                                                                        table: result.table,
-                                                                        column: name,
-                                                                        keys,
-                                                                        original: value,
-                                                                    },
-                                                                })
-                                                            }
+                                                            onClick={() => edit(cell)}
                                                         >
                                                             <PencilIcon />
                                                         </Button>
