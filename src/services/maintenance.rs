@@ -132,6 +132,8 @@ pub enum StartError {
     Busy,
     #[error("Could not confirm the job started. Refresh maintenance before trying again.")]
     Unconfirmed,
+    #[error("This server cannot restore this R2 bucket from the panel.")]
+    Unavailable,
 }
 
 pub struct Maintenance {
@@ -167,13 +169,22 @@ impl Maintenance {
         Some(status)
     }
 
-    pub async fn recovers(&self, bucket: &str) -> bool {
+    pub async fn recovers(&self, bucket: Option<&str>) -> bool {
+        let Some(bucket) = bucket else {
+            return false;
+        };
         self.status()
             .await
             .is_some_and(|status| status.recover == Some(true) && status.bucket.as_deref() == Some(bucket))
     }
 
-    pub async fn recover(&self, archive: &str, parts: Parts) -> Result<(), StartError> {
+    pub async fn recover(&self, archive: &str, parts: Parts, bucket: Option<&str>) -> Result<(), StartError> {
+        if !self.enabled {
+            return Err(StartError::Disabled);
+        }
+        if !self.recovers(bucket).await {
+            return Err(StartError::Unavailable);
+        }
         self.start(Action::Recover, &[archive, parts.as_str()]).await
     }
 

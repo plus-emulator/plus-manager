@@ -125,6 +125,8 @@ Open **Server > R2 backups** and choose **Restore** next to an archive. Manager 
 - The maintenance helper comes from this Manager version. To refresh it, run `sudo install -o root -g root -m 0700 scripts/maintenance.py /usr/local/sbin/plus-manager-maintenance` from the updated Manager directory.
 - You have the `backups.restore` permission.
 
+Manager also refuses a restore request when one of these is not true.
+
 Choose what to restore, then type `RESTORE`.
 
 - **Database** replaces the `plus` database with `database.sql.gz` from the archive.

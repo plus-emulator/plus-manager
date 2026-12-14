@@ -1,8 +1,10 @@
+use crate::config::server::R2Config;
+use laravel::config::Section;
 use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 
 use crate::models::{AuditAction, AuditLog, User};
-use crate::services::backups::{Parts, restorable_parts};
+use crate::services::backups::{Backups, Parts, restorable_parts};
 use crate::services::maintenance::{Action, Maintenance, StartError};
 
 #[laravel::input]
@@ -17,6 +19,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(archive): Params<String>,
     manager: Inject<Maintenance>,
+    settings: Section<R2Config>,
     input: ValidRequest<NewRestore>,
 ) -> laravel::Result<Redirect> {
     let Some(available) = restorable_parts(&archive) else {
@@ -30,7 +33,8 @@ pub async fn store(
     }
 
     let target = format!("{archive} {}", input.parts.as_str());
-    if let Err(error) = manager.recover(&archive, input.parts).await {
+    let bucket = Backups::new(&settings).bucket;
+    if let Err(error) = manager.recover(&archive, input.parts, bucket.as_deref()).await {
         if matches!(error, StartError::Unconfirmed) {
             let description = format!("{} {target}", Action::Recover.audit().key());
             AuditLog::record(
