@@ -248,6 +248,13 @@ pub fn random_name() -> String {
     laravel::str::random(32)
 }
 
+fn private_dir(path: &Path) -> io::Result<()> {
+    let mut dirs = DirBuilder::new();
+    #[cfg(unix)]
+    dirs.mode(0o700);
+    dirs.create(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,11 +268,4 @@ mod tests {
         assert_eq!(stamp_at(&later), "20261210T223919.000042");
         assert!(is_stamp(&stamp_at(&later)));
     }
-}
-
-fn private_dir(path: &Path) -> io::Result<()> {
-    let mut dirs = DirBuilder::new();
-    #[cfg(unix)]
-    dirs.mode(0o700);
-    dirs.create(path)
 }

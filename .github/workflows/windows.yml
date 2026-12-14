@@ -26,7 +26,7 @@ jobs:
                   cache: npm
             - run: npm ci
             - run: npm run build
-            - run: cargo test --locked --test install
+            - run: cargo test --locked --release --test install
             - run: cargo build --locked --release
             - name: Start the packaged Manager and check login
               shell: pwsh
@@ -42,7 +42,7 @@ jobs:
                   Set-Location smoke
                   New-Item -ItemType Directory -Force storage/app, storage/logs
                   Copy-Item .env.example .env
-                  ./plus-manager.exe key:generate
+                  $null = ./plus-manager.exe key:generate
                   ./plus-manager.exe migrate --force
                   $admin = ./plus-manager.exe manager:install
                   if (-not ($admin -match 'Password:')) { throw 'No first login' }
