@@ -203,10 +203,18 @@ export default function Index({
                                             <div className="min-w-0 flex-1 wrap-anywhere">
                                                 <p className="font-medium">{item.name}</p>
                                                 <p className="text-xs text-muted-foreground">
-                                                    Revision {item.revision} ·{' '}
-                                                    {item.parts.length
-                                                        ? item.parts.map((part) => `${part.type}-${part.id}`).join(', ')
-                                                        : 'Upload the original bundle with its full figure map and set data.'}
+                                                    {item.revision === '%%REVISION%%' ? (
+                                                        'Saved as artwork. The source has no valid revision.'
+                                                    ) : (
+                                                        <>
+                                                            Revision {item.revision} ·{' '}
+                                                            {item.parts.length
+                                                                ? item.parts
+                                                                      .map((part) => `${part.type}-${part.id}`)
+                                                                      .join(', ')
+                                                                : 'Upload the original bundle with its full figure map and set data.'}
+                                                        </>
+                                                    )}
                                                 </p>
                                             </div>
                                             {manage && item.parts.length > 0 && (
@@ -360,7 +368,13 @@ function Activate({ item }: { item: Pending }) {
     const form = useForm<{ library: string; metadata: File | null }>({ library: item.name, metadata: null });
     function submit(event: FormEvent) {
         event.preventDefault();
-        form.post('/clothing/activation', { forceFormData: true, onSuccess: () => setOpen(false) });
+        form.post('/clothing/activation', {
+            forceFormData: true,
+            onSuccess: () => {
+                form.reset();
+                setOpen(false);
+            },
+        });
     }
     return (
         <Dialog
@@ -503,6 +517,8 @@ function Upload({ converter }: { converter: boolean }) {
 function libraryStatus(lib: Library) {
     if (lib.installed) return 'Installed';
     if (!lib.downloadable) return 'No bundle available';
+    if (lib.revision === '%%REVISION%%')
+        return lib.pending ? 'Saved · No published revision' : 'File only · No published revision';
     if (lib.pending) return lib.wearable ? 'Saved · Check for matching set data' : 'Saved · Awaiting set data';
     return lib.wearable ? `Revision ${lib.revision}` : 'File only · Set data pending';
 }
@@ -512,6 +528,7 @@ function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) 
     const form = useForm<{ libraries: string[] }>({ libraries: [] });
     const selected = form.data.libraries;
     const available = libraries.filter((lib) => lib.downloadable && !lib.installed && (!lib.pending || lib.wearable));
+    const unsaved = available.filter((lib) => !lib.pending);
     function key(lib: Library) {
         return `${lib.name}:${lib.revision}`;
     }
@@ -521,7 +538,12 @@ function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) 
     }
     function submit(event: FormEvent) {
         event.preventDefault();
-        form.post('/clothing/sync', { onSuccess: () => setOpen(false) });
+        form.post('/clothing/sync', {
+            onSuccess: () => {
+                form.reset();
+                setOpen(false);
+            },
+        });
     }
     return (
         <>
@@ -530,14 +552,12 @@ function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) 
                     <Button
                         className="max-sm:min-h-11"
                         variant="outline"
-                        disabled={available.length === 0}
-                        onClick={() =>
-                            form.setData('libraries', selected.length ? [] : available.slice(0, 12).map(key))
-                        }
+                        disabled={!selected.length && !unsaved.length}
+                        onClick={() => form.setData('libraries', selected.length ? [] : unsaved.slice(0, 12).map(key))}
                     >
                         {selected.length
                             ? 'Clear selection'
-                            : available.length > 12
+                            : unsaved.length > 12
                               ? 'Select first 12'
                               : 'Select available'}
                     </Button>
