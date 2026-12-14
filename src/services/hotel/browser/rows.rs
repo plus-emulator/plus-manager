@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, Row};
 
+use super::schema::{self, Schema};
 use super::{Browser, Column, HotelError, MySql, PendingEdit, QueryBuilder, Result, Table, unavailable};
 
 type Values = BTreeMap<String, Option<String>>;
@@ -24,13 +25,20 @@ enum Kind {
 }
 
 #[derive(Deserialize, Serialize, Clone)]
-pub(super) struct Field {
+struct Field {
     name: String,
     kind: Kind,
     #[serde(default)]
     max: u64,
     #[serde(default)]
     primary: bool,
+}
+
+#[derive(Serialize)]
+pub(super) struct CreateField {
+    #[serde(flatten)]
+    rule: Field,
+    schema: Schema,
 }
 
 impl Field {
@@ -49,7 +57,7 @@ impl Field {
                 Kind::Timestamp => column.data_type == "timestamp",
                 _ => {
                     matches!(column.data_type.as_str(), "varchar" | "text")
-                        && column.max_chars.is_some_and(|max| max >= self.max as i64)
+                        && column.schema.max_chars.is_some_and(|max| max >= self.max as i64)
                 }
             }
     }
@@ -82,6 +90,33 @@ impl Field {
             return Err(HotelError::Content(format!("Check the value for {}.", self.name)));
         }
         Ok(())
+    }
+}
+
+pub(super) fn apply_policy(table: &str, name: &str, schema: &mut Schema) {
+    let Some(field) = RULES
+        .get(table)
+        .and_then(|fields| fields.iter().find(|f| f.name == name))
+    else {
+        return;
+    };
+    match (field.kind, schema.kind) {
+        (Kind::Flag | Kind::Number, schema::Kind::Integer) => {
+            if field.kind == Kind::Flag {
+                schema.kind = schema::Kind::Flag;
+            }
+            schema.min = Some(i128::from(field.kind == Kind::Number && name != "slot"));
+            schema.max = schema.max.map(|n| n.min(field.max.into()));
+        }
+        (Kind::Video | Kind::Image | Kind::Text, schema::Kind::Text) => {
+            schema.kind = match field.kind {
+                Kind::Video => schema::Kind::Video,
+                Kind::Image => schema::Kind::Image,
+                _ => schema::Kind::Text,
+            };
+            schema.limit = schema.limit.map(|n| n.min(field.max as i64));
+        }
+        _ => {}
     }
 }
 
@@ -128,14 +163,21 @@ pub(super) async fn allowed(conn: &mut MySqlConnection, name: &str, columns: &[C
 }
 
 impl Table {
-    pub(super) fn create_fields(&self) -> Vec<Field> {
+    pub(super) fn create_fields(&self) -> Vec<CreateField> {
         if !self.row_actions {
             return Vec::new();
         }
-        RULES[&self.name]
+        self.columns
             .iter()
-            .filter(|field| field.supplied())
-            .cloned()
+            .filter_map(|column| {
+                let rule = RULES[&self.name]
+                    .iter()
+                    .find(|f| f.name == column.name && f.supplied())?;
+                Some(CreateField {
+                    rule: rule.clone(),
+                    schema: column.schema.clone(),
+                })
+            })
             .collect()
     }
 }
@@ -198,16 +240,17 @@ async fn insert(conn: &mut MySqlConnection, table: &Table, values: &Values) -> R
     }
     let names = fields
         .iter()
-        .map(|f| format!("`{}`", f.name))
+        .map(|f| format!("`{}`", f.rule.name))
         .collect::<Vec<_>>()
         .join(", ");
     let mut query = QueryBuilder::<MySql>::new(format!("INSERT INTO `{}` ({names}) VALUES (", table.name));
     let mut params = query.separated(", ");
-    for field in &fields {
+    for CreateField { rule: field, schema } in &fields {
         let value = values
             .get(&field.name)
             .and_then(Option::as_deref)
             .ok_or_else(unavailable)?;
+        schema.validate(value)?;
         field.validate(value)?;
         params.push_bind(value);
     }

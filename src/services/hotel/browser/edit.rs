@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{Browser, Column, HotelError, MySql, QueryBuilder, Result, Table, unavailable};
+use super::{Browser, HotelError, MySql, QueryBuilder, Result, Table, unavailable};
 
 pub struct Change<'a> {
     pub table: &'a str,
@@ -17,8 +17,10 @@ pub struct Change<'a> {
 #[serde(deny_unknown_fields)]
 struct FieldChange {
     column: String,
-    original: String,
-    value: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    original: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    value: Option<String>,
 }
 
 pub struct PendingEdit {
@@ -33,41 +35,7 @@ impl PendingEdit {
     }
 }
 
-impl Column {
-    fn validate_value(&self, table: &str, value: &str) -> Result<()> {
-        if self.integer {
-            let number = value
-                .parse::<i128>()
-                .ok()
-                .filter(|n| n.to_string() == value)
-                .ok_or_else(|| HotelError::Content("Enter a whole number without leading zeros.".into()))?;
-            if number < 0
-                && (matches!(
-                    (table, self.name.as_str()),
-                    ("users", "credits") | ("user_currencies", "amount")
-                ) || matches!(
-                    self.name.as_str(),
-                    "price" | "cost_credits" | "cost_points" | "price_credits" | "price_points"
-                ))
-            {
-                return Err(HotelError::Content("Prices and balances cannot be negative.".into()));
-            }
-            if table == "catalog_offer_products" && self.name == "amount" && !(1..=1000).contains(&number) {
-                return Err(HotelError::Content("Enter a product quantity from 1 to 1000.".into()));
-            }
-        } else if matches!(self.data_type.as_str(), "decimal" | "float" | "double") {
-            if !value.parse::<f64>().is_ok_and(f64::is_finite) {
-                return Err(HotelError::Content("Enter a valid number.".into()));
-            }
-        } else if value.chars().count() as i64 > self.max_chars.unwrap_or(0) {
-            return Err(HotelError::Content("The value is too long for this column.".into()));
-        }
-        Ok(())
-    }
-}
-
-fn activity_guard(schema: &Table) -> Option<String> {
-    let table = schema.name.as_str();
+pub(super) fn activity_guard(table: &str) -> Option<String> {
     let offline = |owner: &str| format!("EXISTS (SELECT 1 FROM users u WHERE u.id={owner} AND u.online=0)");
     let empty =
         |room: &str| format!("({room}=0 OR EXISTS (SELECT 1 FROM rooms r WHERE r.id={room} AND r.users_now=0))");
@@ -117,8 +85,8 @@ impl Browser {
         }
         let field = FieldChange {
             column: change.column.to_owned(),
-            original: change.original.to_owned(),
-            value: change.value.to_owned(),
+            original: Some(change.original.to_owned()),
+            value: Some(change.value.to_owned()),
         };
         self.prepare_changes(change.table, change.keys, &[field]).await
     }
@@ -153,18 +121,28 @@ impl Browser {
             if !field.editable || changes[..index].iter().any(|other| other.column == change.column) {
                 return Err(unavailable());
             }
-            if !plain_text(&change.value)
-                || change.value == change.original
-                || change.original.ends_with('…')
-                || change.original.chars().count() > 512
+            if (change.value.is_none() || change.original.is_none()) && !field.schema.allow_null {
+                return Err(unavailable());
+            }
+            if change.value == change.original
+                || change
+                    .original
+                    .as_deref()
+                    .is_some_and(|s| s.ends_with('…') || s.chars().count() > 512)
+                || change
+                    .value
+                    .as_deref()
+                    .is_some_and(|s| !plain_text(s) && !(s.is_empty() && field.data_type == "enum"))
             {
                 return Err(HotelError::Content(format!(
                     "Enter a different, nonempty plain text value of up to 512 characters for {}.",
                     field.name
                 )));
             }
-            super::rows::validate_edit(table, &field.name, &change.value)?;
-            field.validate_value(table, &change.value)?;
+            if let Some(value) = &change.value {
+                field.schema.validate(value)?;
+                super::rows::validate_edit(table, &field.name, value)?;
+            }
             fields.push((field, change));
         }
         let mut ids = Vec::new();
@@ -187,7 +165,7 @@ impl Browser {
                 let expected = if original { &change.original } else { &change.value };
                 query
                     .push(format!(
-                        "BINARY CAST(`{}` AS CHAR CHARACTER SET utf8mb4)=BINARY ",
+                        "BINARY CAST(`{}` AS CHAR CHARACTER SET utf8mb4) <=> BINARY ",
                         field.name
                     ))
                     .push_bind(expected);
@@ -201,7 +179,7 @@ impl Browser {
             query.push(format!("`{}`=", field.name)).push_bind(&change.value);
         }
         query.push(" WHERE ");
-        if let Some(condition) = activity_guard(&schema) {
+        if let Some(condition) = activity_guard(&schema.name) {
             query.push(condition).push(" AND ");
         }
         identify(&mut query, true);
@@ -231,8 +209,10 @@ impl Browser {
             .iter()
             .map(|(field, change)| {
                 let mut label = format!("{}.{} ({row})", schema.name, field.name);
-                if field.integer {
-                    label.push_str(&format!(" {} -> {}", change.original, change.value));
+                if field.integer
+                    && let (Some(original), Some(value)) = (&change.original, &change.value)
+                {
+                    label.push_str(&format!(" {original} -> {value}"));
                 }
                 label
             })

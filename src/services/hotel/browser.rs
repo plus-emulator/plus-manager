@@ -1,6 +1,7 @@
 mod edit;
 pub(super) mod rows;
 pub use rows::Action;
+mod schema;
 mod select;
 
 use crate::config::hotel::HotelConfig;
@@ -45,7 +46,7 @@ pub struct Page {
     columns: Vec<Column>,
     rows: Vec<Vec<Option<String>>>,
     more: bool,
-    create_fields: Vec<rows::Field>,
+    create_fields: Vec<rows::CreateField>,
     deletable: bool,
 }
 
@@ -63,8 +64,8 @@ struct Column {
     extra: String,
     #[serde(skip)]
     data_type: String,
-    #[serde(skip)]
-    max_chars: Option<i64>,
+    #[sqlx(flatten)]
+    schema: schema::Schema,
 }
 
 struct Table {
@@ -181,6 +182,7 @@ impl Browser {
         }
         for column in &mut table.columns {
             column.editable &= keyed;
+            column.schema.allow_null &= keyed;
         }
         Ok(Page {
             table: table.name,
@@ -209,7 +211,13 @@ impl Table {
         let mut columns = sqlx::query_as::<_, Column>(
             "SELECT c.COLUMN_NAME AS name, c.COLUMN_KEY='PRI' AS `primary`,
                 c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint') AS `integer`,
-                c.EXTRA AS extra, c.DATA_TYPE AS data_type,
+                c.EXTRA AS extra, c.DATA_TYPE AS data_type, c.COLUMN_TYPE AS sql_type,
+                c.IS_NULLABLE='YES' AS nullable,
+                c.COLUMN_KEY='' AND c.COLUMN_NAME NOT IN (
+                    SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?
+                    UNION
+                    SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?
+                ) AS allow_null,
                 FIND_IN_SET('insert', c.PRIVILEGES)>0 AS insertable,
                 FIND_IN_SET('select', c.PRIVILEGES)>0 AND c.IS_GENERATED='NEVER'
                   AND c.DATA_TYPE NOT IN ('blob','tinyblob','mediumblob','longblob','binary','varbinary','bit') AS readable,
@@ -223,6 +231,8 @@ impl Table {
              WHERE c.TABLE_SCHEMA=DATABASE() AND BINARY c.TABLE_NAME=BINARY ?
                AND t.TABLE_TYPE='BASE TABLE' AND t.ENGINE='InnoDB' ORDER BY c.ORDINAL_POSITION"
         )
+        .bind(&name)
+        .bind(&name)
         .bind(&name)
         .fetch_all(&mut *conn)
         .await?;
@@ -250,8 +260,11 @@ impl Table {
             .bind(&name)
             .fetch_one(conn)
             .await?;
+        let optional_text =
+            !rows::reviewed(&name) && name != "catalog_offer_products" && edit::activity_guard(&name).is_none();
         for column in &mut columns {
             column.editable &= safe;
+            column.apply_schema(&name, optional_text);
         }
         Ok(Self {
             name,
