@@ -23,7 +23,7 @@ const pages = import.meta.glob<React.ComponentType>(
         '../pages/Error.tsx',
         '../pages/Auth/*.tsx',
         '../pages/Account/Edit.tsx',
-        '../pages/{Admins,Assets,Audit,Catalogue,Clothing,Database,Firewall,Furniture,Hotel,Maintenance,Plugins,Roles,Server,Themes,WebServer}/Index.tsx',
+        '../pages/{Admins,Assets,Audit,Backups,Catalogue,Clothing,Database,Firewall,Furniture,Hotel,Maintenance,Plugins,Roles,Server,Themes,WebServer}/Index.tsx',
         '../pages/{Assets,Emulator}/Show.tsx',
         '../pages/WebServer/Config.tsx',
         '../pages/Server/Logs.tsx',

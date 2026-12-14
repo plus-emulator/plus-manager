@@ -81,6 +81,13 @@ function start({ action, target, confirmation }: DemoRequest['data']): DemoPage 
 
 export function maintenance(request: DemoRequest): DemoPage | undefined {
     const { path, method } = request;
+    if (path === '/backups' && method === 'get') {
+        return {
+            component: 'Backups/Index',
+            props: { configured: false, backups: null, bucket: null, nightly: false },
+            url: path,
+        };
+    }
     if (path === '/maintenance' && method === 'get') return maintenancePage();
     if (path === '/maintenance' && method === 'post') return start(request.data);
 }

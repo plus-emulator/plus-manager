@@ -2,7 +2,7 @@
 
 ## Connect Cloudflare R2
 
-Open **Server > R2 backups** to see archives uploaded by Linux or Windows hotels. Manager 0.9.0 and later can use the private bucket key from installer 2.13.0 on the same server. This page works even if local maintenance is off. Choose **Recovery steps** to copy a backup to the hotel server. You need the `backups.restore` permission. Retrieving the files does not replace the live database.
+Open **Server > R2 backups** to see archives uploaded by Linux or Windows hotels. Manager 0.9.0 and later can use the private bucket key from installer 2.13.0 on the same server. The installer asks before linking the panel. The key can read all saved passwords in backups, write objects and delete unlocked backups. Choose **yes** only if you trust the Manager service. This page works even if local maintenance is off. Choose **Recovery steps** to copy a backup to the hotel server. You need the `backups.restore` permission. Retrieving the files does not replace the live database.
 
 ### Connect a separate Manager host
 
