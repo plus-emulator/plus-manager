@@ -134,3 +134,29 @@ async fn setup_codes_and_recovery_codes_cannot_be_replayed(app: Application) -> 
         .assert_invalid(&["code"]);
     Ok(())
 }
+
+#[laravel::test]
+async fn two_factor_failures_have_a_daily_limit_across_sessions(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    app.put("/account/two-factor")
+        .acting_as(&owner)
+        .form([("required", "1"), ("current_password", "password")])
+        .await
+        .assert_redirect_to("/two-factor");
+    for _ in 0..4 {
+        for _ in 0..5 {
+            app.post("/two-factor")
+                .acting_as(&owner)
+                .form([("code", "abcdef"), ("current_password", "password")])
+                .await
+                .assert_invalid(&["code"]);
+        }
+        laravel::rate_limit::clear(&format!("two-factor:{}", owner.id)).await?;
+    }
+    app.post("/two-factor")
+        .acting_as(&owner)
+        .form([("code", "abcdef"), ("current_password", "password")])
+        .await
+        .assert_invalid_messages(&[("code", "daily limit")]);
+    Ok(())
+}

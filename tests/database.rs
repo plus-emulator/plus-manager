@@ -273,5 +273,10 @@ async fn database_edits_respect_player_and_room_activity(app: Application) -> la
             response.assert_json_path_where("error", |message: String| !message.is_empty());
         }
     }
+    app.assert_database_has(
+        "audit_logs",
+        json!({"action":"database.edit","target":"user_currencies.amount (user_id=71002, type=5) 25 -> 31"}),
+    )
+    .await;
     Ok(())
 }
