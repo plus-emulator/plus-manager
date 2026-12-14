@@ -750,3 +750,95 @@ async fn page_artwork_can_be_picked_changed_and_cleared_independently(app: Appli
         .unwrap();
     Ok(())
 }
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn catalogue_page_access_and_child_order(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let viewer = support::admin_with(&[app::support::permissions::Permission::CatalogueView]).await?;
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    app.post("/catalogue/page-sorts")
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
+    app.get("/catalogue/roles").acting_as(&viewer).await.assert_forbidden();
+    app.get("/catalogue/roles")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_json_path_where("roles", |roles: Vec<serde_json::Value>| {
+            roles
+                .iter()
+                .any(|r| r["key"] == "catalog.pages.administrator" && r["name"] == "Administrator")
+        });
+    let caption = format!("Role test {}", std::process::id());
+    app.post("/catalogue/pages")
+        .acting_as(&owner)
+        .json(json!({"caption":caption,"position":1,"visible":true,"minimum_role":"catalog.pages.administrator"}))
+        .await
+        .assert_session_missing("error");
+    let id = sqlx::query_scalar::<_, i32>("SELECT id FROM catalog_pages WHERE caption=? ORDER BY id DESC LIMIT 1")
+        .bind(&caption)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let access = || {
+        sqlx::query_scalar::<_, Option<String>>("SELECT required_permission FROM catalog_pages WHERE id=?")
+            .bind(id)
+            .fetch_one(&pool)
+    };
+    assert_eq!(access().await.unwrap().as_deref(), Some("catalog.pages.administrator"));
+    let path = format!("/catalogue/pages/{id}");
+    for key in [
+        "staff",
+        "catalog.pages.fake_role",
+        "catalog.pages.trial_moderator",
+        "everyone",
+    ] {
+        app.put(&path)
+            .acting_as(&owner)
+            .json(json!({"caption":caption,"position":1,"visible":true,"minimum_role":key}))
+            .await;
+        let expected = match key {
+            "everyone" => None,
+            "catalog.pages.trial_moderator" => Some(key),
+            _ => Some("catalog.pages.administrator"),
+        };
+        assert_eq!(access().await.unwrap().as_deref(), expected);
+    }
+    sqlx::query(
+        "INSERT INTO catalog_pages (parent_id,caption,position) VALUES (?,'Zebra',0),(?,'avocado',1),(?,'Bee',5)",
+    )
+    .bind(id)
+    .bind(id)
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    app.post("/catalogue/page-sorts")
+        .acting_as(&owner)
+        .json(json!({"page_id":id}))
+        .await
+        .assert_redirect()
+        .assert_session_missing("error");
+    let names =
+        sqlx::query_scalar::<_, String>("SELECT caption FROM catalog_pages WHERE parent_id=? ORDER BY position,id")
+            .bind(id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(names, ["avocado", "Bee", "Zebra"]);
+    sqlx::query("DELETE FROM catalog_pages WHERE parent_id=?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM catalog_pages WHERE id=?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    Ok(())
+}
