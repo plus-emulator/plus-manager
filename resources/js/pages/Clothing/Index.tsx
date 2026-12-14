@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { CustomSet } from './CustomSet';
 import { useCan } from '@/hooks/use-can';
 
 type ClothingSet = {
@@ -81,6 +82,7 @@ export default function Index({
     sets,
     libraries,
     pending = [],
+    setTypes,
 }: Props) {
     const can = useCan();
     const manage = can('clothing.manage');
@@ -190,7 +192,7 @@ export default function Index({
                                     Awaiting set data ({pending.length})
                                 </summary>
                                 <p className="px-4 pb-3 text-muted-foreground">
-                                    Files are saved. Players can wear them once you add matching set data.
+                                    Create a custom set from the saved parts or upload matching set data.
                                 </p>
                                 <ul className="max-h-96 divide-y overflow-y-auto">
                                     {pending.map((item) => (
@@ -207,7 +209,12 @@ export default function Index({
                                                         : 'Upload the original bundle with its full figure map and set data.'}
                                                 </p>
                                             </div>
-                                            {manage && item.parts.length > 0 && <Activate item={item} />}
+                                            {manage && item.parts.length > 0 && (
+                                                <div className="flex flex-wrap gap-2 max-sm:w-full">
+                                                    <CustomSet library={item} palettes={setTypes} />
+                                                    <Activate item={item} />
+                                                </div>
+                                            )}
                                         </li>
                                     ))}
                                 </ul>
