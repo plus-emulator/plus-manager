@@ -433,7 +433,7 @@ def download(target, folder):
     if shutil.disk_usage(folder).free < 2 * expected + MINIMUM_FREE_BYTES:
         raise OSError("Insufficient space for the download")
     archive = folder / "archive.tar"
-    command([*rclone, "copyto", "--max-size", f"{expected}B", remote, str(archive)])
+    command([*rclone, "copyto", "--max-transfer", f"{expected}B", "--cutoff-mode", "hard", remote, str(archive)])
     if size(archive) != expected:
         raise ValueError("Incomplete download")
     return archive
