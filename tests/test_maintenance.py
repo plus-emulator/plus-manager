@@ -393,7 +393,7 @@ class MaintenanceTests(unittest.TestCase):
                 archive = jobs.download(STAMP + "-database", folder)
             self.assertEqual(
                 self.calls.call_args_list[-1],
-                call([*rclone, "copyto", "--max-size", "1000B", remote, str(archive)]),
+                call([*rclone, "copyto", "--max-transfer", "1000B", "--cutoff-mode", "hard", remote, str(archive)]),
             )
             self.assertEqual(archive.parent, folder)
 
