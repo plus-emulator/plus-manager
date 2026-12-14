@@ -24,7 +24,7 @@ export function ChangeRow({ table, action, ...handlers }: Props) {
         action.kind === 'create'
             ? action.fields.map((field) => {
                   const value = draft[field.name] ?? '';
-                  return { ...field, value, valid: !fieldError(field.schema, value) };
+                  return { ...field, value, valid: value !== '' && !fieldError(field.schema, value) };
               })
             : [];
     const values =

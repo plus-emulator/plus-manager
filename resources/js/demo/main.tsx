@@ -12,7 +12,7 @@ import { web } from './web';
 import { access, ownerPermissions } from './access';
 import { account, signedIn } from './account';
 import { changeRow, database } from './database';
-import { queryDatabase } from './database-query';
+import { queryDatabase, readRow } from './database-query';
 import { content, lookup } from './content';
 import { services } from './services';
 import type { DemoPage, DemoRequest } from './types';
@@ -73,6 +73,11 @@ function databaseResponse(request: DemoRequest) {
     const { path, method, data } = request;
     if (path === '/database/queries' && method === 'post') {
         const response = queryDatabase(request, can);
+        record(response.result ? 'database.query' : 'database.denied', response.result?.table ?? path);
+        return response;
+    }
+    if (path === '/database/rows' && method === 'get') {
+        const response = readRow(request, can);
         record(response.result ? 'database.query' : 'database.denied', response.result?.table ?? path);
         return response;
     }

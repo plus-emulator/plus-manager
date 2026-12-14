@@ -64,7 +64,7 @@ async fn database_queries_read_every_column_and_reject_unsafe_sql(app: Applicati
         .await
         .assert_ok()
         .assert_inertia()
-        .each("database.tables", |table| table.equals("browsable", true));
+        .each("database.tables", |table| table.equals("browsable", true).etc());
     app.post(path)
         .acting_as(&owner)
         .json(json!({"sql":"SELECT id FROM furniture LIMIT 2","page":2}))
@@ -244,10 +244,16 @@ async fn every_column_is_listed_and_only_generated_values_are_read_only(app: App
         assert_eq!(columns[index]["name"], name);
     }
     let furniture = browse("furniture").await.assert_ok().json();
-    assert_eq!(
-        read_only(&furniture["result"]["columns"]),
-        ["furnidata_sprite_id", "furnidata_classname"]
-    );
+    let computed = ["furnidata_sprite_id", "furnidata_classname"];
+    assert_eq!(read_only(&furniture["result"]["columns"]), computed);
+    let generated = furniture["result"]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|column| column["generated"] == true)
+        .map(|column| column["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(generated, computed);
     let roles = browse("roles").await.assert_ok().json();
     assert_eq!(read_only(&roles["result"]["columns"]), Vec::<&str>::new());
     browse("plugin_once_keys")

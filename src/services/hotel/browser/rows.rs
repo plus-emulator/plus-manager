@@ -83,7 +83,7 @@ impl Field {
                         .bytes()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
             }
-            Kind::Text => super::edit::plain_text(value) && value.chars().count() <= self.max as usize,
+            Kind::Text => !value.is_empty() && value.chars().count() <= self.max as usize,
             _ => false,
         };
         if !valid {
@@ -121,11 +121,13 @@ pub(super) fn apply_policy(table: &str, name: &str, schema: &mut Schema) {
 }
 
 pub(super) fn validate_edit(table: &str, column: &str, value: &str) -> Result<()> {
-    if let Some(fields) = RULES.get(table) {
-        let field = fields.iter().find(|f| f.name == column).ok_or_else(unavailable)?;
-        field.validate(value)?;
+    let rule = RULES
+        .get(table)
+        .and_then(|fields| fields.iter().find(|field| field.name == column));
+    match rule {
+        Some(field) if field.supplied() && field.kind != Kind::Text => field.validate(value),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 pub(in crate::services::hotel) fn reviewed(name: &str) -> bool {

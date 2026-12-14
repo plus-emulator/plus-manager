@@ -1,7 +1,9 @@
 use serde::{Serialize, Serializer};
 use sqlx::FromRow;
 
-use super::{Column, HotelError, Result, product, rows};
+use super::{Column, HotelError, Result, product, rows, unavailable};
+
+pub(super) const VALUE_CHARS: usize = 65_535;
 
 #[derive(Clone, Copy, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -13,6 +15,7 @@ pub(super) enum Kind {
     Flag,
     Video,
     Image,
+    Binary,
     #[default]
     Other,
 }
@@ -21,6 +24,7 @@ pub(super) enum Kind {
 pub(super) struct Schema {
     sql_type: String,
     nullable: bool,
+    #[sqlx(skip)]
     pub(super) allow_null: bool,
     #[sqlx(skip)]
     pub(super) allow_empty: bool,
@@ -46,24 +50,33 @@ fn serialize_bound<S: Serializer>(value: &Option<i128>, serializer: S) -> std::r
 }
 
 impl Column {
-    pub(super) fn apply_schema(&mut self, table: &str, optional_text: bool) {
+    pub(super) fn apply_schema(&mut self, table: &str) {
         let schema = &mut self.schema;
         let unsigned = schema.sql_type.split_ascii_whitespace().any(|part| part == "unsigned");
-        schema.limit = schema.max_chars.map(|n| n.min(512));
+        let characters = matches!(
+            self.data_type.as_str(),
+            "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext"
+        );
+        let value_chars = VALUE_CHARS as i64;
+        schema.limit = schema.max_chars.map(|chars| chars.min(value_chars));
         schema.kind = match self.data_type.as_str() {
-            "date" | "datetime" | "time" | "timestamp" => {
-                schema.limit = Some(26);
-                Kind::Text
-            }
             "decimal" | "float" | "double" => {
                 schema.min = unsigned.then_some(0);
                 Kind::Decimal
             }
-            "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" => Kind::Text,
             "enum" => {
                 schema.options = enum_choices(&schema.sql_type).unwrap_or_default();
                 self.editable &= !schema.options.is_empty();
                 Kind::Enum
+            }
+            "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" => {
+                schema.limit = schema.max_chars.map(|bytes| bytes.saturating_mul(2).min(value_chars));
+                Kind::Binary
+            }
+            "bit" | "vector" | "geometry" | "point" | "linestring" | "polygon" | "multipoint" | "multilinestring"
+            | "multipolygon" | "geometrycollection" => {
+                self.editable = false;
+                Kind::Other
             }
             _ if self.integer
                 && matches!(
@@ -105,34 +118,37 @@ impl Column {
                 schema.max = Some(max);
                 Kind::Integer
             }
-            _ => Kind::Other,
+            _ => {
+                schema.limit = schema.limit.or(Some(64));
+                Kind::Text
+            }
         };
         rows::apply_policy(table, &self.name, schema);
+        schema.allow_null = self.editable && schema.nullable;
+        schema.allow_empty = match schema.kind {
+            Kind::Text if table == product::TABLE => self.name == "extra_param",
+            Kind::Text => characters && (table, self.name.as_str()) != ("users", "username"),
+            Kind::Binary => true,
+            _ => false,
+        };
         if table == product::TABLE {
             schema.product_target = product::target(&self.name);
-            schema.allow_null = self.editable && schema.nullable && schema.product_target.is_some();
-            schema.allow_empty = self.name == "extra_param" && schema.kind == Kind::Text;
             if schema.kind == Kind::Integer && self.name != "position" {
                 schema.min = Some(i128::from(self.name != "pet_type"));
             }
-            return;
         }
-        if table == "users" {
-            schema.allow_null = self.editable && schema.nullable;
-            schema.allow_empty =
-                schema.kind == Kind::Text && self.data_type.ends_with("char") && self.name != "username";
-            return;
-        }
-        schema.allow_null &= optional_text
-            && schema.nullable
-            && self.editable
-            && schema.kind == Kind::Text
-            && !self.name.ends_with("_id");
     }
 }
 
 impl Schema {
+    pub(super) fn stores_bytes(&self) -> bool {
+        matches!(self.kind, Kind::Binary | Kind::Other)
+    }
+
     pub(super) fn validate(&self, value: &str) -> Result<()> {
+        if value.is_empty() && !self.allow_empty && self.kind != Kind::Enum {
+            return Err(HotelError::Content("Enter a value for this column.".into()));
+        }
         match self.kind {
             Kind::Integer | Kind::Flag => {
                 let number = value
@@ -157,7 +173,15 @@ impl Schema {
             Kind::Enum if !self.options.iter().any(|choice| choice == value) => {
                 return Err(HotelError::Content("Choose one of the listed values.".into()));
             }
-            _ if self.limit.is_none_or(|n| value.chars().count() as i64 > n) => {
+            Kind::Binary
+                if !value.len().is_multiple_of(2) || !value.bytes().all(|c| matches!(c, b'0'..=b'9' | b'A'..=b'F')) =>
+            {
+                return Err(HotelError::Content(
+                    "Enter the bytes as pairs of hex digits, such as 0AFF.".into(),
+                ));
+            }
+            Kind::Other => return Err(unavailable()),
+            _ if self.limit.is_some_and(|n| value.chars().count() as i64 > n) => {
                 return Err(HotelError::Content("The value is too long for this column.".into()));
             }
             _ => {}

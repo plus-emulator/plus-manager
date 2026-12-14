@@ -15,7 +15,7 @@ import {
 
 import type { ChangeHandlers } from './ChangeDialog';
 import { ChangeRow, type CreateField } from './ChangeRow';
-import { EditRow } from './EditRow';
+import { EditRow, rowFields } from './EditRow';
 import type { Column } from './Structure';
 
 export type Preview =
@@ -49,10 +49,13 @@ export function SqlPreview({ preview, table, columns, rows, create_fields, ...ha
         const values = Object.fromEntries(columns.map(({ name }, i) => [name, row[i]]));
         return <DeletePreview {...handlers} table={table} keys={keys} values={values} />;
     }
-    const fields = columns.flatMap(({ name, schema }, i) =>
-        Object.hasOwn(preview.values, name) ? [{ column: name, original: row[i], schema }] : [],
+    return (
+        <EditRow
+            {...handlers}
+            table={table}
+            action={{ kind: 'edit', keys, fields: rowFields(columns, row), prefill: preview.values }}
+        />
     );
-    return <EditRow {...handlers} table={table} action={{ kind: 'edit', keys, fields, prefill: preview.values }} />;
 }
 
 function DeletePreview({

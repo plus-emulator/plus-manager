@@ -103,14 +103,7 @@ function edit(table: Table, data: DemoRequest['data']) {
         if (!isRow(change)) return unavailable;
         const { column, original, value } = change;
         const field = table.columns.find((c) => c.name === column);
-        if (
-            !column ||
-            !field?.editable ||
-            field.primary ||
-            Object.hasOwn(patch, column) ||
-            original === value ||
-            value === undefined
-        )
+        if (!column || !field?.editable || Object.hasOwn(patch, column) || original === value || value === undefined)
             return unavailable;
         if (row[column] !== original) return conflict;
         if (original === null && !field.schema.allow_null) return unavailable;
@@ -119,6 +112,9 @@ function edit(table: Table, data: DemoRequest['data']) {
         if (field.schema.kind === 'decimal' && !Number.isFinite(Number(value))) return 'Enter a finite number.';
         patch[column] = value;
     }
+    const moved = { ...row, ...patch };
+    if (rows.some((other, at) => at !== index && names.every((name) => other[name] === moved[name])))
+        return 'MariaDB did not accept the change: Duplicate entry for key PRIMARY. Nothing was saved.';
     if ('updated_at' in row) patch.updated_at = timestamp();
     if (table.update) table.update(index, patch);
     else Object.assign(row, patch);

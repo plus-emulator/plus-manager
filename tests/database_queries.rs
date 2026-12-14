@@ -252,7 +252,7 @@ async fn readers_sort_by_any_column_from_the_table_header(app: Application) -> l
     browse(json!({"sql":table,"page":1}))
         .await
         .assert_ok()
-        .assert_json_path("result.order", json!(null));
+        .assert_json_path("result.order", json!({"column":"id","descending":false}));
     browse(json!({"sql":table,"page":1,"sort":"missing"}))
         .await
         .assert_ok()

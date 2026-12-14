@@ -1,5 +1,5 @@
-import { Undo2Icon } from 'lucide-react';
-import type { ChangeEvent, RefCallback } from 'react';
+import { KeyRoundIcon, Undo2Icon } from 'lucide-react';
+import { useState, type ChangeEvent, type RefCallback } from 'react';
 
 import { NativeSelect } from '@/components/native-select';
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 
 export type FieldSchema = {
     sql_type: string;
-    kind: 'integer' | 'decimal' | 'enum' | 'text' | 'flag' | 'image' | 'video' | 'other';
+    kind: 'integer' | 'decimal' | 'enum' | 'text' | 'flag' | 'image' | 'video' | 'binary' | 'other';
     nullable: boolean;
     allow_null: boolean;
     allow_empty: boolean;
@@ -32,6 +32,10 @@ export function fieldHint({ kind, min, max, limit }: FieldSchema): string {
             );
         case 'video':
             return '11-character YouTube video ID';
+        case 'binary':
+            return (
+                'Hex digits, two for each byte' + (limit === null ? '' : '. Up to ' + Math.floor(limit / 2) + ' bytes')
+            );
         case 'text':
             return limit === null ? '' : 'Up to ' + limit + ' characters';
         default:
@@ -44,9 +48,6 @@ export function fieldError(schema: FieldSchema, value: string | null): string | 
     if (!value && !schema.allow_empty && schema.kind !== 'enum') return 'Enter a value.';
     if (schema.limit !== null && Array.from(value).length > schema.limit) {
         return 'Use at most ' + schema.limit + ' characters.';
-    }
-    if (value.trim() !== value || /[<>\p{Cc}\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(value)) {
-        return 'Remove angle brackets, control characters and spaces at either end.';
     }
     switch (schema.kind) {
         case 'enum':
@@ -71,6 +72,8 @@ export function fieldError(schema: FieldSchema, value: string | null): string | 
             return /^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(value) && !value.includes('..') ? null : fieldHint(schema);
         case 'video':
             return /^[a-zA-Z0-9_-]{11}$/.test(value) ? null : fieldHint(schema);
+        case 'binary':
+            return /^(?:[0-9A-F]{2})*$/.test(value) ? null : 'Enter the bytes as pairs of hex digits, such as 0AFF.';
         case 'text':
             return null;
         case 'other':
@@ -85,32 +88,49 @@ type Props = {
     schema: FieldSchema;
     value: string | null;
     original?: string | null;
+    primary?: boolean;
+    readOnly?: string | null;
     onChange: (value: string | null) => void;
     inputRef?: RefCallback<FieldControl>;
 };
 
-export function Field({ name, schema, value, original, onChange, inputRef }: Props) {
+function hasLineBreak(text: string | null | undefined) {
+    return !!text && /[\r\n]/.test(text);
+}
+
+function lineEnding(text: string | null | undefined) {
+    return text?.includes('\r\n') ? '\r\n' : text?.includes('\r') ? '\r' : '\n';
+}
+
+export function Field({ name, schema, value, original, primary, readOnly, onChange, inputRef }: Props) {
     const editing = original !== undefined;
+    const locked = !!readOnly;
     const changed = editing && original !== value;
-    const error = (editing ? changed : !!value) && fieldError(schema, value);
+    const error = !locked && (editing ? changed : !!value) && fieldError(schema, value);
     const { kind, limit } = schema;
+    const [multiline] = useState(
+        () => kind === 'text' && ((limit !== null && limit > 100) || hasLineBreak(original) || hasLineBreak(value)),
+    );
     const unsigned = schema.min !== null && !schema.min.startsWith('-');
     const options = kind === 'flag' ? ['0', '1'] : schema.options;
     const selected = value === null ? -1 : options.indexOf(value);
-    const count = limit !== null && (kind === 'text' || kind === 'image' || kind === 'video');
-    const hint = error || (kind === 'text' ? '' : fieldHint(schema));
+    const count = !locked && limit !== null && (kind === 'text' || kind === 'image' || kind === 'video');
+    const hint = error || readOnly || (kind === 'text' ? '' : fieldHint(schema));
     const input = {
         id: (editing ? 'edit-' : 'row-') + name,
         ref: inputRef,
-        required: value !== null && !schema.allow_empty,
+        required: !locked && value !== null && !schema.allow_empty,
         value: value ?? '',
-        onChange: (event: ChangeEvent<FieldControl>) => onChange(event.target.value),
+        onChange: (event: ChangeEvent<FieldControl>) =>
+            onChange(kind === 'binary' ? event.target.value.toUpperCase() : event.target.value),
         'aria-invalid': !!error,
         'aria-describedby': hint || count ? 'hint-' + name : undefined,
         className: 'h-9 font-mono max-sm:h-11 pointer-coarse:h-11',
     };
     const text = {
         ...input,
+        className: input.className + ' read-only:bg-muted/50',
+        readOnly: locked,
         placeholder: value === null ? 'NULL' : undefined,
         autoComplete: 'off',
         autoCapitalize: 'off',
@@ -123,7 +143,8 @@ export function Field({ name, schema, value, original, onChange, inputRef }: Pro
             className="grid items-start gap-1.5 p-3 data-[changed=true]:bg-primary/5 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4"
         >
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:grid">
-                <label htmlFor={input.id} className="font-mono text-sm font-medium">
+                <label htmlFor={input.id} className="font-mono text-sm font-medium wrap-anywhere">
+                    {primary && <KeyRoundIcon className="mr-1 inline size-3.5 text-primary" aria-label="Primary key" />}
                     {name}
                 </label>
                 <span className="font-mono text-xs wrap-anywhere text-muted-foreground">{schema.sql_type}</span>
@@ -133,6 +154,7 @@ export function Field({ name, schema, value, original, onChange, inputRef }: Pro
                     {kind === 'enum' || kind === 'flag' ? (
                         <NativeSelect
                             {...input}
+                            disabled={locked}
                             value={selected < 0 ? '' : selected}
                             onChange={(event) => onChange(options[Number(event.target.value)])}
                         >
@@ -151,11 +173,13 @@ export function Field({ name, schema, value, original, onChange, inputRef }: Pro
                                 </option>
                             ))}
                         </NativeSelect>
-                    ) : kind === 'text' && limit !== null && limit > 100 ? (
+                    ) : multiline ? (
                         <textarea
                             {...text}
                             rows={3}
-                            className="min-h-20 w-full min-w-0 resize-y rounded-lg border border-input bg-transparent px-2.5 py-2 font-mono text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm dark:bg-input/30"
+                            value={(value ?? '').replace(/\r\n?/g, '\n')}
+                            onChange={(event) => onChange(event.target.value.replace(/\n/g, lineEnding(original)))}
+                            className="min-h-20 w-full min-w-0 resize-y rounded-lg border border-input bg-transparent px-2.5 py-2 font-mono text-base outline-none read-only:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm dark:bg-input/30"
                         />
                     ) : (
                         <Input
@@ -169,7 +193,7 @@ export function Field({ name, schema, value, original, onChange, inputRef }: Pro
                             }
                         />
                     )}
-                    {editing && schema.allow_null && (
+                    {editing && !locked && schema.allow_null && (
                         <Button
                             size="sm"
                             variant="outline"
@@ -181,7 +205,7 @@ export function Field({ name, schema, value, original, onChange, inputRef }: Pro
                             Set NULL
                         </Button>
                     )}
-                    {editing && (
+                    {editing && !locked && (
                         <Button
                             size="icon-lg"
                             variant="ghost"

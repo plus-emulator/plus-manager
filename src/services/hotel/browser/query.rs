@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use super::schema::VALUE_CHARS;
 use super::{HotelError, Result, Table, rows};
 
 type Values = BTreeMap<String, Option<String>>;
@@ -14,13 +15,20 @@ pub enum Preview {
     Delete,
 }
 
+#[derive(Serialize)]
+pub struct Order {
+    pub(super) column: String,
+    pub(super) descending: bool,
+}
+
 pub struct Query {
     pub preview: Option<Preview>,
     pub(super) table: String,
     pub(super) columns: Vec<String>,
     pub(super) filters: Vec<Filter>,
-    pub(super) order: Option<(String, bool)>,
+    pub(super) order: Option<Order>,
     pub(super) limit: u32,
+    pub(super) whole_key: bool,
 }
 
 pub(super) struct Filter {
@@ -77,7 +85,7 @@ pub fn parse(sql: &str) -> Result<Query> {
         if !descending {
             input.take("ASC");
         }
-        Some((column, descending))
+        Some(Order { column, descending })
     } else {
         None
     };
@@ -103,6 +111,7 @@ pub fn parse(sql: &str) -> Result<Query> {
         filters,
         order,
         limit,
+        whole_key: false,
     })
 }
 
@@ -172,6 +181,7 @@ impl<'a> Input<'a> {
             ));
         }
         Ok(Query {
+            whole_key: !matches!(preview, Preview::Create(_)),
             table,
             preview: Some(preview),
             columns: vec![],
@@ -282,23 +292,46 @@ impl<'a> Input<'a> {
 }
 
 impl Query {
+    pub(super) fn row(table: &str, keys: BTreeMap<String, String>) -> Self {
+        let filters = keys
+            .into_iter()
+            .map(|(column, value)| Filter {
+                column,
+                operator: "=",
+                value: Some(value),
+            })
+            .collect();
+        Self {
+            preview: None,
+            table: table.to_owned(),
+            columns: vec![],
+            filters,
+            order: None,
+            limit: 1,
+            whole_key: true,
+        }
+    }
+
+    pub fn sorted_by(mut self, column: String, descending: bool) -> Self {
+        if self.preview.is_none() && !self.whole_key {
+            self.order = Some(Order { column, descending });
+        }
+        self
+    }
+
     pub(super) fn validate_target(&self, table: &Table) -> Result<()> {
-        let Some(preview) = &self.preview else {
-            return Ok(());
-        };
-        if let Preview::Create(values) = preview {
+        if let Some(Preview::Create(values)) = &self.preview {
             return rows::validate_insert(&table.create_fields(), values);
+        }
+        if !self.whole_key {
+            return Ok(());
         }
         if !table.full_key
             || table.keys().count() != self.filters.len()
             || !table.keys().all(|key| {
-                key.integer
-                    && self.filters.iter().any(|f| {
-                        f.column == key.name
-                            && f.value
-                                .as_ref()
-                                .is_some_and(|id| id.parse::<u64>().is_ok_and(|n| n.to_string() == *id))
-                    })
+                self.filters
+                    .iter()
+                    .any(|filter| filter.column == key.name && filter.operator == "=" && filter.value.is_some())
             })
         {
             return Err(HotelError::Content(format!(
@@ -306,7 +339,7 @@ impl Query {
                 table.key_hint()
             )));
         }
-        if matches!(preview, Preview::Delete) && !table.row_actions {
+        if matches!(self.preview, Some(Preview::Delete)) && !table.row_actions {
             return Err(invalid(
                 "Deletion is unavailable for this table. Check Row actions for supported tables.",
             ));
@@ -315,10 +348,7 @@ impl Query {
     }
 
     pub(super) fn validate_row(&self, table: &Table, rows: &[Vec<Option<String>>]) -> Result<()> {
-        let Some(preview) = &self.preview else {
-            return Ok(());
-        };
-        if matches!(preview, Preview::Create(_)) {
+        if !self.whole_key {
             return Ok(());
         }
         let [row] = rows else {
@@ -334,27 +364,28 @@ impl Query {
                 return Err(invalid("The row key must match exactly."));
             }
         }
-        let complete = |v: &Option<String>| v.as_ref().is_none_or(|s| !s.ends_with('…'));
-        if let Preview::Edit(values) = preview {
-            for (name, value) in values {
-                let Some((field, original)) = table.columns.iter().zip(row).find(|(c, _)| c.name == *name) else {
-                    return Err(super::unavailable());
-                };
-                if !field.editable
-                    || !complete(original)
-                    || (!field.schema.allow_null && (original.is_none() || value.is_none()))
-                {
-                    return Err(invalid(
-                        "Choose editable fields with complete values. Check Structure for column access.",
-                    ));
-                }
-                if let Some(value) = value {
-                    field.schema.validate(value)?;
-                    rows::validate_edit(&table.name, name, value)?;
+        let complete = |v: &Option<String>| v.as_ref().is_none_or(|s| s.chars().count() <= VALUE_CHARS);
+        match &self.preview {
+            Some(Preview::Edit(values)) => {
+                for (name, value) in values {
+                    let Some((field, original)) = table.columns.iter().zip(row).find(|(c, _)| c.name == *name) else {
+                        return Err(super::unavailable());
+                    };
+                    if !field.editable || !complete(original) || (!field.schema.allow_null && value.is_none()) {
+                        return Err(invalid(
+                            "Choose editable fields with complete values. Check Structure for column access.",
+                        ));
+                    }
+                    if let Some(value) = value {
+                        field.schema.validate(value)?;
+                        rows::validate_edit(&table.name, name, value)?;
+                    }
                 }
             }
-        } else if !row.iter().all(complete) {
-            return Err(invalid("A row with truncated values cannot be deleted."));
+            Some(Preview::Delete) if !row.iter().all(complete) => {
+                return Err(invalid("A row with truncated values cannot be deleted."));
+            }
+            _ => {}
         }
         Ok(())
     }

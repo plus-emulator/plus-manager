@@ -213,6 +213,9 @@ fn hotel_routes(route: &mut Router) {
                         .post("/database/queries", hotel::database_queries::store)
                         .middleware(hotel::database::limit_requests(false));
                     route
+                        .get("/database/rows", hotel::database_rows::show)
+                        .middleware(hotel::database::limit_requests(false));
+                    route
                         .post("/database/rows", hotel::database_rows::store)
                         .middleware(require_permission(Permission::DatabaseCreate))
                         .middleware(hotel::database::limit_requests(true));

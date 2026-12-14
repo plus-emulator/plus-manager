@@ -10,14 +10,16 @@ type Props = {
     table: string;
     columns: Column[];
     sql: string;
+    sorted: boolean;
     onApply: (sql: string) => void;
+    onReset: () => void;
 };
 
-const empty = { filter: '', operator: '=', value: '', sort: '', direction: 'ASC' };
+const empty = { filter: '', operator: '=', value: '' };
 
-export function BrowseTools({ table, columns, sql, onApply }: Props) {
+export function BrowseTools({ table, columns, sql, sorted, onApply, onReset }: Props) {
     const [draft, setDraft] = useState(empty);
-    const { filter, operator, value, sort, direction } = draft;
+    const { filter, operator, value } = draft;
     const field = columns.find(({ name }) => name === filter);
     const choices = field ? choicesFor(field.schema) : [];
     const needsValue = operator !== 'IS NULL' && operator !== 'IS NOT NULL';
@@ -29,7 +31,6 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
         next += ' WHERE ' + field.name + ' ' + operator;
         if (needsValue) next += " '" + value.replaceAll("'", "''") + "'";
     }
-    if (sort) next += ' ORDER BY ' + sort + ' ' + direction;
     let error = '';
     if (new TextEncoder().encode(next).length > 4096) {
         error = 'Shorten the filter to keep the query within 4096 bytes.';
@@ -43,7 +44,6 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
         error = 'Enter a number, such as 12.5.';
     }
     const invalid = !!error && value !== '';
-    const names = columns.map(({ name }) => <option key={name}>{name}</option>);
 
     return (
         <form
@@ -65,7 +65,9 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
                 }}
             >
                 <option value="">Filter by column</option>
-                {names}
+                {columns.map(({ name }) => (
+                    <option key={name}>{name}</option>
+                ))}
             </NativeSelect>
             {field && (
                 <>
@@ -123,36 +125,16 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
                         ))}
                 </>
             )}
-            <NativeSelect
-                aria-label="Sort by column"
-                className="flex-1 basis-36"
-                value={sort}
-                onChange={(event) => setDraft({ ...draft, sort: event.target.value })}
-            >
-                <option value="">Sort by column</option>
-                {names}
-            </NativeSelect>
-            {sort && (
-                <NativeSelect
-                    aria-label="Sort direction"
-                    className="w-32"
-                    value={direction}
-                    onChange={(event) => setDraft({ ...draft, direction: event.target.value })}
-                >
-                    <option value="ASC">Ascending</option>
-                    <option value="DESC">Descending</option>
-                </NativeSelect>
-            )}
             <Button type="submit" disabled={next === sql || !!error}>
                 Apply
             </Button>
-            {(next !== base || sql !== base) && (
+            {(next !== base || sql !== base || sorted) && (
                 <Button
                     type="button"
                     variant="outline"
                     onClick={() => {
                         setDraft(empty);
-                        if (sql !== base) onApply(base);
+                        if (sql !== base || sorted) onReset();
                     }}
                 >
                     Reset

@@ -11,6 +11,9 @@ pub struct QueryInput {
     #[validate(required, max_length(4096))]
     sql: String,
     page: u32,
+    #[validate(max_length(64))]
+    sort: Option<String>,
+    descending: Option<bool>,
 }
 
 pub async fn store(
@@ -38,6 +41,10 @@ pub async fn store(
             if required.is_some_and(|permission| !permissions.contains(&permission)) {
                 laravel::abort!(403);
             }
+            let query = match &input.sort {
+                Some(column) => query.sorted_by(column.clone(), input.descending.unwrap_or(false)),
+                None => query,
+            };
             browser.query(query, input.page).await
         }
         Err(error) => Err(error),
