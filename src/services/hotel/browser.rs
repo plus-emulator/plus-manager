@@ -1,8 +1,10 @@
 mod edit;
+mod product;
 pub(super) mod rows;
 pub use rows::Action;
+mod query;
 mod schema;
-mod select;
+pub use query::{Preview, Query, parse};
 
 use crate::config::hotel::HotelConfig;
 use laravel::{config::Section, container::singleton};
@@ -42,6 +44,7 @@ async fn browser(config: Section<HotelConfig>) -> laravel::Result<Browser> {
 
 #[derive(Serialize)]
 pub struct Page {
+    preview: Option<Preview>,
     pub table: String,
     columns: Vec<Column>,
     rows: Vec<Vec<Option<String>>>,
@@ -93,13 +96,16 @@ impl Browser {
             .ok_or_else(|| HotelError::Content("Set up the restricted browser account in BROWSER_DATABASE_URL.".into()))
     }
 
-    pub async fn query(&self, sql: &str, page: u32) -> Result<Page> {
-        let select = select::parse(sql)?;
+    pub async fn query(&self, select: Query, page: u32) -> Result<Page> {
+        if select.preview.is_some() && page != 1 {
+            return Err(HotelError::Content("Row previews have one page.".into()));
+        }
         if !(1..=10000).contains(&page) {
             return Err(HotelError::Content("Choose a page from 1 to 10000.".into()));
         }
         let mut tx = self.connection()?.begin_with("START TRANSACTION READ ONLY").await?;
         let mut table = Table::load(&mut tx, &select.table).await?;
+        select.validate_target(&table)?;
         let projection = if select.columns.is_empty() {
             table.columns.iter().collect()
         } else {
@@ -152,7 +158,11 @@ impl Browser {
             .push_bind(select.limit + 1)
             .push(" OFFSET ")
             .push_bind((page - 1) * select.limit);
-        let mut data = query.build().persistent(false).fetch_all(&mut *tx).await?;
+        let mut data = if matches!(select.preview, Some(Preview::Create(_))) {
+            Vec::new()
+        } else {
+            query.build().persistent(false).fetch_all(&mut *tx).await?
+        };
         tx.commit().await?;
         let more = data.len() > select.limit as usize;
         data.truncate(select.limit as usize);
@@ -171,6 +181,7 @@ impl Browser {
             }
             rows.push(cells);
         }
+        select.validate_row(&table, &rows)?;
         let keyed = table.full_key && table.keys().all(|key| projection.iter().any(|c| c.name == key.name));
         let deletable = table.row_actions && projection.len() == table.columns.len();
         let create_fields = table.create_fields();
@@ -185,6 +196,7 @@ impl Browser {
             column.schema.allow_null &= keyed;
         }
         Ok(Page {
+            preview: select.preview,
             table: table.name,
             columns: table.columns,
             rows,
@@ -221,7 +233,9 @@ impl Table {
                 FIND_IN_SET('insert', c.PRIVILEGES)>0 AS insertable,
                 FIND_IN_SET('select', c.PRIVILEGES)>0 AND c.IS_GENERATED='NEVER'
                   AND c.DATA_TYPE NOT IN ('blob','tinyblob','mediumblob','longblob','binary','varbinary','bit') AS readable,
-                FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.COLUMN_KEY IN ('','MUL') AND c.EXTRA=''
+                FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.EXTRA=''
+                  AND (c.COLUMN_KEY IN ('','MUL') OR (BINARY c.TABLE_NAME='catalog_offer_products'
+                    AND c.COLUMN_KEY='PRI' AND c.COLUMN_NAME IN ('offer_id','position')))
                   AND (c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint','decimal','float','double')
                     OR (c.DATA_TYPE IN ('char','varchar','tinytext','text','mediumtext','longtext','enum')
                       AND c.CHARACTER_SET_NAME IN ('utf8mb4','utf8mb3','utf8'))) AS editable,
@@ -258,12 +272,16 @@ impl Table {
              WHERE db_name=DATABASE() AND table_name=?)",
             )
             .bind(&name)
-            .fetch_one(conn)
+            .fetch_one(&mut *conn)
             .await?;
-        let optional_text =
-            !rows::reviewed(&name) && name != "catalog_offer_products" && edit::activity_guard(&name).is_none();
+        let move_keys = safe
+            && name == product::TABLE
+            && key_count == 2
+            && columns.iter().filter(|c| c.primary).all(|c| c.editable)
+            && rows::independent(conn, &name).await?;
+        let optional_text = !rows::reviewed(&name) && name != product::TABLE && edit::activity_guard(&name).is_none();
         for column in &mut columns {
-            column.editable &= safe;
+            column.editable &= safe && (!column.primary || move_keys);
             column.apply_schema(&name, optional_text);
         }
         Ok(Self {
@@ -275,7 +293,21 @@ impl Table {
     }
 
     fn column(&self, name: &str) -> Result<&Column> {
-        self.columns.iter().find(|c| c.name == name).ok_or_else(unavailable)
+        self.columns.iter().find(|c| c.name == name).ok_or_else(|| {
+            HotelError::Content(format!(
+                "Choose a readable column in {}. {}",
+                self.name,
+                self.key_hint()
+            ))
+        })
+    }
+
+    fn key_hint(&self) -> String {
+        if !self.full_key {
+            return "Check Structure for available columns.".into();
+        }
+        let keys = self.keys().map(|key| key.name.as_str()).collect::<Vec<_>>().join(", ");
+        format!("The primary key uses {keys}.")
     }
 
     fn keys(&self) -> impl Iterator<Item = &Column> {

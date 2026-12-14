@@ -14,12 +14,21 @@ Back up the hotel database and asset folders together before importing. Only use
    HAB_CONVERTER=/usr/local/bin/hab-converter
    ```
 
+   For catalogue previews, set `Catalogue images` and `Furniture` in `ASSET_ROOTS`. Manager reads page icons and headers from the first folder and furniture icons from the `icons` subfolder of the second. You can add `Catalogue icons=/srv/manager/catalogue-icons` for missing files. Keep the extra PNG icons and GIF headers directly in that folder.
+
+   Add `Badges=/srv/hotel-files/c_images/album1584` to `ASSET_ROOTS` using your badge folder. Manager looks for the exact badge code with a `.gif` or `.png` extension. For missing artwork, put a copy in the `badges` subfolder under `Catalogue icons`, such as `/srv/manager/catalogue-icons/badges/WP010.gif`. A badge without artwork still shows its code. Catalogue search accepts badge codes.
+
 2. Use a dedicated account for the PlusEMU database. Encode special characters in the connection URL. For a remote server, use a hostname that matches its trusted TLS certificate. Grant only the permissions you need.
 
    | Feature | MariaDB permissions |
    | --- | --- |
    | Furniture | `SELECT` on `furniture` to browse, `INSERT` to import and `UPDATE` to edit |
-   | Catalogue | `SELECT` on `furniture`, `catalog_pages`, `catalog_offers`, `catalog_page_offers` and `catalog_offer_products`. To create pages and offers, add `INSERT` on the four catalogue tables. To edit them, add `UPDATE` on `catalog_pages` and `catalog_offers`. |
+   | Browse the catalogue | `SELECT` on `furniture`, `catalog_pages`, `catalog_page_images`, `catalog_page_texts`, `catalog_offers`, `catalog_page_offers` and `catalog_offer_products` |
+   | Create catalogue pages, offers and bundles | `INSERT` on `catalog_pages`, `catalog_offers`, `catalog_page_offers` and `catalog_offer_products` |
+   | Edit or move pages and offers | `UPDATE` on `catalog_pages` and `catalog_offers`, plus `UPDATE` on the `page_id` and `position` columns of `catalog_page_offers` |
+   | Set catalogue page access | `UPDATE (required_permission)` on `catalog_pages`, `SELECT (id, slug, name, weight)` on `roles` and `SELECT (role_id, permission_key)` on `role_permissions` |
+   | Edit page artwork and availability | `UPDATE` on `catalog_pages.icon` and `catalog_pages.enabled`, plus `INSERT`, `UPDATE (image)` and `DELETE` on `catalog_page_images` |
+   | Remove offers from a page or delete empty pages | `DELETE` on `catalog_page_offers` and `catalog_pages` |
    | Hotel settings | `SELECT` on `server_settings` to read and `UPDATE` to edit |
    | Database checks | `SELECT` for `CHECK TABLE QUICK`. Add `INSERT` for `ANALYZE TABLE`. These checks cover `catalog_pages`, `catalog_offers`, `furniture` and `server_settings`. |
 
@@ -34,6 +43,20 @@ Back up the hotel database and asset folders together before importing. Only use
    Only install the executable if its checksum passed. Manager uses it for HabboAssets and manual `.nitro` uploads. You can upload a matching `.hab` bundle without it.
 
 5. Restart Manager. Under **Roles**, grant `furniture.view` to browse and `furniture.manage` to import or edit. Give catalogue editors both `catalogue.view` and `catalogue.manage`.
+
+## Preview an asset
+
+Select an icon in **Furniture**, **Clothing** or **Assets**. Choose **1×** for the original size, **2×** or **4×** for a closer look, or **Fit** for a large image. Opening a preview leaves your import selection unchanged.
+
+Manager uses local furniture icons when available. Your browser can request missing icons, clothing previews and full renders from HabboAssets using the item class, library name or set ID. These requests use no API token. The artwork comes from HabboAssets and can differ from a custom bundle. If the full render is missing, Manager keeps the available thumbnail.
+
+In **Assets**, images open directly from the hotel. To preview `.hab` and `.nitro` bundles there, include the folders you want staff to browse in `ASSET_ROOTS`. For example, with the hotel path above, use the following setting.
+
+```dotenv
+ASSET_ROOTS="Furniture=/var/www/hotel/hotel-files/assets/furniture,Icons=/var/www/hotel/hotel-files/c_images/hof_furni/icons,Clothing=/var/www/hotel/hotel-files/assets/figure"
+```
+
+Only include folders that staff with `assets.view` should be able to download from. Staff with `assets.manage` can also change files in these folders.
 
 ## Get an API key
 

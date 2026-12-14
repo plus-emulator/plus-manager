@@ -160,7 +160,7 @@ async fn database_editors_change_one_catalogue_product_by_both_keys(app: Applica
         .assert_ok()
         .assert_json_path("result.columns.9.editable", true)
         .assert_json_path("result.columns.3.editable", true)
-        .assert_json_path("result.columns.0.editable", false);
+        .assert_json_path("result.columns.0.editable", true);
     let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
         .await
         .unwrap();
@@ -505,5 +505,110 @@ async fn schema_flags_follow_the_catalogue_and_furniture_editors(app: Applicatio
             assert_eq!(column["schema"]["max"], "1");
         }
     }
+    Ok(())
+}
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires the disposable browser schema and sample offers"]
+async fn product_row_edits_switch_targets_and_move_by_original_keys(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let read = || {
+        app.post("/database/queries")
+            .acting_as(&owner)
+            .json(json!({"sql":"SELECT * FROM catalog_offer_products WHERE offer_id=71005 ORDER BY position","page":1}))
+    };
+    read()
+        .await
+        .assert_ok()
+        .assert_json_count_at("result.columns", 11)
+        .assert_json_path("result.columns.0.editable", true)
+        .assert_json_path("result.columns.1.editable", true)
+        .assert_json_path("result.columns.2.editable", true)
+        .assert_json_path("result.columns.3.schema.allow_null", true)
+        .assert_json_path("result.columns.4.schema.allow_null", true)
+        .assert_json_path("result.columns.10.name", "extra_param")
+        .assert_json_path("result.columns.10.editable", true);
+    let save = |offer: &str, position: &str, changes: serde_json::Value| {
+        let mut body = product_edit(changes);
+        body["keys"] = json!(json!({"offer_id":offer,"position":position}).to_string());
+        app.put("/database/rows").acting_as(&owner).json(body)
+    };
+    let effect = json!({"column":"product_type","original":"furni","value":"effect"});
+    let clear = json!({"column":"furniture_id","original":"2","value":null});
+    let target = json!({"column":"effect_id","original":null,"value":"19"});
+    let move_to = json!({"column":"offer_id","original":"71005","value":"71006"});
+    let position = json!({"column":"position","original":"1","value":"2"});
+    for changes in [
+        json!([effect, target]),
+        json!([effect, clear]),
+        json!([effect, clear, target]),
+        json!([{"column":"furniture_id","original":"2","value":"4294967295"}]),
+        json!([{"column":"position","original":"1","value":"0"}]),
+        json!([{"column":"offer_id","original":"71005","value":"5"}]),
+        json!([{"column":"offer_id","original":"71005","value":"1234567890"}]),
+    ] {
+        save("71005", "1", changes)
+            .await
+            .assert_ok()
+            .assert_json_path_where("error", |e: String| !e.is_empty());
+    }
+    read().await.assert_json_path("result.rows.1.3", "2");
+    save(
+        "71005",
+        "1",
+        json!([move_to, position, {"column":"extra_param","original":"","value":"20"}]),
+    )
+    .await
+    .assert_ok()
+    .assert_json_path("error", json!(null));
+    read().await.assert_json_count_at("result.rows", 1);
+    save(
+        "71005",
+        "0",
+        json!([move_to, {"column":"position","original":"0","value":"1"}]),
+    )
+    .await
+    .assert_json_path_where("error", |e: String| !e.is_empty());
+    save(
+        "71006",
+        "2",
+        json!([
+            {"column":"offer_id","original":"71006","value":"71005"},
+            {"column":"position","original":"2","value":"1"},
+            {"column":"extra_param","original":"20","value":""}
+        ]),
+    )
+    .await
+    .assert_json_path("error", json!(null));
+    read().await.assert_json_path("result.rows.1.10", "");
+    save(
+        "71006",
+        "0",
+        json!([effect, {"column":"furniture_id","original":"3","value":null}, target]),
+    )
+    .await
+    .assert_json_path("error", json!(null));
+    save(
+        "71006",
+        "0",
+        json!([
+            {"column":"product_type","original":"effect","value":"pet"},
+            {"column":"effect_id","original":"19","value":null},
+            {"column":"pet_type","original":null,"value":"0"}
+        ]),
+    )
+    .await
+    .assert_json_path("error", json!(null));
+    save(
+        "71006",
+        "0",
+        json!([
+            {"column":"product_type","original":"pet","value":"furni"},
+            {"column":"pet_type","original":"0","value":null},
+            {"column":"furniture_id","original":null,"value":"3"}
+        ]),
+    )
+    .await
+    .assert_json_path("error", json!(null));
     Ok(())
 }

@@ -83,7 +83,7 @@ jobs:
                     python3 scripts/browser-grants.py hotel --host % | admin
                   admin -NBe 'SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()' |
                     python3 scripts/browser-grants.py hotel --host % --row-actions | admin
-                  cargo test --locked --test database --test database_keys --test database_rows -- --ignored --test-threads=1
+                  cargo test --locked --test database --test database_queries --test database_keys --test database_rows -- --ignored --test-threads=1
 
     frontend:
         name: Frontend

@@ -12,6 +12,7 @@ export type EditAction = {
     keys: Record<string, string>;
     fields: EditableField[];
     focus?: string;
+    prefill?: Record<string, string | null>;
 };
 
 export function EditRow({
@@ -20,17 +21,40 @@ export function EditRow({
     onClose,
     ...handlers
 }: ChangeHandlers & { table: string; action: EditAction }) {
-    const [draft, setDraft] = useState(() =>
-        Object.fromEntries(action.fields.map(({ column, original }) => [column, original])),
-    );
+    const [draft, setDraft] = useState(() => ({
+        ...Object.fromEntries(action.fields.map(({ column, original }) => [column, original])),
+        ...action.prefill,
+    }));
     const [search, setSearch] = useState('');
     const focus = useRef<FieldControl>(null);
     const changes = action.fields
         .filter(({ column, original }) => draft[column] !== original)
         .map((field) => ({ ...field, value: draft[field.column] }));
-    const valid = changes.every(({ value, schema }) => !fieldError(schema, value));
+    const productType = table === 'catalog_offer_products' ? draft.product_type : null;
+    const target = action.fields.find(({ schema }) => productType && schema.product_target === productType);
+    const incompatible = action.fields.find(
+        ({ column, schema }) =>
+            productType && schema.product_target && schema.product_target !== productType && draft[column] !== null,
+    );
+    const message = incompatible
+        ? `Set ${incompatible.column} to NULL or choose ${incompatible.schema.product_target} as the product type.`
+        : target && !draft[target.column]
+          ? `Enter ${target.column} for this product type.`
+          : null;
+    const valid = !message && changes.every(({ value, schema }) => !fieldError(schema, value));
     const dirty = changes.length > 0;
     const visible = action.fields.filter(({ column }) => column.toLowerCase().includes(search.trim().toLowerCase()));
+
+    function change(column: string, value: string | null) {
+        const next = { ...draft, [column]: value };
+        if (column === 'product_type' && productType) {
+            for (const field of action.fields) {
+                const type = field.schema.product_target;
+                if (type) next[field.column] = type === value ? (draft[field.column] ?? field.original) : null;
+            }
+        }
+        setDraft(next);
+    }
 
     useEffect(() => {
         if (!dirty) return;
@@ -45,10 +69,13 @@ export function EditRow({
         <ChangeDialog
             {...handlers}
             kind="edit"
+            initialReview={!!action.prefill && dirty && valid}
             target={table}
             initialField={focus}
             onClose={() => {
-                if (!dirty || window.confirm('Discard your changes to this row?')) onClose();
+                const unchanged =
+                    action.prefill && action.fields.every(({ column }) => action.prefill?.[column] === draft[column]);
+                if (!dirty || unchanged || window.confirm('Discard your changes to this row?')) onClose();
             }}
             payload={{
                 table,
@@ -86,6 +113,12 @@ export function EditRow({
                             {changes.length} of {action.fields.length} changed
                         </span>
                     </div>
+                    {productType && (
+                        <p className="text-sm text-muted-foreground">
+                            Changing the type clears other product references. Disable the affected offers before
+                            changing the offer or position.
+                        </p>
+                    )}
                     <div className="min-h-0 divide-y overflow-y-auto overscroll-contain rounded-lg border">
                         {visible.map(({ column, original, schema }) => (
                             <Field
@@ -101,14 +134,14 @@ export function EditRow({
                                           }
                                         : undefined
                                 }
-                                onChange={(value) => setDraft({ ...draft, [column]: value })}
+                                onChange={(value) => change(column, value)}
                             />
                         ))}
                         {!visible.length && <p className="p-4 text-muted-foreground">No matching fields.</p>}
                     </div>
                     {!valid && (
                         <p role="alert" className="text-destructive">
-                            Check the highlighted fields.{' '}
+                            {message ?? 'Check the highlighted fields.'}{' '}
                             {search && (
                                 <button className="underline" onClick={() => setSearch('')}>
                                     Show all fields

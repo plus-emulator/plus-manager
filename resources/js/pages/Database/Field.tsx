@@ -10,6 +10,8 @@ export type FieldSchema = {
     kind: 'integer' | 'decimal' | 'enum' | 'text' | 'flag' | 'image' | 'video' | 'other';
     nullable: boolean;
     allow_null: boolean;
+    allow_empty: boolean;
+    product_target: string | null;
     options: string[];
     min: string | null;
     max: string | null;
@@ -39,7 +41,7 @@ export function fieldHint({ kind, min, max, limit }: FieldSchema): string {
 
 export function fieldError(schema: FieldSchema, value: string | null): string | null {
     if (value === null) return schema.allow_null ? null : 'Enter a value.';
-    if (!value && schema.kind !== 'enum') return 'Enter a value.';
+    if (!value && !schema.allow_empty && schema.kind !== 'enum') return 'Enter a value.';
     if (schema.limit !== null && Array.from(value).length > schema.limit) {
         return 'Use at most ' + schema.limit + ' characters.';
     }
@@ -100,7 +102,7 @@ export function Field({ name, schema, value, original, onChange, inputRef }: Pro
     const input = {
         id: (editing ? 'edit-' : 'row-') + name,
         ref: inputRef,
-        required: value !== null,
+        required: value !== null && !schema.allow_empty,
         value: value ?? '',
         onChange: (event: ChangeEvent<FieldControl>) => onChange(event.target.value),
         'aria-invalid': !!error,
@@ -124,7 +126,7 @@ export function Field({ name, schema, value, original, onChange, inputRef }: Pro
                 <label htmlFor={input.id} className="font-mono text-sm font-medium">
                     {name}
                 </label>
-                <span className="font-mono text-xs text-muted-foreground">{schema.sql_type}</span>
+                <span className="font-mono text-xs wrap-anywhere text-muted-foreground">{schema.sql_type}</span>
             </div>
             <div className="grid min-w-0 gap-1">
                 <div className="flex items-start gap-1">

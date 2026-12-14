@@ -25,7 +25,7 @@ fn policy(nonce: &str, dev_server: Option<&str>) -> String {
         "default-src 'self'".to_owned(),
         format!("script-src 'self' 'nonce-{nonce}'{dev}"),
         format!("style-src 'self' 'unsafe-inline'{dev}"),
-        format!("img-src 'self' data: blob: https://cdn.habboassets.com{dev}"),
+        format!("img-src 'self' data: blob: https://cdn.habboassets.com https://www.habboassets.com/imaging/{dev}"),
         format!("font-src 'self' data:{dev}"),
         format!("connect-src 'self'{socket}"),
         "object-src 'none'".to_owned(),

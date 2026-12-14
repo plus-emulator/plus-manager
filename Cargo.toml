@@ -9,6 +9,8 @@ publish = false
 name = "app"
 
 [dependencies]
+base64 = "0.22.1"
+rustix = { version = "1", features = ["fs"] }
 laravel-rust = { version = "0.3", features = ["database-sqlite"] }
 mimalloc = "0.1"
 flate2 = "1"

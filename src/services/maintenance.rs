@@ -91,6 +91,10 @@ struct Backup {
 
 #[derive(Serialize, Deserialize)]
 pub struct Status {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actions: Option<Vec<Action>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retention: Option<u32>,
     backups: Vec<Backup>,
     last: Option<Job>,
 }

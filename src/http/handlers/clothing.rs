@@ -33,6 +33,7 @@ pub struct Settings {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Upload {
+    keep_pending: Option<bool>,
     #[validate(required, max_kilobytes(256))]
     metadata: UploadedFile,
     #[validate(required, max_kilobytes(16384))]
@@ -61,6 +62,10 @@ pub async fn index(Query(query): Query<Browse>, clothing: Inject<Clothing>, prov
             problem,
             converter,
             sets => listing.sets,
+            pending => listing.pending.into_iter().map(|item| serde_json::json!({
+                "name": item.name, "revision": item.revision, "parts": item.parts
+            })).collect::<Vec<_>>(),
+            setTypes => listing.set_types,
             libraries => listing.libraries,
             total => listing.total,
             last_page => listing.last_page,
@@ -94,15 +99,48 @@ pub async fn store(
     provider: Inject<HabboAssets>,
     input: ValidRequest<Upload>,
 ) -> laravel::Result<Redirect> {
-    let import = Import::upload(&provider, &input.metadata, &input.bundle)
-        .await
-        .map_err(|error| invalid("bundle", error))?;
+    let import = Import::upload(
+        &provider,
+        &input.metadata,
+        &input.bundle,
+        input.keep_pending.unwrap_or(false),
+    )
+    .await
+    .map_err(|error| invalid("bundle", error))?;
     save(
         user,
         clothing,
         vec![import],
         AuditAction::ClothingUpload,
         "bundle",
+        input.request(),
+    )
+    .await
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Activation {
+    #[validate(required, max_length(64))]
+    library: String,
+    #[validate(required, max_kilobytes(256))]
+    metadata: UploadedFile,
+}
+
+pub async fn activate(
+    Authenticated(user): Authenticated<User>,
+    clothing: Inject<Clothing>,
+    input: ValidRequest<Activation>,
+) -> laravel::Result<Redirect> {
+    let import = Import::activate(&input.library, &input.metadata)
+        .await
+        .map_err(|error| invalid("metadata", error))?;
+    save(
+        user,
+        clothing,
+        vec![import],
+        AuditAction::ClothingUpload,
+        "metadata",
         input.request(),
     )
     .await
@@ -117,9 +155,17 @@ pub(super) async fn save(
     request: &Request,
 ) -> laravel::Result<Redirect> {
     let (actor, _) = super::authorize_write(user.id, Permission::ClothingManage).await?;
+    let pending = imports.iter().filter(|i| i.pending()).count();
+    let message = if pending == imports.len() {
+        "Clothing files saved. Add set data before players can wear them."
+    } else if pending > 0 {
+        "Some clothing is waiting for set data. Restart the emulator and reload the client for the available sets."
+    } else {
+        RESTART
+    };
     let target = clothing.install(imports).await.map_err(|error| invalid(field, error))?;
     AuditLog::record(&actor, action, Some(&target), request.ip()).await?;
-    Ok(Redirect::to("/clothing").with("status", RESTART))
+    Ok(Redirect::to("/clothing").with("status", message))
 }
 
 pub(super) fn invalid(field: &'static str, message: String) -> InvalidInput {

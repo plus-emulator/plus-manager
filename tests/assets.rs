@@ -694,3 +694,169 @@ async fn published_assets_are_not_group_or_world_writable(app: Application) -> l
     assert_eq!(support::mode(&roots.badges().join("NEW.gif")) & 0o022, 0);
     Ok(())
 }
+
+#[laravel::test]
+async fn catalogue_icons_only_serve_supported_artwork(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&[Permission::CatalogueView]).await?;
+    let other = admin_with(&[]).await?;
+    let roots = assets(&app);
+    let icons = roots.furniture().join("icons");
+    fs::create_dir(&icons)?;
+    fs::write(icons.join("chair_icon.png"), GIF)?;
+    let previews = roots.furniture().join("previews");
+    fs::create_dir(&previews)?;
+    fs::write(previews.join("block_2_icon.png"), GIF)?;
+    fs::write(previews.join("icon_11.png"), GIF)?;
+    fs::write(previews.join("banner.gif"), GIF)?;
+    std::os::unix::fs::symlink(icons.join("chair_icon.png"), previews.join("link_icon.png"))?;
+    fs::write(roots.badges().join("icon_5.png"), GIF)?;
+    std::os::unix::fs::symlink(roots.badges().join("notes.txt"), icons.join("secret_icon.png"))?;
+    app.swap(Assets::new(AssetsConfig {
+        roots: format!(
+            "Catalogue images={},Catalogue icons={},Furniture={}",
+            text(&roots.badges()),
+            text(&previews),
+            text(&roots.furniture())
+        ),
+        max_upload_mb: 64,
+    }));
+    for (query, kind) in [
+        ("kind=furni&name=chair", "image/png"),
+        ("kind=furni&name=block*2", "image/png"),
+        ("kind=page&name=11", "image/png"),
+        ("kind=header&name=banner", "image/gif"),
+        ("kind=page&name=5", "image/png"),
+        ("kind=header&name=ADM", "image/gif"),
+    ] {
+        let path = format!("/catalogue/icons?{query}");
+        app.get(&path).acting_as(&other).await.assert_forbidden();
+        app.get(&path)
+            .acting_as(&viewer)
+            .await
+            .assert_ok()
+            .assert_header("content-type", kind);
+    }
+    for query in [
+        "kind=furni&name=secret",
+        "kind=furni&name=link",
+        "kind=page&name=vip",
+        "kind=header&name=..%2Fnotes",
+        "kind=other&name=chair",
+    ] {
+        app.get(format!("/catalogue/icons?{query}"))
+            .acting_as(&viewer)
+            .await
+            .assert_not_found();
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn bundle_previews_use_only_mapped_hotel_folders_and_authorized_icons(app: Application) -> laravel::Result<()> {
+    use app::config::hotel::ContentConfig;
+    use app::services::habbo_assets::HabboAssets;
+
+    let user = admin_with(&[Permission::AssetsView]).await?;
+    let dir = TempDir::new()?;
+    let hotel = dir.path();
+    let furniture = hotel.join("assets/furniture");
+    let clothing = hotel.join("assets/figure");
+    let icons = hotel.join("c_images/hof_furni/icons");
+    let unrelated = hotel.join("other");
+    for folder in [&furniture, &clothing, &icons, &unrelated] {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(furniture.join("chair.hab"), "chair")?;
+    fs::write(clothing.join("hat.nitro"), "hat")?;
+    fs::write(unrelated.join("private.hab"), "private")?;
+    app.swap(HabboAssets::new(ContentConfig {
+        hotel_files: Some(text(hotel).to_owned()),
+        ..Default::default()
+    }));
+    let roots = format!("Bundles={},Furniture={}", text(&hotel.join("assets")), text(&unrelated));
+    app.swap(Assets::new(AssetsConfig {
+        roots: roots.clone(),
+        max_upload_mb: 64,
+    }));
+    app.get("/assets/furniture")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("game_folder", Value::Null);
+    app.get("/assets/bundles?path=figure")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("game_folder.kind", "clothing");
+    let path = "/assets/bundles?path=furniture";
+    app.get(path)
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("game_folder", json!({"kind":"furniture","icons":null}));
+    app.swap(Assets::new(AssetsConfig {
+        roots: format!("{roots},Images={}", text(&hotel.join("c_images"))),
+        max_upload_mb: 64,
+    }));
+    app.get(path)
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals(
+            "game_folder",
+            json!({"kind":"furniture","icons":{"root":"images","path":"hof_furni/icons"}}),
+        );
+    Ok(())
+}
+
+#[laravel::test]
+async fn catalogue_badge_previews_only_read_badge_files(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&[Permission::CatalogueView]).await?;
+    let other = admin_with(&[Permission::AssetsView]).await?;
+    let roots = assets(&app);
+    let previews = roots.furniture();
+    fs::create_dir(previews.join("badges"))?;
+    fs::write(previews.join("badges/WP010.gif"), GIF)?;
+    fs::write(previews.join("badges/vip.gif"), GIF)?;
+    fs::write(previews.join("badges/Football_PT.png"), GIF)?;
+    fs::write(previews.join("header.gif"), GIF)?;
+    std::os::unix::fs::symlink(roots.badges().join("notes.txt"), roots.badges().join("alias.gif"))?;
+    std::os::unix::fs::symlink(previews.join("header.gif"), previews.join("badges/banner.gif"))?;
+    app.swap(Assets::new(AssetsConfig {
+        roots: format!("Badges={},Catalogue icons={}", text(&roots.badges()), text(&previews)),
+        max_upload_mb: 64,
+    }));
+    for (code, mime) in [
+        ("ADM", "image/gif"),
+        ("vip", "image/png"),
+        ("WP010", "image/gif"),
+        ("Football_PT", "image/png"),
+    ] {
+        let path = format!("/catalogue/icons?kind=badge&name={code}");
+        app.get(&path).acting_as(&other).await.assert_forbidden();
+        app.get(&path)
+            .acting_as(&viewer)
+            .await
+            .assert_ok()
+            .assert_header("content-type", mime);
+    }
+    for name in [
+        "alias",
+        "banner",
+        "header",
+        "ADM.gif",
+        "sub%2Finner",
+        "..%2FADM",
+        "not_found",
+    ] {
+        app.get(format!("/catalogue/icons?kind=badge&name={name}"))
+            .acting_as(&viewer)
+            .await
+            .assert_not_found();
+    }
+    Ok(())
+}

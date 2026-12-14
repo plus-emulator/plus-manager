@@ -46,7 +46,13 @@ export function Choice({
     );
 }
 
+export type EditorDialog = {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+};
+
 type EditorProps = {
+    dialog?: EditorDialog;
     title: string;
     trigger: string;
     description: string;
@@ -59,6 +65,7 @@ type EditorProps = {
 };
 
 export function HotelEditor({
+    dialog,
     title,
     trigger,
     description,
@@ -69,9 +76,10 @@ export function HotelEditor({
     disabled,
     onSaved,
 }: EditorProps) {
-    const [open, setOpen] = useState(false);
+    const [localOpen, setLocalOpen] = useState(false);
+    const { open, onOpenChange } = dialog ?? { open: localOpen, onOpenChange: setLocalOpen };
     return (
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogTrigger
                 render={
                     <Button disabled={disabled} className="max-sm:min-h-11" variant={edit ? 'outline' : 'default'} />
@@ -86,7 +94,7 @@ export function HotelEditor({
                     options={{ preserveScroll: true }}
                     onSuccess={(page) => {
                         if (!page.props.error) {
-                            setOpen(false);
+                            onOpenChange(false);
                             onSaved?.();
                         }
                     }}

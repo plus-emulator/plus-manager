@@ -1,12 +1,12 @@
 use std::collections::HashSet;
 
 use roxmltree::{Document, Node, ParsingOptions};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const INVALID: &str = "Check the library name, revision, figure map and wearable sets in the clothing metadata.";
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct Part {
     #[serde(rename = "type")]
     pub kind: String,
@@ -32,36 +32,38 @@ pub fn valid_name(name: &str) -> bool {
     name.len() <= 64 && crate::services::habbo_assets::valid_name(name)
 }
 
+pub const UNVERSIONED: &str = "%%REVISION%%";
+
 pub fn valid_revision(revision: &str) -> bool {
-    (1..=12).contains(&revision.len()) && revision.bytes().all(|c| c.is_ascii_digit())
+    revision == UNVERSIONED || (1..=12).contains(&revision.len()) && revision.bytes().all(|c| c.is_ascii_digit())
 }
 
 impl Library {
-    pub fn parse(info: &Value) -> Result<Self, String> {
+    pub fn parse(info: &Value, keep_pending: bool) -> Result<Self, String> {
         let name = info["library"].as_str().filter(|v| valid_name(v)).ok_or(INVALID)?;
         let revision = info["latest"].as_str().filter(|v| valid_revision(v)).ok_or(INVALID)?;
-        let map = parse_xml(&info["figuremap"])?;
-        let library = map.root_element();
-        if !library.has_tag_name("lib")
-            || library.attribute("id") != Some(name)
-            || library.attribute("revision") != Some(revision)
-        {
+        if revision == UNVERSIONED && !(keep_pending && info["figuremap"].is_null()) {
             return Err(INVALID.into());
         }
-        let parts = library
-            .children()
-            .filter(Node::is_element)
-            .map(Part::parse)
-            .collect::<Result<Vec<_>, _>>()?;
+        let parts = if keep_pending && info["figuremap"].is_null() {
+            Vec::new()
+        } else {
+            Self::parts(info, name, revision)?
+        };
+        let mut sets = Vec::new();
+        if keep_pending && (parts.is_empty() || info["figuredata"].as_array().is_some_and(Vec::is_empty)) {
+            return Ok(Self {
+                name: name.into(),
+                revision: revision.into(),
+                parts,
+                sets,
+            });
+        }
         let mapped: HashSet<_> = parts.iter().cloned().collect();
-        if !(1..=256).contains(&parts.len()) || parts.len() != mapped.len() {
-            return Err(INVALID.into());
-        }
         let entries = info["figuredata"]
             .as_array()
             .filter(|v| (1..=32).contains(&v.len()))
             .ok_or("This library has no supported wearable sets.")?;
-        let mut sets = Vec::new();
         for entry in entries {
             let doc = parse_xml(&entry["xml"])?;
             let group = doc.root_element();
@@ -86,6 +88,27 @@ impl Library {
             parts,
             sets,
         })
+    }
+
+    fn parts(info: &Value, name: &str, revision: &str) -> Result<Vec<Part>, String> {
+        let map = parse_xml(&info["figuremap"])?;
+        let library = map.root_element();
+        if !library.has_tag_name("lib")
+            || library.attribute("id") != Some(name)
+            || library.attribute("revision") != Some(revision)
+        {
+            return Err(INVALID.into());
+        }
+        let parts = library
+            .children()
+            .filter(Node::is_element)
+            .map(Part::parse)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mapped: HashSet<_> = parts.iter().cloned().collect();
+        if !(1..=256).contains(&parts.len()) || parts.len() != mapped.len() {
+            return Err(INVALID.into());
+        }
+        Ok(parts)
     }
 }
 
@@ -133,7 +156,7 @@ impl Wearable {
                 continue;
             }
             let part = Part::parse(child)?;
-            if !mapped.contains(&part) || !seen.insert(part.clone()) {
+            if !seen.insert(part.clone()) {
                 return Err("Each set part must occur once and belong to this library.".into());
             }
             let colorable = flag(child, "colorable")?;
@@ -158,6 +181,13 @@ impl Wearable {
         }
         if parts.is_empty() {
             return Err(INVALID.into());
+        }
+        let groups: HashSet<_> = seen.intersection(mapped).map(|p| p.id).collect();
+        let layers: HashSet<_> = seen.intersection(mapped).map(|p| &p.kind).collect();
+        for part in seen.difference(mapped) {
+            if !groups.contains(&part.id) || !layers.contains(&part.kind) {
+                return Err("Each set layer must match a mapped part group and type in this library.".into());
+            }
         }
         xml.push_str("</set>");
         let data = json!({

@@ -68,7 +68,7 @@ export function Structure({ columns, canEdit }: { columns: Column[]; canEdit: bo
                             </TableCell>
                             <TableCell>{schema.nullable ? 'Yes' : 'No'}</TableCell>
                             <TableCell>
-                                {primary ? (
+                                {primary && !editable ? (
                                     'Primary key'
                                 ) : canEdit && editable ? (
                                     <Badge variant="secondary">Editable</Badge>

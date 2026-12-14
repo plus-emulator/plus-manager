@@ -5,7 +5,7 @@ use roxmltree::{Document, Node, ParsingOptions};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{Import, Rules, metadata::Part, storage::Files};
+use super::{Import, Pending, Rules, metadata::Part, storage::Files};
 
 const BAD_DATA: &str = "Check that FigureData.json and FigureMap.json contain the Volt set types and libraries.";
 const BAD_XML: &str = "The emulator figuredata.xml does not match the client. Check the figure data before continuing.";
@@ -38,6 +38,23 @@ impl Wardrobe {
             return Err(BAD_DATA.into());
         }
         Ok(Self { data, map, files })
+    }
+
+    pub fn set_types(&self) -> Result<Vec<Value>, String> {
+        self.data["setTypes"]
+            .as_array()
+            .ok_or(BAD_DATA)?
+            .iter()
+            .map(|group| {
+                let kind = group["type"].as_str().ok_or(BAD_DATA)?;
+                let palette = group["paletteId"].as_u64().ok_or(BAD_DATA)?;
+                Ok(json!({"type":kind,"paletteId":palette}))
+            })
+            .collect()
+    }
+
+    pub fn waiting(&self) -> Result<Vec<Pending>, String> {
+        self.files.waiting()
     }
 
     pub fn names(&self) -> HashSet<String> {
@@ -143,10 +160,13 @@ impl Wardrobe {
         }
         let xml = apply(&self.files.xml, patches);
         emulator(&xml)?;
-        self.files.publish(&self.data.to_string(), None, &xml, Vec::new())
+        self.files
+            .publish(Some(&self.data.to_string()), None, Some(&xml), None, Vec::new())
     }
 
-    pub fn add(mut self, imports: Vec<Import>) -> Result<(), String> {
+    pub fn add(mut self, mut imports: Vec<Import>) -> Result<(), String> {
+        let mut waiting = self.files.waiting()?;
+        let mut pending_changed = false;
         let doc = emulator(&self.files.xml)?;
         let mut names = self.names();
         let libraries = self.map["libraries"].as_array_mut().ok_or(BAD_DATA)?;
@@ -172,11 +192,38 @@ impl Wardrobe {
             }
         }
         let mut patches = Vec::new();
-        for import in &imports {
+        for import in &mut imports {
             let library = &import.library;
-            if !names.insert(library.name.to_ascii_lowercase())
-                || library.parts.iter().any(|p| !parts.insert(p.clone()))
-            {
+            let previous = waiting
+                .iter()
+                .position(|item| item.name.eq_ignore_ascii_case(&library.name));
+            if import.pending() {
+                if previous.is_some() || !names.insert(library.name.to_ascii_lowercase()) {
+                    return Err(format!("{} is already installed or awaiting set data.", library.name));
+                }
+                waiting.push(Pending::from_import(import)?);
+                pending_changed = true;
+                continue;
+            }
+            if let Some(index) = previous {
+                waiting[index].verify(&self.files, import)?;
+                waiting.remove(index);
+                pending_changed = true;
+                import.bundle = None;
+            } else if import.bundle.is_none() {
+                return Err("The selected library is no longer waiting for set data.".into());
+            }
+            let mut required: HashSet<_> = library.parts.iter().cloned().collect();
+            for set in &library.sets {
+                required.extend(
+                    set.data["parts"]
+                        .as_array()
+                        .ok_or(BAD_DATA)?
+                        .iter()
+                        .filter_map(Part::from_json),
+                );
+            }
+            if !names.insert(library.name.to_ascii_lowercase()) || required.into_iter().any(|p| !parts.insert(p)) {
                 return Err(format!(
                     "{} conflicts with a library or part already in this hotel.",
                     library.name
@@ -205,10 +252,23 @@ impl Wardrobe {
                 patches.push((closing..closing, set.xml.clone()));
             }
         }
+        let pending = if pending_changed {
+            Some(serde_json::to_string(&waiting).map_err(|_| BAD_DATA)?)
+        } else {
+            None
+        };
+        if patches.is_empty() {
+            return self.files.publish(None, None, None, pending.as_deref(), imports);
+        }
         let xml = apply(&self.files.xml, patches);
         emulator(&xml)?;
-        self.files
-            .publish(&self.data.to_string(), Some(&self.map.to_string()), &xml, imports)
+        self.files.publish(
+            Some(&self.data.to_string()),
+            Some(&self.map.to_string()),
+            Some(&xml),
+            pending.as_deref(),
+            imports,
+        )
     }
 }
 

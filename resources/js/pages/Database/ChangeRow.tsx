@@ -11,13 +11,15 @@ export type CreateField = {
 };
 
 export type RowAction =
-    | { kind: 'create'; fields: CreateField[] }
+    | { kind: 'create'; fields: CreateField[]; prefill?: Record<string, string> }
     | { kind: 'delete'; keys: Record<string, string>; values: Record<string, string | null> };
 
 type Props = ChangeHandlers & { table: string; action: RowAction };
 
 export function ChangeRow({ table, action, ...handlers }: Props) {
-    const [draft, setDraft] = useState<Record<string, string | null>>({});
+    const [draft, setDraft] = useState<Record<string, string | null>>(
+        action.kind === 'create' ? (action.prefill ?? {}) : {},
+    );
     const fields =
         action.kind === 'create'
             ? action.fields.map((field) => {
@@ -42,6 +44,7 @@ export function ChangeRow({ table, action, ...handlers }: Props) {
         <ChangeDialog
             {...handlers}
             kind={action.kind}
+            initialReview={action.kind === 'create' && !!action.prefill}
             target={target}
             payload={{ table, values: JSON.stringify(values) }}
             valid={fields.every((field) => field.valid)}

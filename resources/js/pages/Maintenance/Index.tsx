@@ -44,7 +44,7 @@ const confirmations = {
 };
 type Job = { action: keyof typeof labels; state: keyof typeof states; started: number };
 type Backup = { id: string; bytes: number; assets: boolean };
-type Maintenance = { backups: Backup[]; last: Job | null };
+type Maintenance = { actions?: Job['action'][]; retention?: number; backups: Backup[]; last: Job | null };
 type Props = { configured: boolean; maintenance: Maintenance | null };
 type Request = { action: Job['action']; target?: string; confirmation?: string };
 
@@ -166,7 +166,8 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
     const can = useCan();
     const [sending, setSending] = useState(false);
     const [error, setError] = useState('');
-    const { last, backups } = maintenance;
+    const { last, backups, actions, retention } = maintenance;
+    const supports = (action: Job['action']) => !actions || actions.includes(action);
     const running = last?.state === 'running';
     const disabled = sending || running;
 
@@ -188,42 +189,50 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                 </p>
             )}
             {last && <JobStatus job={last} />}
-            <section className="grid gap-4 rounded-xl border bg-card p-4 shadow-xs">
-                <div className="grid gap-1">
-                    <h2 className="font-semibold tracking-tight">Hotel updates</h2>
-                    <p className="max-w-prose text-sm text-muted-foreground">
-                        Updates can restart the hotel and replace custom game data. Manager saves a backup first.
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                        Installer rollback is unavailable. Use a backup to recover data.
-                    </p>
-                </div>
-                {can('updates.manage') && (
-                    <div className={actionGroup}>
-                        <Button className={actionSize} disabled={disabled} onClick={() => submit({ action: 'check' })}>
-                            <RefreshCwIcon />
-                            {labels.check}
-                        </Button>
-                        <ConfirmJob
-                            action="update"
-                            disabled={disabled}
-                            submit={submit}
-                            description="Players may disconnect. The installer updates the hotel and may replace custom clothing and furniture data. Check your assets after the update."
-                        />
+            {supports('check') && supports('update') && (
+                <section className="grid gap-4 rounded-xl border bg-card p-4 shadow-xs">
+                    <div className="grid gap-1">
+                        <h2 className="font-semibold tracking-tight">Hotel updates</h2>
+                        <p className="max-w-prose text-sm text-muted-foreground">
+                            Updates can restart the hotel and replace custom game data. Manager saves a backup first.
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                            Installer rollback is unavailable. Use a backup to recover data.
+                        </p>
                     </div>
-                )}
-            </section>
+                    {can('updates.manage') && (
+                        <div className={actionGroup}>
+                            <Button
+                                className={actionSize}
+                                disabled={disabled}
+                                onClick={() => submit({ action: 'check' })}
+                            >
+                                <RefreshCwIcon />
+                                {labels.check}
+                            </Button>
+                            <ConfirmJob
+                                action="update"
+                                disabled={disabled}
+                                submit={submit}
+                                description="Players may disconnect. The installer updates the hotel and may replace custom clothing and furniture data. Check your assets after the update."
+                            />
+                        </div>
+                    )}
+                </section>
+            )}
 
             <section className="grid gap-3">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                     <div className="grid gap-1">
                         <h2 className="font-semibold tracking-tight">Backups and recovery</h2>
                         <p className="max-w-prose text-sm text-muted-foreground">
-                            The installer keeps the latest seven backups on this server. Manager backups also include
-                            clothing and furniture files.
+                            {retention
+                                ? `Manager keeps the latest ${retention} manual backups. Scheduled backups are listed separately by time.`
+                                : 'The installer keeps the latest seven backups on this server. Manager backups also include clothing and furniture files.'}
+                            {!supports('restore') && ' Restore backups from the server.'}
                         </p>
                     </div>
-                    {can('backups.create') && (
+                    {supports('backup') && can('backups.create') && (
                         <Button className={actionSize} disabled={disabled} onClick={() => submit({ action: 'backup' })}>
                             <ArchiveIcon />
                             {labels.backup}
@@ -239,10 +248,15 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                                 <div className="grid gap-1 text-sm">
                                     <span className="font-medium tabular-nums">{backupTime(entry.id)}</span>
                                     <span className="text-muted-foreground">
-                                        {formatBytes(entry.bytes)} · {entry.assets ? 'Database and assets' : 'Database'}
+                                        {formatBytes(entry.bytes)} ·{' '}
+                                        {entry.assets
+                                            ? 'Database and assets'
+                                            : retention
+                                              ? 'Scheduled backup'
+                                              : 'Database'}
                                     </span>
                                 </div>
-                                {can('backups.restore') && (
+                                {supports('restore') && can('backups.restore') && (
                                     <div className={actionGroup}>
                                         <ConfirmJob
                                             action="restore"
@@ -251,7 +265,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                                             submit={submit}
                                             description="This replaces the entire hotel database. Players lose progress since this backup. The hotel pauses while Manager backs up the current state and restores the database."
                                         />
-                                        {entry.assets && (
+                                        {supports('assets') && entry.assets && (
                                             <ConfirmJob
                                                 action="assets"
                                                 target={entry.id}
@@ -282,7 +296,11 @@ export default function Index({ configured, maintenance }: Props) {
         <>
             <PageHeader
                 title="Maintenance"
-                description="Update the hotel, make backups and recover earlier data."
+                description={
+                    maintenance?.actions && !maintenance.actions.includes('update')
+                        ? 'Make a backup and review earlier snapshots. Updates are managed on the server.'
+                        : 'Update the hotel, make backups and recover earlier data.'
+                }
                 actions={
                     configured && (
                         <Button

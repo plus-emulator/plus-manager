@@ -19,10 +19,20 @@ Use single JSON files with Volt's `setTypes` and `libraries` arrays. Split manif
 ## Add a clothing line
 
 1. Open **HabboAssets**. Search by library name or a shared part of the name. The panel loads preview images from `cdn.habboassets.com`.
-2. Select up to 12 wearable libraries on the page. Only import content you have permission to use.
+2. Select up to 12 libraries on the page. Only import content you have permission to use.
 3. Choose **Review sync** and check the names and revisions. Select **Sync clothing**. The batch can contain up to 32 MB of converted bundles. A conflicting name, part or set ID stops the batch.
 4. Under **Installed**, check the access rules. If players need to own a set, they need the matching clothing unlock. Importing the set does not create its catalogue offer.
 5. Restart the emulator when players can disconnect. Reload the client to see the changes.
+
+## Add clothing without a published set
+
+**File only** means the artwork is available but the source lacks the data players need to wear it. Sync the file, then open **Installed > Awaiting set data**. Saving artwork alone leaves both client and emulator settings unchanged.
+
+- Choose **Create set** to make a custom item. Manager uses the mapped parts and can read missing part IDs from the artwork. Pick an unused set ID, category and fit. Review the layers, colours and access rules. Select **Show in the outfit editor** to make it visible.
+- Choose **Add set data** to upload matching JSON for multiple sets or hidden layers. You can also sync again when the provider publishes a set for the same revision.
+- A file without a valid revision can only be saved. If no parts can be identified, upload the same bundle with its full map and set data. Manager checks the saved file before activation and refuses conflicts with existing sets and parts.
+
+Include `gamedata/ClothingPending.json` and `assets/figure` in backups. Restart the emulator and reload the client after activating a set.
 
 ## Upload custom clothing
 

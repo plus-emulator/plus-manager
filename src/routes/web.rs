@@ -80,6 +80,9 @@ fn panel_routes(route: &mut Router) {
                 route
                     .post("/clothing", clothing::store)
                     .middleware(LimitUploads::megabytes(17));
+                route
+                    .post("/clothing/activation", clothing::activate)
+                    .middleware(LimitUploads::megabytes(1));
                 route.post("/clothing/sync", clothing_sync::store);
                 route.put("/clothing/{kind}/{id}", clothing::update);
             });
@@ -227,11 +230,24 @@ fn hotel_routes(route: &mut Router) {
         .post("/database/checks", database::store)
         .middleware(hotel::database::maintenance);
     route
+        .get("/catalogue/icons", hotel::catalogue_icons::show)
+        .middleware(require_permission(Permission::CatalogueView));
+    route
         .get("/catalogue", catalogue::index)
         .middleware(require_permission(Permission::CatalogueView));
     route
         .middleware(require_permission(Permission::CatalogueManage))
         .group(|route| {
+            route.get("/catalogue/artwork", hotel::catalogue_icons::index);
+            route.get("/catalogue/furniture", catalogue::furniture::index);
+            route.get("/catalogue/roles", catalogue::roles::index);
+            route.post("/catalogue/page-sorts", catalogue::page_sorts::store);
+            route.post("/catalogue/page-moves", catalogue::page_moves::store);
+            route.post("/catalogue/moves", catalogue::moves::store);
+            route.post("/catalogue/removals", catalogue::removals::store);
+            route.post("/catalogue/prices", catalogue::prices::store);
+            route.post("/catalogue/bundles", catalogue::bundles::store);
+            route.delete("/catalogue/pages/{id}", catalogue::pages::destroy);
             route.post("/catalogue/pages", catalogue::pages::store);
             route.put("/catalogue/pages/{id}", catalogue::pages::update);
             route.post("/catalogue/offers", catalogue::offers::store);

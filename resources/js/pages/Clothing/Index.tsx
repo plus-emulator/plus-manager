@@ -1,7 +1,8 @@
 import { Link, router, useForm } from '@inertiajs/react';
-import { PencilIcon, SearchIcon, ShirtIcon, UploadIcon } from 'lucide-react';
+import { PencilIcon, SearchIcon, UploadIcon } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
+import { AssetPreview } from '@/components/asset-preview';
 import { FieldError } from '@/components/field-error';
 import { NativeSelect } from '@/components/native-select';
 import { PageHeader } from '@/components/page-header';
@@ -22,6 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { CustomSet } from './CustomSet';
 import { useCan } from '@/hooks/use-can';
 
 type ClothingSet = {
@@ -38,11 +40,18 @@ type Library = {
     name: string;
     revision: string;
     wearable: boolean;
+    downloadable: boolean;
+    pending: boolean;
     preview: string | null;
     installed: boolean;
 };
 
+export type Pending = { name: string; revision: string; parts: { type: string; id: number }[] };
+export type SetType = { type: string; paletteId: number };
+
 type Props = {
+    pending?: Pending[];
+    setTypes: SetType[];
     remote: boolean;
     search: string;
     page: number;
@@ -62,7 +71,19 @@ function browse(remote: boolean, search = '', page = 1) {
     return query.size ? `/clothing?${query.toString()}` : '/clothing';
 }
 
-export default function Index({ remote, search, page, last_page, total, converter, problem, sets, libraries }: Props) {
+export default function Index({
+    remote,
+    search,
+    page,
+    last_page,
+    total,
+    converter,
+    problem,
+    sets,
+    libraries,
+    pending = [],
+    setTypes,
+}: Props) {
     const can = useCan();
     const manage = can('clothing.manage');
     function submit(event: FormEvent<HTMLFormElement>) {
@@ -162,10 +183,57 @@ export default function Index({ remote, search, page, last_page, total, converte
                                 </AlertDescription>
                             </Alert>
                         )}
+                        {!remote && pending.length > 0 && (
+                            <details
+                                open={pending.length <= 6 || !sets.length}
+                                className="rounded-xl border bg-card text-sm"
+                            >
+                                <summary className="cursor-pointer p-4 font-medium">
+                                    Awaiting set data ({pending.length})
+                                </summary>
+                                <p className="px-4 pb-3 text-muted-foreground">
+                                    Create a custom set from the saved parts or upload matching set data.
+                                </p>
+                                <ul className="max-h-96 divide-y overflow-y-auto">
+                                    {pending.map((item) => (
+                                        <li
+                                            key={item.name}
+                                            className="flex flex-wrap items-center justify-between gap-3 p-4"
+                                        >
+                                            <div className="min-w-0 flex-1 wrap-anywhere">
+                                                <p className="font-medium">{item.name}</p>
+                                                <p className="text-xs text-muted-foreground">
+                                                    {item.revision === '%%REVISION%%' ? (
+                                                        'Saved as artwork. The source has no valid revision.'
+                                                    ) : (
+                                                        <>
+                                                            Revision {item.revision} ·{' '}
+                                                            {item.parts.length
+                                                                ? item.parts
+                                                                      .map((part) => `${part.type}-${part.id}`)
+                                                                      .join(', ')
+                                                                : 'Upload the original bundle with its full figure map and set data.'}
+                                                        </>
+                                                    )}
+                                                </p>
+                                            </div>
+                                            {manage && item.parts.length > 0 && (
+                                                <div className="flex flex-wrap gap-2 max-sm:w-full">
+                                                    <CustomSet library={item} palettes={setTypes} />
+                                                    <Activate item={item} />
+                                                </div>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </details>
+                        )}
                         {!sets.length && !libraries.length ? (
-                            <p className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
-                                No clothing found. Try another search.
-                            </p>
+                            pending.length ? null : (
+                                <p className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+                                    No clothing found. Try another search.
+                                </p>
+                            )
                         ) : remote ? (
                             <Sync
                                 key={browse(remote, search, page)}
@@ -176,6 +244,14 @@ export default function Index({ remote, search, page, last_page, total, converte
                             <ul className="divide-y rounded-xl border bg-card shadow-xs">
                                 {sets.map((set) => (
                                     <li key={`${set.kind}-${set.id}`} className="flex min-w-0 items-center gap-3 p-4">
+                                        <AssetPreview
+                                            name={set.libraries.join(', ') || `${set.kind}-${set.id}`}
+                                            fullSize={
+                                                set.libraries.length === 1
+                                                    ? `https://www.habboassets.com/imaging/clothing/${encodeURIComponent(set.libraries[0])}.png?set=${set.id}`
+                                                    : `https://www.habboassets.com/imaging/clothing/set/${set.id}.png`
+                                            }
+                                        />
                                         <div className="min-w-0 flex-1">
                                             <h2 className="text-sm font-medium wrap-anywhere">
                                                 {set.libraries.join(', ') || 'Unmapped set'}
@@ -287,9 +363,76 @@ function Edit({ set }: { set: ClothingSet }) {
     );
 }
 
+function Activate({ item }: { item: Pending }) {
+    const [open, setOpen] = useState(false);
+    const form = useForm<{ library: string; metadata: File | null }>({ library: item.name, metadata: null });
+    function submit(event: FormEvent) {
+        event.preventDefault();
+        form.post('/clothing/activation', {
+            forceFormData: true,
+            onSuccess: () => {
+                form.reset();
+                setOpen(false);
+            },
+        });
+    }
+    return (
+        <Dialog
+            open={open}
+            onOpenChange={(next) => {
+                if (form.processing) return;
+                form.reset();
+                form.clearErrors();
+                setOpen(next);
+            }}
+        >
+            <DialogTrigger
+                render={
+                    <Button className="max-sm:min-h-11" variant="outline">
+                        Add set data
+                    </Button>
+                }
+            />
+            <DialogContent className="sm:max-w-md">
+                <form onSubmit={submit} className="grid min-w-0 gap-4">
+                    <DialogHeader>
+                        <DialogTitle>Activate clothing</DialogTitle>
+                        <DialogDescription className="wrap-anywhere">
+                            Use HabboAssets clothing info for {item.name}, revision {item.revision}. The figure map must
+                            match the saved file.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="grid min-w-0 gap-2">
+                        <Label htmlFor="activation">Clothing metadata (.json, up to 256 KB)</Label>
+                        <Input
+                            type="file"
+                            id="activation"
+                            accept=".json"
+                            onChange={(event) => form.setData('metadata', event.target.files?.[0] ?? null)}
+                        />
+                        <FieldError message={form.errors.metadata ?? form.errors.library} />
+                    </div>
+                    <DialogFooter>
+                        <DialogClose render={<Button type="button" variant="outline" disabled={form.processing} />}>
+                            Cancel
+                        </DialogClose>
+                        <Button type="submit" disabled={!form.data.metadata || form.processing}>
+                            <PendingLabel pending={form.processing} idle="Activate" busy="Activating" />
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 function Upload({ converter }: { converter: boolean }) {
     const [open, setOpen] = useState(false);
-    const form = useForm<{ bundle: File | null; metadata: File | null }>({ bundle: null, metadata: null });
+    const form = useForm<{ bundle: File | null; metadata: File | null; keep_pending: boolean }>({
+        bundle: null,
+        metadata: null,
+        keep_pending: false,
+    });
     function change(next: boolean) {
         if (form.processing) return;
         setOpen(next);
@@ -350,6 +493,13 @@ function Upload({ converter }: { converter: boolean }) {
                         </p>
                         <FieldError message={form.errors.metadata} />
                     </div>
+                    <Label className="min-h-10 font-normal">
+                        <Checkbox
+                            checked={form.data.keep_pending}
+                            onCheckedChange={(v) => form.setData('keep_pending', v === true)}
+                        />
+                        Save the file even if set data is missing
+                    </Label>
                     <DialogFooter>
                         <DialogClose render={<Button type="button" variant="outline" disabled={form.processing} />}>
                             Cancel
@@ -364,11 +514,21 @@ function Upload({ converter }: { converter: boolean }) {
     );
 }
 
+function libraryStatus(lib: Library) {
+    if (lib.installed) return 'Installed';
+    if (!lib.downloadable) return 'No bundle available';
+    if (lib.revision === '%%REVISION%%')
+        return lib.pending ? 'Saved · No published revision' : 'File only · No published revision';
+    if (lib.pending) return lib.wearable ? 'Saved · Check for matching set data' : 'Saved · Awaiting set data';
+    return lib.wearable ? `Revision ${lib.revision}` : 'File only · Set data pending';
+}
+
 function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) {
     const [open, setOpen] = useState(false);
     const form = useForm<{ libraries: string[] }>({ libraries: [] });
     const selected = form.data.libraries;
-    const available = libraries.filter((lib) => lib.wearable && !lib.installed);
+    const available = libraries.filter((lib) => lib.downloadable && !lib.installed && (!lib.pending || lib.wearable));
+    const unsaved = available.filter((lib) => !lib.pending);
     function key(lib: Library) {
         return `${lib.name}:${lib.revision}`;
     }
@@ -378,7 +538,12 @@ function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) 
     }
     function submit(event: FormEvent) {
         event.preventDefault();
-        form.post('/clothing/sync', { onSuccess: () => setOpen(false) });
+        form.post('/clothing/sync', {
+            onSuccess: () => {
+                form.reset();
+                setOpen(false);
+            },
+        });
     }
     return (
         <>
@@ -387,14 +552,12 @@ function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) 
                     <Button
                         className="max-sm:min-h-11"
                         variant="outline"
-                        disabled={available.length === 0}
-                        onClick={() =>
-                            form.setData('libraries', selected.length ? [] : available.slice(0, 12).map(key))
-                        }
+                        disabled={!selected.length && !unsaved.length}
+                        onClick={() => form.setData('libraries', selected.length ? [] : unsaved.slice(0, 12).map(key))}
                     >
                         {selected.length
                             ? 'Clear selection'
-                            : available.length > 12
+                            : unsaved.length > 12
                               ? 'Select first 12'
                               : 'Select available'}
                     </Button>
@@ -416,17 +579,19 @@ function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) 
                                 <DialogHeader>
                                     <DialogTitle>Import selected clothing?</DialogTitle>
                                     <DialogDescription>
-                                        Each library keeps its original club and ownership rules. If a set conflicts
-                                        with your hotel, the whole batch stops.
+                                        Sets keep their club and ownership rules. Files without a figure map or set data
+                                        stay under Awaiting set data. A conflict stops the whole batch.
                                     </DialogDescription>
                                 </DialogHeader>
-                                <ul className="grid gap-2 text-sm">
+                                <ul className="grid max-h-[45dvh] gap-2 overflow-auto text-sm wrap-anywhere">
                                     {libraries
                                         .filter((lib) => selected.includes(key(lib)))
                                         .map((lib) => (
                                             <li key={lib.name}>
                                                 {lib.name}{' '}
-                                                <span className="text-muted-foreground">v{lib.revision}</span>
+                                                <span className="text-muted-foreground">
+                                                    {lib.wearable ? `v${lib.revision}` : 'File only'}
+                                                </span>
                                             </li>
                                         ))}
                                 </ul>
@@ -450,43 +615,32 @@ function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) 
                 {libraries.map((lib) => {
                     const id = key(lib);
                     const checked = selected.includes(id);
-                    const enabled = manage && lib.wearable && !lib.installed;
+                    const enabled = manage && available.includes(lib);
                     return (
-                        <Label
+                        <div
                             key={id}
                             className="flex items-center gap-3 rounded-xl border bg-card p-3 font-normal shadow-xs has-checked:border-primary has-checked:bg-primary/5"
                         >
-                            <span className="grid size-16 shrink-0 place-items-center rounded-lg bg-muted">
-                                {lib.preview ? (
-                                    <img
-                                        loading="lazy"
-                                        src={lib.preview}
-                                        alt=""
-                                        className="max-h-16 max-w-16 object-contain"
-                                        referrerPolicy="no-referrer"
-                                    />
-                                ) : (
-                                    <ShirtIcon className="text-muted-foreground" />
-                                )}
-                            </span>
-                            <span className="grid min-w-0 flex-1 gap-1.5">
-                                <span className="font-medium wrap-anywhere">{lib.name}</span>
-                                <span className="text-xs text-muted-foreground">
-                                    {lib.installed
-                                        ? 'Installed'
-                                        : !lib.wearable
-                                          ? 'No wearable set'
-                                          : `Revision ${lib.revision}`}
+                            <AssetPreview
+                                name={lib.name}
+                                thumbnail={lib.preview}
+                                fullSize={`https://www.habboassets.com/imaging/clothing/${encodeURIComponent(lib.name)}.png?revision=${encodeURIComponent(lib.revision)}`}
+                                className="size-16"
+                            />
+                            <Label className="min-w-0 flex-1 gap-3 font-normal leading-normal">
+                                <span className="grid min-w-0 flex-1 gap-1.5">
+                                    <span className="font-medium wrap-anywhere">{lib.name}</span>
+                                    <span className="text-xs text-muted-foreground">{libraryStatus(lib)}</span>
                                 </span>
-                            </span>
-                            {enabled && (
-                                <Checkbox
-                                    checked={checked}
-                                    disabled={!checked && selected.length >= 12}
-                                    onCheckedChange={(value) => select(id, value === true)}
-                                />
-                            )}
-                        </Label>
+                                {enabled && (
+                                    <Checkbox
+                                        checked={checked}
+                                        disabled={!checked && selected.length >= 12}
+                                        onCheckedChange={(value) => select(id, value === true)}
+                                    />
+                                )}
+                            </Label>
+                        </div>
                     );
                 })}
             </div>

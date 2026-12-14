@@ -1,7 +1,7 @@
 use serde::{Serialize, Serializer};
 use sqlx::FromRow;
 
-use super::{Column, HotelError, Result, rows};
+use super::{Column, HotelError, Result, product, rows};
 
 #[derive(Clone, Copy, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -22,6 +22,10 @@ pub(super) struct Schema {
     sql_type: String,
     nullable: bool,
     pub(super) allow_null: bool,
+    #[sqlx(skip)]
+    pub(super) allow_empty: bool,
+    #[sqlx(skip)]
+    pub(super) product_target: Option<&'static str>,
     pub(super) max_chars: Option<i64>,
     #[sqlx(skip)]
     pub(super) kind: Kind,
@@ -100,6 +104,15 @@ impl Column {
             _ => Kind::Other,
         };
         rows::apply_policy(table, &self.name, schema);
+        if table == product::TABLE {
+            schema.product_target = product::target(&self.name);
+            schema.allow_null = self.editable && schema.nullable && schema.product_target.is_some();
+            schema.allow_empty = self.name == "extra_param" && schema.kind == Kind::Text;
+            if schema.kind == Kind::Integer && self.name != "position" {
+                schema.min = Some(i128::from(self.name != "pet_type"));
+            }
+            return;
+        }
         schema.allow_null &= optional_text
             && schema.nullable
             && self.editable

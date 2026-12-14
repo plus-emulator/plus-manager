@@ -2,6 +2,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 use crate::services::assets::{AssetError, Assets, clean};
+use crate::services::habbo_assets::HabboAssets;
 
 #[laravel::query]
 pub struct Browse {
@@ -21,6 +22,7 @@ pub async fn show(
     Params(key): Params<String>,
     Query(browse): Query<Browse>,
     assets: Inject<Assets>,
+    provider: Inject<HabboAssets>,
 ) -> laravel::Result<Page> {
     let Some(root) = assets.root(&key) else {
         laravel::abort!(404);
@@ -36,6 +38,7 @@ pub async fn show(
         Err(error) => return Err(laravel::Error::msg(error.to_string())),
     };
 
+    let game_folder = assets.game_folder(root, &cleaned, provider.config().hotel_files.as_deref());
     Ok(inertia::render(
         "Assets/Show",
         props! {
@@ -44,6 +47,7 @@ pub async fn show(
             path => cleaned,
             search => browse.search,
             entries,
+            game_folder,
             max_upload_mb => assets.max_upload_mb(),
         },
     ))
