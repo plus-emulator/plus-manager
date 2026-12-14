@@ -42,7 +42,9 @@ DIRECTORIES = {
 
 
 def validate(action, target):
-    if action in ("check", "update", "backup") and target is None:
+    if action in ("check", "update") and target is None:
+        return
+    if action == "backup" and target in (None, "database", "files"):
         return
     if action in ("restore", "assets") and STAMP.fullmatch(target or ""):
         return
@@ -74,6 +76,12 @@ def trusted_file(path):
             raise PermissionError("Untrusted installer directory")
 
 
+def selective_backups():
+    script = Path(BACKUP)
+    trusted_file(script)
+    return b"--manager-scope" in script.read_bytes()
+
+
 def snapshots(directory):
     if not directory.exists():
         return
@@ -82,8 +90,7 @@ def snapshots(directory):
         if not STAMP.fullmatch(folder.name) or folder.is_symlink():
             continue
         private(folder)
-        if size(folder / DATABASE):
-            yield folder
+        yield folder
 
 
 def inventory():
@@ -91,8 +98,17 @@ def inventory():
         private(BACKUPS)
     entries = []
     for folder in snapshots(BACKUPS / "nightly"):
-        total = sum(size(folder / name) for name in (DATABASE, ASSETS, "hotel.tar.gz", "settings.tar.gz"))
-        entries.append({"id": folder.name, "bytes": total, "assets": bool(size(folder / ASSETS))})
+        database = size(folder / DATABASE)
+        assets = size(folder / ASSETS)
+        if not (database or assets):
+            continue
+        files = size(folder / "hotel.tar.gz") + size(folder / "settings.tar.gz")
+        entry = {"id": folder.name, "bytes": database + assets + files, "assets": bool(assets)}
+        if assets:
+            entry["scope"] = "all" if database else "files"
+        elif not files:
+            entry["scope"] = "database"
+        entries.append(entry)
     return {"backups": entries, "rollback": None}
 
 
@@ -205,19 +221,26 @@ def installer_lock():
         yield
 
 
-def create_backup():
+def create_backup(scope=None):
     BACKUPS.mkdir(mode=0o700, exist_ok=True)
     private(BACKUPS)
     with tempfile.TemporaryDirectory(dir=BACKUPS, prefix="manager-") as directory:
         archive = Path(directory) / ASSETS
+        args = [BACKUP]
+        if scope:
+            args.extend(["--manager-scope", scope])
         with installer_lock():
-            save_assets(archive)
+            if scope != "database":
+                save_assets(archive)
+                args.extend(["--manager-assets", archive.parent.name])
             previous = {entry["id"] for entry in inventory()["backups"]}
-        command([BACKUP, "--manager-assets", archive.parent.name])
+        command(args)
         with installer_lock():
             created = [entry for entry in inventory()["backups"] if entry["id"] not in previous]
             if len(created) != 1:
                 raise ValueError("Could not identify the new backup")
+            if scope and created[0].get("scope") != scope:
+                raise ValueError("The installer did not save the selected data")
             folder = BACKUPS / "nightly" / created[0]["id"]
             if archive.exists():
                 archive.replace(folder / ASSETS)
@@ -320,8 +343,12 @@ def require_target(action, target):
     validate(action, target)
     if target is None:
         return
+    if action == "backup":
+        if not selective_backups():
+            raise ValueError("Update the installer to select backup contents")
+        return
     for entry in inventory()["backups"]:
-        if entry["id"] == target and (action == "restore" or (action == "assets" and entry["assets"])):
+        if entry["id"] == target and (entry["assets"] if action == "assets" else entry.get("scope") != "files"):
             return
     raise ValueError("Backup is no longer available")
 
@@ -338,7 +365,7 @@ def run_job(action, target):
     if action in ("restore", "assets"):
         recover(action, target)
     else:
-        create_backup()
+        create_backup(target)
         if action == "update":
             command([UPDATE, "--yes"])
     return "succeeded"
@@ -373,6 +400,8 @@ def start(action, target=None):
         if active(UNIT):
             raise SystemExit(75)
         job = {"action": action, "target": target, "started": int(time.time()), "state": "running"}
+        if action == "backup":
+            job["scope"] = target or "all"
         write_job(job)
         try:
             command(["systemd-run", "--quiet", "--collect", "--service-type=exec",
@@ -400,12 +429,15 @@ def worker():
     if job["state"] != "running":
         raise ValueError("Job already finished")
     try:
-        with asset_directory("hotel-files") as directory:
-            if job["action"] != "check":
-                lock_assets(directory)
+        if job["action"] == "check" or (job["action"] == "backup" and job["target"] == "database"):
             result = run_job(job["action"], job["target"])
-    except Exception:
-        write_job({**job, "state": "failed"})
+        else:
+            with asset_directory("hotel-files") as directory:
+                lock_assets(directory)
+                result = run_job(job["action"], job["target"])
+    except Exception as error:
+        upload = isinstance(error, subprocess.CalledProcessError) and error.cmd[0] == BACKUP and error.returncode == 74
+        write_job({**job, "state": "upload_failed" if upload else "failed"})
         raise
     write_job({**job, "state": result})
 
@@ -421,7 +453,8 @@ def main(args):
     STATE.mkdir(mode=0o700, exist_ok=True)
     private(STATE)
     if args == ["status"]:
-        print(json.dumps({**inventory(), "last": last_job()}))
+        print(json.dumps({**inventory(), "last": last_job(), "selective": selective_backups(),
+                          "r2": HOTEL_ENV.with_name("r2.conf").is_file()}))
     elif args == ["worker"]:
         worker()
     elif len(args) in (2, 3) and args[0] == "start":

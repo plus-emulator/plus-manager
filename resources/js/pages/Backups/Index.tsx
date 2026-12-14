@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { LockIcon, RefreshCwIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import { ScopeBadge } from '@/components/backup-scope';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
@@ -85,12 +86,14 @@ export default function Index({ configured, backups, bucket, nightly }: Props) {
                 <ul className="divide-y rounded-xl border bg-card shadow-xs">
                     {backups.map((backup) => (
                         <li key={backup.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
-                            <div className="grid gap-1">
-                                <span className="font-medium tabular-nums">
+                            <div className="grid min-w-0 gap-1">
+                                <span className="font-medium break-all tabular-nums">
                                     {backup.id}
                                     {!backup.legacy && '.tar'}
                                 </span>
-                                <span className="text-muted-foreground">
+                                <span className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                                    {backup.id.endsWith('-files') && <ScopeBadge scope="files" />}
+                                    {backup.id.endsWith('-database') && <ScopeBadge scope="database" />}
                                     Uploaded {formatUnixTime(backup.uploaded)} · {formatBytes(backup.bytes)}
                                 </span>
                             </div>

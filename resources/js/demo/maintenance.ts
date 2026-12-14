@@ -1,5 +1,6 @@
 import type { ComponentProps } from 'react';
 import { restoreDatabase, snapshotDatabase } from './database';
+import type { BackupScope } from '@/components/backup-scope';
 import type Maintenance from '@/pages/Maintenance/Index';
 import { restoreAssets, restoreHotel, snapshotHotel } from './content';
 import type { DemoPage, DemoRequest } from './types';
@@ -9,30 +10,33 @@ type Job = NonNullable<MaintenanceInfo['last']>;
 type Backup = {
     info: MaintenanceInfo['backups'][number];
     snapshot: ReturnType<typeof snapshotHotel>;
-    database: ReturnType<typeof snapshotDatabase>;
+    database: ReturnType<typeof snapshotDatabase> | null;
 };
 
-function backup(time: number, assets: boolean): Backup {
+function backup(time: number, scope: BackupScope): Backup {
+    const assets = scope !== 'database';
+    const database = scope === 'files' ? null : snapshotDatabase();
     const utc = new Date(time).toISOString().replaceAll(/[-:]/g, '');
     const id = utc.replace('T', '-').replace('.', '-').replace('Z', '000000');
     const snapshot = snapshotHotel();
-    const bytes = 3527808 + (assets ? (snapshot.installed.length + snapshot.outfits.length) * 65536 : 0);
-    return { info: { id, bytes, assets }, snapshot, database: snapshotDatabase() };
+    const bytes =
+        (database ? 3527808 : 0) + (assets ? (snapshot.installed.length + snapshot.outfits.length) * 65536 : 0);
+    return { info: { id, bytes, assets, scope }, snapshot, database };
 }
 
-const backups = [backup(Date.now() - 3_600_000, true), backup(Date.now() - 86_400_000, false)];
+const backups = [backup(Date.now() - 3_600_000, 'all'), backup(Date.now() - 86_400_000, 'database')];
 let last: Job | null = null;
 let updateAvailable = true;
 
 function maintenancePage(): DemoPage {
-    const maintenance: MaintenanceInfo = { last, backups: backups.map(({ info }) => info) };
+    const maintenance: MaintenanceInfo = { last, selective: true, r2: false, backups: backups.map(({ info }) => info) };
     return { component: 'Maintenance/Index', props: { configured: true, maintenance }, url: '/maintenance' };
 }
 
 const started = {
     check: 'Checking for updates.',
     update: 'Installing updates.',
-    backup: 'Creating a database and asset backup.',
+    backup: 'Creating backup.',
     restore: 'Restoring the database.',
     assets: 'Restoring assets.',
 } satisfies Record<Job['action'], string>;
@@ -49,8 +53,11 @@ function start({ action, target, confirmation }: DemoRequest['data']): DemoPage 
         return { ...maintenancePage(), errors: { action: 'Choose a maintenance action.' } };
     }
     const recovery = action === 'restore' || action === 'assets';
-    const selected = backups.find(({ info }) => info.id === target && (action !== 'assets' || info.assets));
-    if (recovery ? !selected : target !== undefined) {
+    const scope = action === 'backup' && (target === 'files' || target === 'database') ? target : 'all';
+    const selected = backups.find(
+        ({ info, database }) => info.id === target && (action === 'assets' ? info.assets : database),
+    );
+    if (recovery ? !selected : target !== undefined && scope === 'all') {
         return { ...maintenancePage(), errors: { target: 'Choose a backup from the list.' } };
     }
     const expected = recovery ? 'RESTORE' : action === 'update' ? 'UPDATE' : undefined;
@@ -60,13 +67,14 @@ function start({ action, target, confirmation }: DemoRequest['data']): DemoPage 
 
     const now = Date.now();
     const job: Job = { action, state: 'running', started: Math.floor(now / 1000) };
+    if (action === 'backup') job.scope = scope;
     last = job;
     if (action !== 'check') {
-        backups.unshift(backup(now, true));
+        backups.unshift(backup(now, scope));
         if (backups.length > 7) backups.pop();
     }
     if (action === 'update') updateAvailable = false;
-    if (action === 'restore' && selected) {
+    if (action === 'restore' && selected?.database) {
         restoreHotel(selected.snapshot);
         restoreDatabase(selected.database);
     }

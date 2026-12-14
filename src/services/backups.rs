@@ -34,7 +34,7 @@ impl Object {
 
     fn backup(&self) -> Option<Backup> {
         let id = self.path.strip_suffix(".tar")?;
-        if self.is_dir || !is_backup_id(id) {
+        if self.is_dir || !is_archive_id(id) {
             return None;
         }
         Some(Backup {
@@ -63,6 +63,13 @@ pub(super) fn is_backup_id(id: &str) -> bool {
             8 | 15 => b == b'-',
             _ => b.is_ascii_digit(),
         })
+}
+
+fn is_archive_id(id: &str) -> bool {
+    match id.rsplit_once('-') {
+        Some((stamp, "files" | "database")) => stamp.len() == 25 && is_backup_id(stamp),
+        _ => is_backup_id(id),
+    }
 }
 
 fn nightly_backups(objects: &[Object]) -> Vec<Backup> {
@@ -172,7 +179,7 @@ impl Backups {
     }
 
     pub async fn delete(&self, id: &str) -> Result<(), BackupError> {
-        if !is_backup_id(id) {
+        if !is_archive_id(id) {
             return Err(BackupError::Invalid);
         }
         let bucket = self.bucket.as_deref().ok_or(BackupError::Unavailable)?;

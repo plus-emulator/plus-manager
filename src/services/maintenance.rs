@@ -50,7 +50,8 @@ impl Action {
 
     pub fn accepts(self, target: Option<&str>) -> bool {
         match self {
-            Self::Check | Self::Update | Self::Backup => target.is_none(),
+            Self::Check | Self::Update => target.is_none(),
+            Self::Backup => matches!(target, None | Some("database" | "files")),
             Self::Restore | Self::Assets => target.is_some_and(is_backup_id),
         }
     }
@@ -61,14 +62,23 @@ fn is_backup_id(id: &str) -> bool {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 enum State {
     Running,
     Succeeded,
     Failed,
+    UploadFailed,
     Interrupted,
     Available,
     Current,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Scope {
+    All,
+    Database,
+    Files,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,6 +86,8 @@ struct Job {
     action: Action,
     state: State,
     started: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<Scope>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -83,6 +95,8 @@ struct Backup {
     id: String,
     bytes: u64,
     assets: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<Scope>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +105,10 @@ pub struct Status {
     actions: Option<Vec<Action>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retention: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selective: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    r2: Option<bool>,
     backups: Vec<Backup>,
     last: Option<Job>,
 }

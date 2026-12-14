@@ -69,13 +69,19 @@ Use a separate Linux account for Manager. Replace `plus-manager` below with its 
 5. Set `MAINTENANCE_ENABLED=true` in the panel environment and restart Manager.
 6. Grant `maintenance.view` to see the page. Grant `updates.manage` to check for and install updates. Grant `backups.create` to make backups. Reserve `backups.restore` for trusted owners.
 
-Before an update, backup, or restore, the helper waits up to three seconds for exclusive access to `/var/www/hotel/hotel-files`. If another job still holds the folder lock, the operation fails. Wait for that job to finish before you retry.
+Before an update, a backup that includes files, or a restore, the helper waits up to three seconds for exclusive access to `/var/www/hotel/hotel-files`. If another job still holds the folder lock, the operation fails. Wait for that job to finish before you retry.
 
 ## Make a backup
 
-Choose **Back up now**. Wait for **Completed** and check that the new entry says **Database and assets**. The installer runs every six hours and keeps at least seven days of backups under `/var/backups/plusemu/nightly`. It always keeps the latest seven copies. Manual and automatic backups share this policy.
+Choose **Back up now**. Select what to save, then confirm. Each choice applies once.
 
-With R2 enabled, **Back up now** uploads the database, hotel files, settings and `manager-assets.zip` together before reporting success. If the upload fails, the job reports a failure and keeps the local copy. Scheduled backups omit the ZIP.
+- **All** saves the database and files together. This is the default.
+- **Database only** saves the hotel database in `database.sql.gz`.
+- **Files only** saves hotel files, settings and `manager-assets.zip`. Keep these archives private. Settings can contain passwords.
+
+Manager shows the backup type and offers only the restore actions that apply. **Restore assets** restores the ZIP. Restore other files on the server. With R2 enabled, the installer uploads your selection immediately. If the upload fails, Manager reports that the local copy is still available. Partial R2 archives end in `-database.tar` or `-files.tar`.
+
+The installer still runs every six hours and keeps at least seven days of backups under `/var/backups/plusemu/nightly`. It always keeps the latest seven copies. Manual and automatic backups share this policy. Scheduled backups omit the ZIP.
 
 On an existing Linux installation, refresh both commands. Run `sudo bash install.sh --setup-backups` from the updated installer directory and choose **keep** for your existing bucket. From the updated Manager directory, run `sudo install -o root -g root -m 0700 scripts/maintenance.py /usr/local/sbin/plus-manager-maintenance`. Older commands keep the ZIP only on the server.
 
