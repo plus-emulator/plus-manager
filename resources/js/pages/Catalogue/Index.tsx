@@ -1,254 +1,406 @@
-import { router, Link } from '@inertiajs/react';
+import { router } from '@inertiajs/react';
+import { cn } from 'cn';
+import { ArrowLeft, ArrowRight, ChevronRight, FolderInput, FolderPlus, Pencil, Search, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { Choice, HotelEditor, Notice, PageLinks } from '@/components/hotel-editor';
-import { NativeSelect } from '@/components/native-select';
+import { Notice } from '@/components/hotel-editor';
 import { PageHeader } from '@/components/page-header';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useCan } from '@/hooks/use-can';
+import { PageBanner, PageIcon } from './Icons';
+import { OfferGrid } from './OfferGrid';
+import { PageActions, pagePath, type Action } from './PageActions';
+import { PageTree } from './PageTree';
+import type { Page, Offer } from './types';
 
-type Section = {
-    id: number;
-    caption: string;
-    position: number;
-    visible: boolean;
-    enabled: boolean;
-    parent_id: number | null;
+type Catalogue = {
+    pages: Page[];
+    selected: number | null;
+    offers: Offer[];
+    more: boolean;
+    next_offer_id: number | null;
 };
-type Offer = {
-    id: number;
-    name: string;
-    credits: number;
-    points: number;
-    points_type: number;
-    enabled: boolean;
-    placements: number;
-};
-type Catalogue = { pages: Section[]; selected: number | null; offers: Offer[]; more: boolean };
+type Props = { catalogue: Catalogue | null; problem: string | null; page: number; q: string };
 
-export default function Index({
-    catalogue,
-    problem,
-    page,
-}: {
-    catalogue: Catalogue | null;
-    problem: string | null;
-    page: number;
-}) {
-    const can = useCan();
-    const manage = can('catalogue.manage');
-    const [search, setSearch] = useState('');
-    const selected = catalogue?.pages.find((item) => item.id === catalogue.selected);
-    const pages =
-        catalogue?.pages.filter(
-            (item) => item.id === selected?.id || item.caption.toLowerCase().includes(search.toLowerCase()),
-        ) ?? [];
+export default function Index({ catalogue, problem, page, q }: Props) {
+    const manage = useCan()('catalogue.manage');
+    const [busy, setBusy] = useState(false);
+    const [action, setAction] = useState<Action | null>(null);
+    const [selection, setSelection] = useState<number[]>([]);
+    const pages = catalogue?.pages ?? [];
+    const path = pagePath(pages, catalogue?.selected ?? null);
+    const current = path.at(-1);
+    const roots = pages.filter((item) => item.parent_id === null);
+    const frontPage = current?.layout.startsWith('frontpage') && !current.offer_count;
+    const children = pages.filter((item) => item.parent_id === current?.id);
+    const offers = catalogue?.offers ?? [];
+    const selected = selection.filter((id) => offers.some((item) => item.id === id));
+    const clear = () => setSelection([]);
+
+    function visit(id: number, n = 1, term = '') {
+        if (busy) return;
+        router.get(
+            '/catalogue',
+            { page_id: id, page: n, q: term.trim() || undefined },
+            { preserveState: true, preserveScroll: true, onSuccess: clear },
+        );
+    }
+
+    function save(url: string, data: Record<string, string | number | null>) {
+        if (!manage || busy) return;
+        setBusy(true);
+        router.post('/catalogue/' + url, data, {
+            preserveScroll: true,
+            onSuccess: clear,
+            onFinish: () => setBusy(false),
+        });
+    }
+
+    function move(page: Page, parent: number | null, before: number | null) {
+        save('page-moves', {
+            page_id: page.id,
+            previous_parent_id: page.parent_id,
+            previous_position: page.position,
+            parent_id: parent,
+            before_id: before,
+        });
+    }
+
+    function transfer(target: Page, ids: number[], before: number | null) {
+        if (!current || !ids.length || busy || !manage) return;
+        const picked = offers.filter((item) => ids.includes(item.id));
+        if (picked.length !== ids.length) return;
+        if (target.id !== current.id) {
+            setAction({ kind: 'transfer', page: current, target, offers: picked });
+            return;
+        }
+        save('moves', { page_id: current.id, target_id: target.id, offer_ids: JSON.stringify(ids), before_id: before });
+    }
+
+    function saved(done: Action, updated: Page[]) {
+        setAction(null);
+        clear();
+        if (done.kind === 'create') {
+            const added = updated.filter((item) => !pages.some((prev) => prev.id === item.id));
+            if (added.length === 1) visit(added[0].id);
+        } else if (done.kind === 'delete') {
+            const parent = done.page.parent_id ?? updated.find((item) => item.parent_id === null)?.id;
+            if (parent !== undefined) visit(parent);
+        } else if (
+            (done.kind === 'transfer' || done.kind === 'remove') &&
+            done.offers.length === offers.length &&
+            page > 1 &&
+            !catalogue?.more
+        ) {
+            visit(done.page.id, page - 1, q);
+        }
+    }
+
     return (
         <>
             <PageHeader
                 title="Catalogue"
-                description="Organise shop pages, set prices and put furniture on sale."
-                actions={catalogue && manage && <PageEditor pages={catalogue.pages} />}
+                description={
+                    manage
+                        ? 'Drop a page on another to nest it. Drop between pages to change the order.'
+                        : 'Browse shop pages, furniture and bundles.'
+                }
             />
             {!catalogue ? (
                 <Notice>{problem}</Notice>
             ) : (
-                <div className="grid gap-5">
-                    <section className="grid gap-4 rounded-xl border bg-card p-4 text-sm shadow-xs">
-                        <div className="grid gap-3 sm:grid-cols-2">
-                            <label className="grid gap-2 font-medium">
-                                Find a page
-                                <Input
-                                    type="search"
-                                    className="max-sm:h-11"
-                                    placeholder="Filter by caption"
-                                    value={search}
-                                    onChange={(event) => setSearch(event.target.value)}
-                                />
-                            </label>
-                            <label className="grid min-w-0 gap-2 font-medium">
-                                Page
-                                <NativeSelect
-                                    className="max-sm:h-11"
-                                    value={selected?.id ?? ''}
-                                    onChange={(event) => router.get('/catalogue', { page_id: event.target.value })}
+                <>
+                    {roots.length > 0 && (
+                        <nav
+                            aria-label="Shop tabs"
+                            className="mb-4 flex gap-1 overflow-x-auto rounded-xl border bg-muted/40 p-1 [scrollbar-width:thin]"
+                        >
+                            {roots.map((item) => (
+                                <button
+                                    type="button"
+                                    key={item.id}
+                                    aria-current={path[0]?.id === item.id ? 'page' : undefined}
+                                    disabled={busy}
+                                    className={cn(
+                                        'flex shrink-0 items-center gap-2 rounded-lg border border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap text-muted-foreground outline-offset-[-2px] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-current:border-border aria-current:bg-card aria-current:text-foreground aria-current:shadow-xs motion-safe:transition-colors motion-safe:duration-150 max-sm:min-h-11',
+                                        (!item.visible || !item.enabled) && 'opacity-65',
+                                    )}
+                                    onClick={() => visit(item.id)}
                                 >
-                                    <option value="" disabled>
-                                        Choose a page
-                                    </option>
-                                    {pages.map((item) => (
-                                        <option key={item.id} value={item.id}>
-                                            {item.caption} (#{item.id})
-                                        </option>
-                                    ))}
-                                </NativeSelect>
-                            </label>
-                        </div>
-                        {selected && (
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <h2 className="font-medium wrap-anywhere">{selected.caption}</h2>
-                                    <Badge variant="secondary">
-                                        {!selected.enabled ? 'Disabled' : selected.visible ? 'Visible' : 'Hidden'}
-                                    </Badge>
-                                </div>
-                                {manage && (
-                                    <div className="flex flex-wrap gap-2">
-                                        <PageEditor pages={catalogue.pages} current={selected} />
-                                        <OfferEditor page={selected} />
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                    </section>
-                    {catalogue.offers.length === 0 ? (
-                        <Notice>
-                            {selected ? 'There are no offers on this page.' : 'Choose or create a page to see offers.'}
-                        </Notice>
-                    ) : (
-                        <div className="divide-y rounded-xl border bg-card px-4 shadow-xs">
-                            {catalogue.offers.map((offer) => (
-                                <div
-                                    key={offer.id}
-                                    className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm"
-                                >
-                                    <div className="grid min-w-0 gap-1">
-                                        <span className="font-medium wrap-anywhere">
-                                            {offer.name || 'Offer'} #{offer.id}{' '}
-                                            {!offer.enabled && <Badge variant="secondary">Disabled</Badge>}
-                                        </span>
-                                        <span className="text-muted-foreground tabular-nums">
-                                            {offer.credits} credits
-                                            {offer.points > 0 &&
-                                                ' + ' + offer.points + ' ' + currency(offer.points_type)}
-                                            {offer.placements > 1 && ' · Shared by ' + offer.placements + ' pages'}
-                                        </span>
-                                    </div>
-                                    {manage && selected && <OfferEditor page={selected} offer={offer} />}
-                                </div>
+                                    <PageIcon icon={item.icon} />
+                                    {item.caption}
+                                </button>
                             ))}
-                        </div>
+                        </nav>
                     )}
-                    <PageLinks
-                        page={page}
-                        more={catalogue.more}
-                        url={(value) => '/catalogue?page_id=' + catalogue.selected + '&page=' + value}
-                    />
-                </div>
+                    <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[17rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)]">
+                        <PageTree
+                            pages={pages}
+                            selected={current?.id ?? null}
+                            manage={manage}
+                            busy={busy}
+                            onSelect={visit}
+                            onMove={move}
+                            onDropOffers={(target) => transfer(target, selected, null)}
+                            onCreate={(parent) => setAction({ kind: 'create', parent })}
+                        />
+                        {current ? (
+                            <section
+                                aria-label="Shop page"
+                                aria-busy={busy}
+                                className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border bg-card p-3 sm:p-4"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <div className="grid min-w-0 gap-1">
+                                        {path.length > 1 && (
+                                            <nav
+                                                aria-label="Parent pages"
+                                                className="flex flex-wrap items-center text-xs text-muted-foreground"
+                                            >
+                                                {path.slice(0, -1).map((item) => (
+                                                    <button
+                                                        key={item.id}
+                                                        type="button"
+                                                        className="flex items-center gap-1 py-1 pr-1 hover:text-foreground"
+                                                        disabled={busy}
+                                                        onClick={() => visit(item.id)}
+                                                    >
+                                                        {item.caption}
+                                                        <ChevronRight aria-hidden className="size-3" />
+                                                    </button>
+                                                ))}
+                                            </nav>
+                                        )}
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <PageIcon icon={current.icon} />
+                                            <h2 className="text-lg font-semibold wrap-anywhere">{current.caption}</h2>
+                                            {!current.visible && <Badge variant="secondary">Hidden</Badge>}
+                                            {!current.enabled && <Badge variant="destructive">Disabled</Badge>}
+                                        </div>
+                                        <p className="text-xs wrap-anywhere text-muted-foreground">
+                                            #{current.id} · {current.layout} · {current.offer_count.toLocaleString()}{' '}
+                                            {current.offer_count === 1 ? 'offer' : 'offers'}
+                                        </p>
+                                    </div>
+                                    {manage && (
+                                        <div className="flex flex-wrap items-center gap-1.5 max-sm:[&_button]:min-h-11">
+                                            <Button
+                                                variant="outline"
+                                                aria-label="Edit page"
+                                                disabled={busy}
+                                                onClick={() => setAction({ kind: 'edit', page: current })}
+                                            >
+                                                <Pencil />
+                                                Edit
+                                            </Button>
+                                            <Button
+                                                variant="outline"
+                                                aria-label="Move page"
+                                                disabled={busy}
+                                                onClick={() => setAction({ kind: 'move', page: current })}
+                                            >
+                                                <FolderInput />
+                                                Move
+                                            </Button>
+                                            <Button
+                                                variant="outline"
+                                                disabled={busy}
+                                                onClick={() => setAction({ kind: 'create', parent: current.id })}
+                                            >
+                                                <FolderPlus />
+                                                Add subpage
+                                            </Button>
+                                            {current.can_delete && (
+                                                <Button
+                                                    variant="destructive"
+                                                    aria-label="Delete empty page"
+                                                    title="Delete empty page"
+                                                    disabled={busy}
+                                                    onClick={() => setAction({ kind: 'delete', page: current })}
+                                                >
+                                                    <Trash2 />
+                                                </Button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                                {current.header && <PageBanner name={current.header} />}
+                                {frontPage && (
+                                    <ShopSections
+                                        roots={roots.filter((item) => item.id !== current.id)}
+                                        pages={pages}
+                                        visit={visit}
+                                        busy={busy}
+                                    />
+                                )}
+                                {children.length > 0 && (
+                                    <nav
+                                        aria-label="Subpages"
+                                        className="flex max-h-52 flex-wrap gap-1.5 overflow-auto"
+                                    >
+                                        {children.map((item) => (
+                                            <Button
+                                                variant="secondary"
+                                                key={item.id}
+                                                disabled={busy}
+                                                onClick={() => visit(item.id)}
+                                                className="max-w-full max-sm:min-h-11"
+                                            >
+                                                <PageIcon icon={item.icon} />
+                                                <span className="truncate">{item.caption}</span>
+                                                <ChevronRight />
+                                            </Button>
+                                        ))}
+                                    </nav>
+                                )}
+                                {(current.offer_count > 0 || q || page > 1) && (
+                                    <form
+                                        key={current.id + ':' + q}
+                                        className="flex flex-wrap items-center gap-2 border-t pt-4"
+                                        onSubmit={(event) => {
+                                            event.preventDefault();
+                                            visit(
+                                                current.id,
+                                                1,
+                                                event.currentTarget.querySelector('input')?.value ?? '',
+                                            );
+                                        }}
+                                    >
+                                        <Input
+                                            className="min-w-32 flex-1 max-sm:h-11"
+                                            type="search"
+                                            name="q"
+                                            maxLength={100}
+                                            defaultValue={q}
+                                            aria-label="Find offers"
+                                            placeholder="Offer ID or furniture name"
+                                        />
+                                        <Button type="submit" variant="outline" disabled={busy} className="max-sm:h-11">
+                                            <Search />
+                                            Find
+                                        </Button>
+                                        {q && (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                onClick={() => visit(current.id)}
+                                                disabled={busy}
+                                            >
+                                                <X />
+                                                Clear
+                                            </Button>
+                                        )}
+                                        {(page > 1 || catalogue.more) && (
+                                            <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    aria-label="Previous offers"
+                                                    disabled={busy || page <= 1}
+                                                    onClick={() => visit(current.id, page - 1, q)}
+                                                >
+                                                    <ArrowLeft />
+                                                </Button>
+                                                Page {page}
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    aria-label="Next offers"
+                                                    disabled={busy || !catalogue.more}
+                                                    onClick={() => visit(current.id, page + 1, q)}
+                                                >
+                                                    <ArrowRight />
+                                                </Button>
+                                            </div>
+                                        )}
+                                    </form>
+                                )}
+                                <OfferGrid
+                                    key={[current.id, q, page].join(':')}
+                                    pages={pages}
+                                    page={current}
+                                    offers={offers}
+                                    nextOfferId={catalogue.next_offer_id}
+                                    selected={selected}
+                                    onSelect={setSelection}
+                                    manage={manage}
+                                    busy={busy}
+                                    onMove={transfer}
+                                    onDelete={(ids) =>
+                                        setAction({
+                                            kind: 'remove',
+                                            page: current,
+                                            offers: offers.filter((item) => ids.includes(item.id)),
+                                        })
+                                    }
+                                    onSaved={clear}
+                                />
+                            </section>
+                        ) : (
+                            <Notice>No shop pages yet.</Notice>
+                        )}
+                    </div>
+                    {manage && (
+                        <PageActions pages={pages} action={action} onClose={() => setAction(null)} onSaved={saved} />
+                    )}
+                </>
             )}
         </>
     );
 }
 
-function currency(id: number) {
-    if (id === 0) return 'duckets';
-    if (id === 5) return 'diamonds';
-    return 'points (type ' + id + ')';
-}
-
-function PageEditor({ pages, current }: { pages: Section[]; current?: Section }) {
-    const title = current ? 'Edit page' : 'Add page';
+function ShopSections({
+    roots,
+    pages,
+    visit,
+    busy,
+}: {
+    roots: Page[];
+    pages: Page[];
+    visit: (id: number) => void;
+    busy: boolean;
+}) {
+    const summary = new Map<number, { pages: number; offers: number }>();
+    const byId = new Map(pages.map((item) => [item.id, item]));
+    for (const page of pages) {
+        let root = page;
+        const seen = new Set<number>();
+        while (root.parent_id !== null && !seen.has(root.id)) {
+            seen.add(root.id);
+            const parent = byId.get(root.parent_id);
+            if (!parent) break;
+            root = parent;
+        }
+        const total = summary.get(root.id) ?? { pages: 0, offers: 0 };
+        summary.set(root.id, { pages: total.pages + 1, offers: total.offers + page.offer_count });
+    }
     return (
-        <HotelEditor
-            trigger={title}
-            title={title}
-            edit={!!current}
-            action={current ? '/catalogue/pages/' + current.id : '/catalogue/pages'}
-            description="Lower positions appear first. Hiding a page removes it from navigation. It does not disable purchases."
-        >
-            <label className="grid gap-1.5">
-                Caption
-                <Input name="caption" required maxLength={128} defaultValue={current?.caption} />
-            </label>
-            {!current && (
-                <label className="grid gap-1.5">
-                    Parent page
-                    <NativeSelect name="parent_id">
-                        <option value="">Top level</option>
-                        {pages.map((item) => (
-                            <option key={item.id} value={item.id}>
-                                {item.caption} (#{item.id})
-                            </option>
-                        ))}
-                    </NativeSelect>
-                </label>
-            )}
-            <label className="grid gap-1.5">
-                Position
-                <Input name="position" type="number" required defaultValue={current?.position ?? 0} />
-            </label>
-            <Choice name="visible" label="Visible in the shop" checked={current?.visible ?? false} />
-        </HotelEditor>
-    );
-}
-
-function OfferEditor({ page, offer }: { page: Section; offer?: Offer }) {
-    const can = useCan();
-    return (
-        <HotelEditor
-            trigger={offer ? 'Edit offer' : 'Add offer'}
-            title={offer ? 'Edit ' + offer.name : 'Add an offer to ' + page.caption}
-            edit={!!offer}
-            action={offer ? '/catalogue/offers/' + offer.id : '/catalogue/offers'}
-            description={
-                offer
-                    ? 'Price and availability apply to all ' + offer.placements + ' page placements.'
-                    : 'Choose an existing furniture ID and a price. Set both prices to zero to give it away.'
-            }
-        >
-            {!offer && (
-                <>
-                    <input type="hidden" name="page_id" value={page.id} />
-                    <label className="grid gap-1.5">
-                        Furniture ID
-                        <Input type="number" name="furniture_id" min={1} required />
-                    </label>
-                    {can('furniture.view') && (
-                        <Link href="/furniture" target="_blank" rel="noopener" className="text-primary underline">
-                            Look up furniture in a new tab
-                        </Link>
-                    )}
-                    <label className="grid gap-1.5">
-                        Quantity
-                        <Input type="number" name="amount" min={1} max={1000} defaultValue={1} required />
-                    </label>
-                </>
-            )}
-            <div className="grid grid-cols-2 gap-3">
-                <label className="grid gap-1.5">
-                    Credits
-                    <Input
-                        name="credits"
-                        type="number"
-                        min={0}
-                        max={1000000}
-                        defaultValue={offer?.credits ?? 0}
-                        required
-                    />
-                </label>
-                <label className="grid gap-1.5">
-                    Points
-                    <Input
-                        name="points"
-                        type="number"
-                        min={0}
-                        max={1000000}
-                        defaultValue={offer?.points ?? 0}
-                        required
-                    />
-                </label>
-            </div>
-            <label className="grid gap-1.5">
-                Points currency
-                <NativeSelect name="points_type" defaultValue={offer?.points_type ?? 0}>
-                    {[...new Set([0, 5, 7, 101, 103, 1001, offer?.points_type ?? 0])].map((id) => (
-                        <option key={id} value={id}>
-                            {currency(id)}
-                        </option>
-                    ))}
-                </NativeSelect>
-            </label>
-            <Choice name="enabled" label="Available to buy" checked={offer?.enabled ?? false} />
-        </HotelEditor>
+        <nav aria-label="Shop sections" className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
+            {roots.map((item) => {
+                const total = summary.get(item.id);
+                return (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        key={item.id}
+                        onClick={() => visit(item.id)}
+                        className="group flex items-center gap-3 rounded-xl border p-3 text-left hover:border-primary/50 hover:bg-primary/5 motion-safe:transition-colors motion-safe:duration-150"
+                    >
+                        <span className="grid size-10 shrink-0 place-items-center rounded-lg border bg-muted/50">
+                            <PageIcon icon={item.icon} />
+                        </span>
+                        <span className="grid min-w-0 flex-1 gap-1">
+                            <span className="truncate text-sm font-medium">{item.caption}</span>
+                            <span className="text-xs text-muted-foreground">
+                                {total?.pages} {total?.pages === 1 ? 'page' : 'pages'} ·{' '}
+                                {total?.offers.toLocaleString()} {total?.offers === 1 ? 'offer' : 'offers'}
+                            </span>
+                        </span>
+                        <ChevronRight className="size-4 text-muted-foreground group-hover:text-primary" />
+                    </button>
+                );
+            })}
+        </nav>
     );
 }

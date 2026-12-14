@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import { Link, router, usePage } from '@inertiajs/react';
 import {
     BookOpenIcon,
@@ -155,11 +156,18 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 </SidebarContent>
                 <SidebarFooter>{props.auth.user && <AccountMenu user={props.auth.user} />}</SidebarFooter>
             </Sidebar>
-            <SidebarInset>
+            <SidebarInset className={isCurrent(url, '/catalogue') ? 'min-w-0' : undefined}>
                 <header className="flex h-12 shrink-0 items-center px-3 md:px-4">
                     <SidebarTrigger className="-ml-1 text-muted-foreground" />
                 </header>
-                <div className="mx-auto w-full max-w-5xl flex-1 px-4 pb-12 md:px-8">{children}</div>
+                <div
+                    className={cn(
+                        'mx-auto w-full min-w-0 flex-1 px-4 pb-12 md:px-8',
+                        isCurrent(url, '/catalogue') ? 'max-w-[1536px]' : 'max-w-5xl',
+                    )}
+                >
+                    {children}
+                </div>
             </SidebarInset>
         </SidebarProvider>
     );
