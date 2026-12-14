@@ -57,6 +57,18 @@ impl Column {
                 self.editable &= !schema.options.is_empty();
                 Kind::Enum
             }
+            _ if self.integer
+                && matches!(
+                    (table, self.name.as_str()),
+                    ("catalog_pages", "visible" | "enabled")
+                        | ("catalog_offers", "enabled")
+                        | ("furniture", "allow_trade" | "allow_gift" | "tradeable")
+                ) =>
+            {
+                schema.min = Some(0);
+                schema.max = Some(1);
+                Kind::Flag
+            }
             data_type if self.integer => {
                 let bits = match data_type {
                     "tinyint" => 8,
