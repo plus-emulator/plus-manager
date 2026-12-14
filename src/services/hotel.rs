@@ -27,7 +27,7 @@ pub enum HotelError {
     Content(String),
     #[error("The hotel files could not be saved. Check the folder permissions and free space.")]
     Storage(#[from] std::io::Error),
-    #[error("This record has changed or no longer exists. Refresh the page and try again.")]
+    #[error("This record may have changed, been removed or be in use. Check for online players or occupied rooms, then refresh and try again.")]
     Conflict,
 }
 
