@@ -239,7 +239,9 @@ async fn maintenance_reports_r2_restores_and_what_they_replaced(app: Application
             "selective":true, "r2":true, "recover":true, "backups":[],
             "last":{"action":"recover", "parts":"database", "state":state, "started":123}
         });
-        let _processes = process::fake().with(&format!("{COMMAND} status"), status.to_string());
+        let mut reported = status.clone();
+        reported["bucket"] = json!("hotel");
+        let _processes = process::fake().with(&format!("{COMMAND} status"), reported.to_string());
         app.get("/maintenance")
             .acting_as(&user)
             .await

@@ -184,8 +184,19 @@ async fn the_page_offers_restores_only_when_the_helper_supports_them(app: Applic
     let viewer = admin_with(&[Permission::MaintenanceView]).await?;
     let status = format!("{HELPER} status");
     for (helper, offered) in [
-        (json!({"backups":[], "last":null, "r2":true, "recover":true}), true),
-        (json!({"backups":[], "last":null, "r2":true, "recover":false}), false),
+        (
+            json!({"backups":[], "last":null, "r2":true, "recover":true, "bucket":"hotel"}),
+            true,
+        ),
+        (
+            json!({"backups":[], "last":null, "r2":true, "recover":true, "bucket":"other"}),
+            false,
+        ),
+        (json!({"backups":[], "last":null, "r2":true, "recover":true}), false),
+        (
+            json!({"backups":[], "last":null, "r2":true, "recover":false, "bucket":"hotel"}),
+            false,
+        ),
         (
             json!({"backups":[], "last":null, "actions":["backup"], "r2":true}),
             false,
