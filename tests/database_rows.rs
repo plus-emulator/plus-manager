@@ -200,3 +200,25 @@ async fn database_generated_ids_and_partial_projections_are_protected(app: Appli
         .assert_json_path("error", json!(null));
     Ok(())
 }
+
+#[laravel::test(app=with_browser)]
+#[ignore = "Requires disposable hotel database with row grants"]
+async fn rows_with_long_values_can_be_deleted(app: Application) -> laravel::Result<()> {
+    let remover = support::admin_with(&[DatabaseView, DatabaseBrowse, DatabaseQuery, DatabaseDelete]).await?;
+    let values = json!({"page_id":"2123951","slot":"248","text":"long ".repeat(120)});
+    let confirm = "DELETE catalog_page_texts page_id=2123951, slot=248";
+    app.post("/database/queries")
+        .acting_as(&remover)
+        .json(json!({"sql":"DELETE FROM catalog_page_texts WHERE page_id=2123951 AND slot=248","page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null))
+        .assert_json_path("result.rows.0.2", "long ".repeat(120));
+    app.delete(ROWS)
+        .acting_as(&remover)
+        .json(payload("catalog_page_texts", values, confirm))
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    Ok(())
+}

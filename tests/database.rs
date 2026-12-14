@@ -397,6 +397,84 @@ async fn database_edits_respect_player_and_room_activity(app: Application) -> la
     Ok(())
 }
 
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires the disposable browser schema with live player fixtures"]
+async fn related_rows_follow_player_and_room_activity(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let wallet = "0x0000000000000000000000000000000000071007";
+    for (table, keys, change, allowed) in [
+        (
+            "user_collectibles",
+            json!({"id":"71009"}),
+            json!({"column":"source","original":"shop","value":"staff"}),
+            true,
+        ),
+        (
+            "wired_chests",
+            json!({"item_id":"71004"}),
+            json!({"column":"coins","original":"5","value":"6"}),
+            false,
+        ),
+        (
+            "room_bans",
+            json!({"user_id":"71002","room_id":"71003"}),
+            json!({"column":"expire","original":null,"value":"2027-01-01 00:00:00.000000"}),
+            false,
+        ),
+        (
+            "user_badges",
+            json!({"id":"71010"}),
+            json!({"column":"user_id","original":"71002","value":"71001"}),
+            false,
+        ),
+        (
+            "user_badges",
+            json!({"id":"71010"}),
+            json!({"column":"badge_slot","original":"0","value":"1"}),
+            true,
+        ),
+        (
+            "items",
+            json!({"id":"71012"}),
+            json!({"column":"room_id","original":"0","value":"71003"}),
+            false,
+        ),
+        (
+            "items",
+            json!({"id":"71012"}),
+            json!({"column":"room_id","original":"0","value":"71011"}),
+            true,
+        ),
+        (
+            "collectible_wallets",
+            json!({"address":wallet}),
+            json!({"column":"mint_tokens","original":"0","value":"3"}),
+            true,
+        ),
+    ] {
+        let response = app
+            .put("/database/rows")
+            .acting_as(&owner)
+            .json(json!({
+                "table":table,"keys":keys.to_string(),"changes":json!([change]).to_string(),
+                "confirmation":table,"current_password":"password"
+            }))
+            .await;
+        response.assert_ok();
+        if allowed {
+            response.assert_json_path("error", json!(null));
+        } else {
+            response.assert_json_path_where("error", |message: String| message.contains("online players"));
+        }
+    }
+    app.assert_database_has(
+        "audit_logs",
+        json!({"action":"database.edit","target":"collectible_wallets.mint_tokens (address=0x00000000000000…) 0 -> 3"}),
+    )
+    .await;
+    Ok(())
+}
+
 fn product_edit(changes: serde_json::Value) -> serde_json::Value {
     json!({
         "table":"catalog_offer_products","keys":r#"{"offer_id":"5","position":"0"}"#,
