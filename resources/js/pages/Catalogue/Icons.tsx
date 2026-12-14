@@ -39,5 +39,5 @@ export function FurniIcon({ name, className }: { name: string | null; className?
 }
 
 export function PageBanner({ name }: { name: string }) {
-    return <Artwork name={name} kind="header" className="max-h-24 max-w-full justify-self-center rounded-md" />;
+    return <Artwork name={name} kind="header" className="max-h-14 max-w-full justify-self-center rounded-md" />;
 }

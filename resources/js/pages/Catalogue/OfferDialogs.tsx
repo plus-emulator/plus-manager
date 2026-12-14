@@ -1,6 +1,6 @@
 import { FolderInput } from 'lucide-react';
 import { useState } from 'react';
-import { HotelEditor } from '@/components/hotel-editor';
+import { HotelEditor, type EditorDialog } from '@/components/hotel-editor';
 import { NativeSelect } from '@/components/native-select';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -103,6 +103,7 @@ function PriceFields({ offers }: { offers: Offer[] }) {
 }
 
 export function OfferEditors({
+    dialogFor,
     page,
     offers,
     busy,
@@ -111,6 +112,7 @@ export function OfferEditors({
     page: Page;
     offers: Offer[];
     busy: boolean;
+    dialogFor: (kind: 'edit' | 'bundle') => EditorDialog;
     onSaved: () => void;
 }) {
     const single = offers.length === 1;
@@ -118,6 +120,7 @@ export function OfferEditors({
         <>
             {page.offer_count > 0 && (
                 <HotelEditor
+                    dialog={dialogFor('edit')}
                     trigger="Edit"
                     title={single ? 'Edit offer #' + offers[0].id : 'Edit ' + offers.length + ' offers'}
                     description={
@@ -144,6 +147,7 @@ export function OfferEditors({
                 </HotelEditor>
             )}
             <HotelEditor
+                dialog={dialogFor('bundle')}
                 trigger="Bundle"
                 title="Create bundle"
                 description={
@@ -229,9 +233,13 @@ function Destinations({ pages, page, move }: DestinationProps) {
     );
 }
 
-export function MoveOffers({ disabled, ...props }: DestinationProps & { disabled: boolean }) {
+export function MoveOffers({
+    disabled,
+    dialog,
+    ...props
+}: DestinationProps & { disabled: boolean; dialog: EditorDialog }) {
     return (
-        <Dialog>
+        <Dialog {...dialog}>
             <DialogTrigger
                 render={
                     <Button

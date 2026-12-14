@@ -6,6 +6,8 @@ import {
     CircleDollarSign,
     Coins,
     Gem,
+    FolderInput,
+    Pencil,
     MousePointerClick,
     Package,
     ShoppingBag,
@@ -13,15 +15,18 @@ import {
 } from 'lucide-react';
 import { useRef, useState, type DragEvent } from 'react';
 import { Button } from '@/components/ui/button';
+import { CatalogueMenu } from './CatalogueMenu';
 import { FurniIcon } from './Icons';
 import { currency, MoveOffers, OfferEditors } from './OfferDialogs';
 import type { Offer, Page, Product } from './types';
+import { useOfferMarquee } from './useOfferMarquee';
 
 type Props = {
     pages: Page[];
     page: Page;
     offers: Offer[];
     nextOfferId: number | null;
+    overview: boolean;
     selected: number[];
     onSelect: (ids: number[]) => void;
     manage: boolean;
@@ -75,7 +80,7 @@ function Preview({ offers }: { offers: Offer[] }) {
                 <MousePointerClick aria-hidden className="mx-auto hidden size-7 @xl:block" />
                 <p className="font-medium text-foreground">Select an offer to preview it</p>
                 <p className="pointer-coarse:hidden">
-                    Use Ctrl or ⌘ to pick several. Shift-click or Shift-drag to select a range.
+                    Ctrl or ⌘ adds offers. Shift-click selects a range. Shift-drag draws a selection box.
                 </p>
                 <p className="hidden pointer-coarse:block">Tap several offers to select them together.</p>
             </div>
@@ -136,6 +141,7 @@ export function OfferGrid({
     page,
     offers,
     nextOfferId,
+    overview,
     selected,
     onSelect,
     manage,
@@ -145,8 +151,6 @@ export function OfferGrid({
     onSaved,
 }: Props) {
     const anchor = useRef<number | null>(null);
-    const sweep = useRef<{ start: number; last: number; original: number[] } | null>(null);
-    const shiftPointer = useRef(false);
     const dragging = useRef<number[]>([]);
     const [marker, setMarker] = useState<{ id: number; after: boolean } | null>(null);
     const picked = offers.filter((offer) => selected.includes(offer.id));
@@ -156,6 +160,11 @@ export function OfferGrid({
     const first = visible.indexOf(ids[0]);
     const last = visible.indexOf(ids[ids.length - 1]);
     const editable = manage && !busy;
+    const marquee = useOfferMarquee(ids, onSelect);
+    const [dialog, setDialog] = useState<'move' | 'edit' | 'bundle' | null>(null);
+    function dialogFor(kind: 'move' | 'edit' | 'bundle') {
+        return { open: dialog === kind, onOpenChange: (open: boolean) => setDialog(open ? kind : null) };
+    }
     function selectRange(start: number, end: number, original: number[]) {
         const a = visible.indexOf(visible.includes(start) ? start : end);
         const b = visible.indexOf(end);
@@ -199,6 +208,8 @@ export function OfferGrid({
                             {ids.length} selected
                         </span>
                     </>
+                ) : overview ? (
+                    <span className="mr-auto text-sm font-medium">Shop pages</span>
                 ) : (
                     <span className="mr-auto text-sm text-muted-foreground">
                         {page.offer_count ? 'No matching offers.' : 'No offers on this page.'}
@@ -209,6 +220,7 @@ export function OfferGrid({
                         {offers.length > 0 && (
                             <>
                                 <MoveOffers
+                                    dialog={dialogFor('move')}
                                     pages={pages}
                                     page={page}
                                     disabled={busy || !ids.length}
@@ -224,7 +236,7 @@ export function OfferGrid({
                                 </Button>
                             </>
                         )}
-                        <OfferEditors page={page} offers={picked} busy={busy} onSaved={onSaved} />
+                        <OfferEditors dialogFor={dialogFor} page={page} offers={picked} busy={busy} onSaved={onSaved} />
                     </div>
                 )}
             </div>
@@ -233,9 +245,25 @@ export function OfferGrid({
                     <div
                         role="group"
                         aria-label="Catalogue offers"
-                        className="grid max-h-[60dvh] grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] content-start gap-2 overflow-y-auto overscroll-contain rounded-lg border bg-muted/40 p-2 @xl:min-h-80"
+                        className="relative grid has-[.marquee:not([hidden])]:cursor-crosshair max-h-[60dvh] grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] content-start gap-2 overflow-y-auto overscroll-contain rounded-lg border bg-muted/40 p-2 @xl:min-h-80"
+                        tabIndex={-1}
+                        onPointerDown={(event) => {
+                            if (busy || !event.currentTarget.contains(event.target as Node)) return;
+                            marquee.start(
+                                event,
+                                (id, original) => {
+                                    if (anchor.current === null || !visible.includes(anchor.current))
+                                        anchor.current = id;
+                                    selectRange(anchor.current, id, original);
+                                },
+                                (id) => {
+                                    anchor.current = id;
+                                },
+                            );
+                        }}
                         onKeyDown={(event) => {
-                            if (busy) return;
+                            if (busy || marquee.active.current || !event.currentTarget.contains(event.target as Node))
+                                return;
                             if (
                                 ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)
                             ) {
@@ -264,7 +292,6 @@ export function OfferGrid({
                                 } else anchor.current = visible[next];
                             }
                             if (event.key === 'Escape') {
-                                sweep.current = null;
                                 anchor.current = null;
                                 onSelect([]);
                             }
@@ -274,172 +301,194 @@ export function OfferGrid({
                             }
                         }}
                     >
+                        <div
+                            hidden
+                            aria-hidden
+                            ref={marquee.overlay}
+                            className="marquee pointer-events-none absolute top-0 left-0 z-20 rounded-sm border border-primary bg-primary/15 ring-1 ring-background/50"
+                        />
                         {offers.map((offer, index) => {
                             const active = ids.includes(offer.id);
                             const item = offer.products[0];
                             const bundle = offer.products.length > 1;
                             const label = title(offer);
+                            const group = active ? ids : [offer.id];
                             return (
-                                <button
-                                    type="button"
+                                <CatalogueMenu
                                     key={offer.id}
-                                    data-offer-id={offer.id}
-                                    title={label + ' #' + offer.id}
-                                    aria-pressed={active}
-                                    disabled={busy}
-                                    draggable={editable}
-                                    className={cn(
-                                        'group relative grid min-w-0 grid-cols-1 content-start justify-items-center gap-1 rounded-lg border bg-card px-1 py-2 text-xs shadow-xs outline-none select-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:transition-[background-color,border-color,scale] motion-safe:duration-150 motion-safe:ease-out motion-safe:active:scale-[.98]',
-                                        editable && 'cursor-grab active:cursor-grabbing',
-                                        active
-                                            ? 'border-primary bg-primary/10 ring-1 ring-primary'
-                                            : 'hover:border-primary/60 hover:bg-background',
-                                    )}
-                                    onPointerDown={(event) => {
-                                        shiftPointer.current = event.shiftKey && event.button === 0;
-                                        if (!shiftPointer.current) return;
-                                        event.preventDefault();
-                                        event.currentTarget.focus({ preventScroll: true });
-                                        const original = event.ctrlKey || event.metaKey ? ids : [];
-                                        sweep.current = { start: offer.id, last: offer.id, original };
-                                        event.currentTarget.setPointerCapture(event.pointerId);
-                                        if (anchor.current === null || !visible.includes(anchor.current))
+                                    onOpen={() => {
+                                        if (!active) {
                                             anchor.current = offer.id;
-                                        selectRange(anchor.current, offer.id, original);
-                                    }}
-                                    onPointerMove={(event) => {
-                                        const gesture = sweep.current;
-                                        if (!gesture || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                                        const target = document
-                                            .elementFromPoint(event.clientX, event.clientY)
-                                            ?.closest<HTMLElement>('[data-offer-id]');
-                                        const id = Number(target?.dataset.offerId);
-                                        if (!visible.includes(id) || gesture.last === id) return;
-                                        gesture.last = id;
-                                        anchor.current = gesture.start;
-                                        selectRange(gesture.start, id, gesture.original);
-                                    }}
-                                    onLostPointerCapture={() => {
-                                        sweep.current = null;
-                                    }}
-                                    onClick={(event) => {
-                                        if (event.detail && shiftPointer.current) return;
-                                        if (event.shiftKey) {
-                                            selectRange(anchor.current ?? offer.id, offer.id, []);
-                                            return;
+                                            onSelect(group);
                                         }
-                                        anchor.current = offer.id;
-                                        const add =
-                                            event.ctrlKey ||
-                                            event.metaKey ||
-                                            window.matchMedia('(pointer: coarse)').matches;
-                                        onSelect(
-                                            add
-                                                ? active
-                                                    ? ids.filter((id) => id !== offer.id)
-                                                    : [...ids, offer.id].slice(0, 100)
-                                                : active && ids.length === 1
-                                                  ? []
-                                                  : [offer.id],
-                                        );
                                     }}
-                                    onDragStart={(event) => {
-                                        if (sweep.current || event.shiftKey || !editable) {
-                                            event.preventDefault();
-                                            return;
-                                        }
-                                        const group = active ? ids : [offer.id];
-                                        if (!active) onSelect(group);
-                                        event.dataTransfer.effectAllowed = 'move';
-                                        event.dataTransfer.setData('application/x-plus-offers', JSON.stringify(group));
-                                        dragging.current = group;
-                                    }}
-                                    onDragOver={(event) => {
-                                        if (
-                                            !editable ||
-                                            !dragging.current.length ||
-                                            dragging.current.includes(offer.id)
-                                        )
-                                            return;
-                                        event.preventDefault();
-                                        event.dataTransfer.dropEffect = 'move';
-                                        const after = dropSide(event);
-                                        if (marker?.id !== offer.id || marker.after !== after)
-                                            setMarker({ id: offer.id, after });
-                                    }}
-                                    onDragLeave={(event) => {
-                                        if (
-                                            !(event.relatedTarget instanceof Node) ||
-                                            !event.currentTarget.contains(event.relatedTarget)
-                                        )
-                                            setMarker(null);
-                                    }}
-                                    onDragEnd={stopDrag}
-                                    onDrop={(event) => {
-                                        const group = dragging.current;
-                                        if (!editable || !group.length || group.includes(offer.id)) return;
-                                        event.preventDefault();
-                                        const before = dropSide(event) ? insertBefore(index + 1) : offer.id;
-                                        stopDrag();
-                                        const rest = visible.filter((id) => !group.includes(id));
-                                        const position =
-                                            before === null || before === nextOfferId
-                                                ? rest.length
-                                                : rest.indexOf(before);
-                                        rest.splice(position, 0, ...group);
-                                        if (rest.some((id, i) => id !== visible[i])) onMove(page, group, before);
-                                    }}
+                                    actions={
+                                        editable
+                                            ? [
+                                                  {
+                                                      label:
+                                                          group.length > 1
+                                                              ? 'Edit ' + group.length + ' offers'
+                                                              : 'Edit offer',
+                                                      icon: Pencil,
+                                                      run: () => setDialog('edit'),
+                                                  },
+                                                  {
+                                                      label: 'Move to page',
+                                                      icon: FolderInput,
+                                                      run: () => setDialog('move'),
+                                                      disabled: pages.length < 2,
+                                                  },
+                                                  {
+                                                      label: 'Create bundle',
+                                                      icon: Package,
+                                                      run: () => setDialog('bundle'),
+                                                  },
+                                                  {
+                                                      label: 'Remove from page',
+                                                      icon: Trash2,
+                                                      run: () => onDelete(group),
+                                                      destructive: true,
+                                                  },
+                                              ]
+                                            : []
+                                    }
                                 >
-                                    {marker?.id === offer.id && (
+                                    <button
+                                        type="button"
+                                        data-offer-id={offer.id}
+                                        title={label + ' #' + offer.id}
+                                        aria-pressed={active}
+                                        disabled={busy}
+                                        draggable={editable}
+                                        className={cn(
+                                            'group relative grid min-w-0 grid-cols-1 content-start justify-items-center gap-1 rounded-lg border bg-card px-1 py-2 text-xs shadow-xs outline-none select-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:transition-[background-color,border-color,scale] motion-safe:duration-150 motion-safe:ease-out motion-safe:active:scale-[.98]',
+                                            editable && 'cursor-grab active:cursor-grabbing',
+                                            active
+                                                ? 'border-primary bg-primary/10 ring-1 ring-primary'
+                                                : 'hover:border-primary/60 hover:bg-background',
+                                        )}
+                                        onClick={(event) => {
+                                            if (event.detail && marquee.shiftPointer.current) return;
+                                            if (event.shiftKey) {
+                                                selectRange(anchor.current ?? offer.id, offer.id, []);
+                                                return;
+                                            }
+                                            anchor.current = offer.id;
+                                            const add =
+                                                event.ctrlKey ||
+                                                event.metaKey ||
+                                                window.matchMedia('(pointer: coarse)').matches;
+                                            onSelect(
+                                                add
+                                                    ? active
+                                                        ? ids.filter((id) => id !== offer.id)
+                                                        : [...ids, offer.id].slice(0, 100)
+                                                    : active && ids.length === 1
+                                                      ? []
+                                                      : [offer.id],
+                                            );
+                                        }}
+                                        onDragStart={(event) => {
+                                            if (marquee.active.current || event.shiftKey || !editable) {
+                                                event.preventDefault();
+                                                return;
+                                            }
+                                            if (!active) onSelect(group);
+                                            event.dataTransfer.effectAllowed = 'move';
+                                            event.dataTransfer.setData(
+                                                'application/x-plus-offers',
+                                                JSON.stringify(group),
+                                            );
+                                            dragging.current = group;
+                                        }}
+                                        onDragOver={(event) => {
+                                            if (
+                                                !editable ||
+                                                !dragging.current.length ||
+                                                dragging.current.includes(offer.id)
+                                            )
+                                                return;
+                                            event.preventDefault();
+                                            event.dataTransfer.dropEffect = 'move';
+                                            const after = dropSide(event);
+                                            if (marker?.id !== offer.id || marker.after !== after)
+                                                setMarker({ id: offer.id, after });
+                                        }}
+                                        onDragLeave={(event) => {
+                                            if (
+                                                !(event.relatedTarget instanceof Node) ||
+                                                !event.currentTarget.contains(event.relatedTarget)
+                                            )
+                                                setMarker(null);
+                                        }}
+                                        onDragEnd={stopDrag}
+                                        onDrop={(event) => {
+                                            const group = dragging.current;
+                                            if (!editable || !group.length || group.includes(offer.id)) return;
+                                            event.preventDefault();
+                                            const before = dropSide(event) ? insertBefore(index + 1) : offer.id;
+                                            stopDrag();
+                                            const rest = visible.filter((id) => !group.includes(id));
+                                            const position =
+                                                before === null || before === nextOfferId
+                                                    ? rest.length
+                                                    : rest.indexOf(before);
+                                            rest.splice(position, 0, ...group);
+                                            if (rest.some((id, i) => id !== visible[i])) onMove(page, group, before);
+                                        }}
+                                    >
+                                        {marker?.id === offer.id && (
+                                            <span
+                                                className={cn(
+                                                    'pointer-events-none absolute inset-y-0 z-10 w-0.5 rounded-full bg-primary',
+                                                    marker.after ? '-right-1.5' : '-left-1.5',
+                                                )}
+                                            />
+                                        )}
+                                        {active && (
+                                            <Check
+                                                className="absolute top-1 left-1 z-10 size-4 rounded-full bg-primary p-0.5 text-primary-foreground"
+                                                aria-hidden
+                                            />
+                                        )}
+                                        {bundle ? (
+                                            <Package className="absolute top-1 right-1 size-4" aria-label="Bundle" />
+                                        ) : (
+                                            item?.amount > 1 && (
+                                                <span className="absolute top-1 right-1 z-10 rounded bg-background/90 px-1 text-[11px] font-medium">
+                                                    ×{item.amount}
+                                                </span>
+                                            )
+                                        )}
                                         <span
                                             className={cn(
-                                                'pointer-events-none absolute inset-y-0 z-10 w-0.5 rounded-full bg-primary',
-                                                marker.after ? '-right-1.5' : '-left-1.5',
+                                                'flex h-12 items-center justify-center motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out motion-safe:group-hover:-translate-y-0.5',
+                                                !offer.enabled && 'opacity-55',
                                             )}
-                                        />
-                                    )}
-                                    {active && (
-                                        <Check
-                                            className="absolute top-1 left-1 z-10 size-4 rounded-full bg-primary p-0.5 text-primary-foreground"
-                                            aria-hidden
-                                        />
-                                    )}
-                                    {bundle ? (
-                                        <Package className="absolute top-1 right-1 size-4" aria-label="Bundle" />
-                                    ) : (
-                                        item?.amount > 1 && (
-                                            <span className="absolute top-1 right-1 z-10 rounded bg-background/90 px-1 text-[11px] font-medium">
-                                                ×{item.amount}
-                                            </span>
-                                        )
-                                    )}
-                                    <span
-                                        className={cn(
-                                            'flex h-12 items-center justify-center motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out motion-safe:group-hover:-translate-y-0.5',
-                                            !offer.enabled && 'opacity-55',
-                                        )}
-                                    >
-                                        {bundle ? (
-                                            offer.products
-                                                .slice(0, 2)
-                                                .map((product, i) => (
-                                                    <FurniIcon
-                                                        key={i}
-                                                        name={product.item_name}
-                                                        className="size-9 even:-ml-2 even:translate-y-1"
-                                                    />
-                                                ))
+                                        >
+                                            {bundle ? (
+                                                offer.products
+                                                    .slice(0, 2)
+                                                    .map((product, i) => (
+                                                        <FurniIcon
+                                                            key={i}
+                                                            name={product.item_name}
+                                                            className="size-9 even:-ml-2 even:translate-y-1"
+                                                        />
+                                                    ))
+                                            ) : (
+                                                <FurniIcon name={item?.item_name ?? null} className="size-12" />
+                                            )}
+                                        </span>
+                                        <span className="w-full truncate font-medium">{label}</span>
+                                        {offer.enabled ? (
+                                            <Price offer={offer} />
                                         ) : (
-                                            <FurniIcon name={item?.item_name ?? null} className="size-12" />
+                                            <span className="text-muted-foreground">Off sale</span>
                                         )}
-                                    </span>
-                                    <span className="w-full truncate font-medium">{label}</span>
-                                    {offer.enabled ? (
-                                        <Price offer={offer} />
-                                    ) : (
-                                        <span className="text-muted-foreground">Off sale</span>
-                                    )}
-                                </button>
+                                    </button>
+                                </CatalogueMenu>
                             );
                         })}
                     </div>

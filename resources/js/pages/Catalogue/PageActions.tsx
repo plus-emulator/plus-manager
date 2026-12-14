@@ -13,12 +13,13 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { PageAccess, PageDesign } from './PageDesign';
 import { FurniIcon } from './Icons';
 import type { Page, Offer } from './types';
 
 export type Action =
     | { kind: 'create'; parent: number | null }
-    | { kind: 'edit' | 'move' | 'delete'; page: Page }
+    | { kind: 'edit' | 'move' | 'delete' | 'sort'; page: Page }
     | { kind: 'transfer'; page: Page; target: Page; offers: Offer[] }
     | { kind: 'remove'; page: Page; offers: Offer[] };
 
@@ -69,6 +70,13 @@ function Destination({ pages, current, initial }: { pages: Page[]; current?: Pag
                         ))}
                 </NativeSelect>
             </label>
+            {!current && (
+                <PageAccess
+                    key={parent ?? 'root'}
+                    creating
+                    permission={pages.find((page) => page.id === parent)?.required_permission ?? null}
+                />
+            )}
             {current && (
                 <>
                     <input type="hidden" name="page_id" value={current.id} />
@@ -116,6 +124,17 @@ function operation(action: Action) {
                 path: 'page-moves',
                 method: 'post',
                 description: 'Move “' + action.page.caption + '” together with its subpages and offers.',
+            } as const;
+        case 'sort':
+            return {
+                title: 'Sort child pages A-Z?',
+                submit: 'Sort pages',
+                path: 'page-sorts',
+                method: 'post',
+                description:
+                    'Reorder the direct subpages of “' +
+                    action.page.caption +
+                    '” alphabetically. Offers and deeper pages keep their order.',
             } as const;
         case 'delete':
             return {
@@ -190,8 +209,11 @@ export function PageActions({
                 if (!open) onClose();
             }}
         >
-            <DialogContent className="grid-rows-1 sm:max-w-md">
+            <DialogContent
+                className={current || action.kind === 'create' ? 'grid-rows-1 sm:max-w-xl' : 'grid-rows-1 sm:max-w-md'}
+            >
                 <Form
+                    key={path + method + ('page' in action ? action.page.id : action.parent)}
                     action={'/catalogue/' + path}
                     method={method}
                     options={{ preserveScroll: true }}
@@ -206,8 +228,11 @@ export function PageActions({
                             <DialogHeader className="pb-4">
                                 <DialogTitle>{title}</DialogTitle>
                             </DialogHeader>
-                            <div className="-mx-4 grid content-start gap-4 overflow-y-auto overscroll-contain border-t p-4 text-sm">
+                            <div className="-mx-4 grid grid-cols-1 content-start gap-4 overflow-y-auto overscroll-contain border-t p-4 text-sm">
                                 <DialogDescription>{description}</DialogDescription>
+                                {action.kind === 'sort' && (
+                                    <input type="hidden" name="page_id" value={action.page.id} />
+                                )}
                                 {action.kind === 'move' && (
                                     <Destination pages={pages} current={action.page} initial={action.page.parent_id} />
                                 )}
@@ -225,7 +250,7 @@ export function PageActions({
                                         {action.kind === 'create' && (
                                             <Destination pages={pages} initial={action.parent} />
                                         )}
-                                        <div className="grid grid-cols-2 gap-3">
+                                        <div className="grid grid-cols-3 gap-3">
                                             <label className="grid gap-1.5">
                                                 Position
                                                 <Input
@@ -237,10 +262,15 @@ export function PageActions({
                                             </label>
                                             <Choice
                                                 name="visible"
-                                                label="Visible in shop"
+                                                label="Visible"
                                                 checked={current?.visible ?? false}
                                             />
+                                            <Choice name="enabled" label="Enabled" checked={current?.enabled ?? true} />
                                         </div>
+                                        {current && (
+                                            <PageAccess creating={false} permission={current.required_permission} />
+                                        )}
+                                        <PageDesign page={current} />
                                     </>
                                 )}
                                 {'offers' in action && (

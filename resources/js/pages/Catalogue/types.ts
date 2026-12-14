@@ -3,6 +3,9 @@ export type Page = {
     caption: string;
     icon: number;
     header: string | null;
+    teaser: string | null;
+    secondary: string | null;
+    required_permission: string | null;
     can_delete: boolean;
     layout: string;
     position: number;

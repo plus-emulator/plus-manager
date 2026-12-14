@@ -1,7 +1,19 @@
 import { router } from '@inertiajs/react';
-import { cn } from 'cn';
-import { ArrowLeft, ArrowRight, ChevronRight, FolderInput, FolderPlus, Pencil, Search, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import {
+    ArrowDownAZ,
+    LockKeyhole,
+    ArrowLeft,
+    ArrowRight,
+    ChevronRight,
+    FolderInput,
+    FolderPlus,
+    Pencil,
+    Search,
+    Trash2,
+    X,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { CatalogueMenu } from './CatalogueMenu';
 import { Notice } from '@/components/hotel-editor';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -11,7 +23,7 @@ import { useCan } from '@/hooks/use-can';
 import { PageBanner, PageIcon } from './Icons';
 import { OfferGrid } from './OfferGrid';
 import { PageActions, pagePath, type Action } from './PageActions';
-import { PageTree } from './PageTree';
+import { PageTree, pageIndex, type PageMenu } from './PageTree';
 import type { Page, Offer } from './types';
 
 type Catalogue = {
@@ -33,17 +45,52 @@ export default function Index({ catalogue, problem, page, q }: Props) {
     const current = path.at(-1);
     const roots = pages.filter((item) => item.parent_id === null);
     const frontPage = current?.layout.startsWith('frontpage') && !current.offer_count;
-    const children = pages.filter((item) => item.parent_id === current?.id);
+    const tree = useMemo(() => pageIndex(catalogue?.pages ?? []), [catalogue?.pages]);
+    const childCount = (page: Page) => tree.children.get(page.id)?.length ?? 0;
+    const directory = current && !current.offer_count && childCount(current) > 0;
     const offers = catalogue?.offers ?? [];
     const selected = selection.filter((id) => offers.some((item) => item.id === id));
     const clear = () => setSelection([]);
+
+    const menu: PageMenu = (item, trigger) => {
+        if (!manage) return trigger;
+        const actions = [
+            { label: 'Edit page', icon: Pencil, run: () => setAction({ kind: 'edit', page: item }) },
+            { label: 'Move page', icon: FolderInput, run: () => setAction({ kind: 'move', page: item }) },
+            { label: 'Add subpage', icon: FolderPlus, run: () => setAction({ kind: 'create', parent: item.id }) },
+            ...(childCount(item) > 1
+                ? [
+                      {
+                          label: 'Sort children A-Z',
+                          icon: ArrowDownAZ,
+                          run: () => setAction({ kind: 'sort', page: item }),
+                      },
+                  ]
+                : []),
+            {
+                label: 'Delete page',
+                icon: Trash2,
+                run: () => setAction({ kind: 'delete', page: item }),
+                disabled: !item.can_delete,
+                destructive: true,
+            },
+        ];
+        return (
+            <CatalogueMenu
+                key={item.id}
+                actions={busy ? actions.map((action) => ({ ...action, disabled: true })) : actions}
+            >
+                {trigger}
+            </CatalogueMenu>
+        );
+    };
 
     function visit(id: number, n = 1, term = '') {
         if (busy) return;
         router.get(
             '/catalogue',
             { page_id: id, page: n, q: term.trim() || undefined },
-            { preserveState: true, preserveScroll: true, onSuccess: clear },
+            { preserveState: true, preserveScroll: id === current?.id, onSuccess: clear },
         );
     }
 
@@ -84,7 +131,7 @@ export default function Index({ catalogue, problem, page, q }: Props) {
         if (done.kind === 'create') {
             const added = updated.filter((item) => !pages.some((prev) => prev.id === item.id));
             if (added.length === 1) visit(added[0].id);
-        } else if (done.kind === 'delete') {
+        } else if (done.kind === 'delete' && done.page.id === current?.id) {
             const parent = done.page.parent_id ?? updated.find((item) => item.parent_id === null)?.id;
             if (parent !== undefined) visit(parent);
         } else if (
@@ -99,52 +146,26 @@ export default function Index({ catalogue, problem, page, q }: Props) {
 
     return (
         <>
-            <PageHeader
-                title="Catalogue"
-                description={
-                    manage
-                        ? 'Drop a page on another to nest it. Drop between pages to change the order.'
-                        : 'Browse shop pages, furniture and bundles.'
-                }
-            />
             {!catalogue ? (
-                <Notice>{problem}</Notice>
+                <>
+                    <PageHeader title="Catalogue" />
+                    <Notice>{problem}</Notice>
+                </>
             ) : (
                 <>
-                    {roots.length > 0 && (
-                        <nav
-                            aria-label="Shop tabs"
-                            className="mb-4 flex gap-1 overflow-x-auto rounded-xl border bg-muted/40 p-1 [scrollbar-width:thin]"
-                        >
-                            {roots.map((item) => (
-                                <button
-                                    type="button"
-                                    key={item.id}
-                                    aria-current={path[0]?.id === item.id ? 'page' : undefined}
-                                    disabled={busy}
-                                    className={cn(
-                                        'flex shrink-0 items-center gap-2 rounded-lg border border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap text-muted-foreground outline-offset-[-2px] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-current:border-border aria-current:bg-card aria-current:text-foreground aria-current:shadow-xs motion-safe:transition-colors motion-safe:duration-150 max-sm:min-h-11',
-                                        (!item.visible || !item.enabled) && 'opacity-65',
-                                    )}
-                                    onClick={() => visit(item.id)}
-                                >
-                                    <PageIcon icon={item.icon} />
-                                    {item.caption}
-                                </button>
-                            ))}
-                        </nav>
-                    )}
-                    <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[17rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)]">
-                        <PageTree
-                            pages={pages}
-                            selected={current?.id ?? null}
-                            manage={manage}
-                            busy={busy}
-                            onSelect={visit}
-                            onMove={move}
-                            onDropOffers={(target) => transfer(target, selected, null)}
-                            onCreate={(parent) => setAction({ kind: 'create', parent })}
-                        />
+                    <PageTree
+                        pages={pages}
+                        tab={path[0]}
+                        menu={menu}
+                        tree={tree}
+                        selected={current?.id ?? null}
+                        manage={manage}
+                        busy={busy}
+                        onSelect={visit}
+                        onMove={move}
+                        onDropOffers={(target) => transfer(target, selected, null)}
+                        onCreate={(parent) => setAction({ kind: 'create', parent })}
+                    >
                         {current ? (
                             <section
                                 aria-label="Shop page"
@@ -175,6 +196,20 @@ export default function Index({ catalogue, problem, page, q }: Props) {
                                         <div className="flex flex-wrap items-center gap-2">
                                             <PageIcon icon={current.icon} />
                                             <h2 className="text-lg font-semibold wrap-anywhere">{current.caption}</h2>
+                                            {current.required_permission && (
+                                                <Badge
+                                                    variant="outline"
+                                                    className="max-w-full"
+                                                    title={current.required_permission}
+                                                >
+                                                    <LockKeyhole />
+                                                    <span className="truncate capitalize">
+                                                        {current.required_permission
+                                                            .replace(/^catalog\.pages\./, '')
+                                                            .replace(/[._-]/g, ' ')}
+                                                    </span>
+                                                </Badge>
+                                            )}
                                             {!current.visible && <Badge variant="secondary">Hidden</Badge>}
                                             {!current.enabled && <Badge variant="destructive">Disabled</Badge>}
                                         </div>
@@ -211,6 +246,18 @@ export default function Index({ catalogue, problem, page, q }: Props) {
                                                 <FolderPlus />
                                                 Add subpage
                                             </Button>
+                                            {childCount(current) > 1 && (
+                                                <Button
+                                                    aria-label="Sort children A-Z"
+                                                    title="Sort children A-Z"
+                                                    variant="outline"
+                                                    disabled={busy}
+                                                    onClick={() => setAction({ kind: 'sort', page: current })}
+                                                >
+                                                    <ArrowDownAZ />
+                                                    Sort A-Z
+                                                </Button>
+                                            )}
                                             {current.can_delete && (
                                                 <Button
                                                     variant="destructive"
@@ -226,34 +273,6 @@ export default function Index({ catalogue, problem, page, q }: Props) {
                                     )}
                                 </div>
                                 {current.header && <PageBanner name={current.header} />}
-                                {frontPage && (
-                                    <ShopSections
-                                        roots={roots.filter((item) => item.id !== current.id)}
-                                        pages={pages}
-                                        visit={visit}
-                                        busy={busy}
-                                    />
-                                )}
-                                {children.length > 0 && (
-                                    <nav
-                                        aria-label="Subpages"
-                                        className="flex max-h-52 flex-wrap gap-1.5 overflow-auto"
-                                    >
-                                        {children.map((item) => (
-                                            <Button
-                                                variant="secondary"
-                                                key={item.id}
-                                                disabled={busy}
-                                                onClick={() => visit(item.id)}
-                                                className="max-w-full max-sm:min-h-11"
-                                            >
-                                                <PageIcon icon={item.icon} />
-                                                <span className="truncate">{item.caption}</span>
-                                                <ChevronRight />
-                                            </Button>
-                                        ))}
-                                    </nav>
-                                )}
                                 {(current.offer_count > 0 || q || page > 1) && (
                                     <form
                                         key={current.id + ':' + q}
@@ -335,12 +354,31 @@ export default function Index({ catalogue, problem, page, q }: Props) {
                                         })
                                     }
                                     onSaved={clear}
+                                    overview={Boolean(directory || frontPage)}
                                 />
+                                {frontPage && (
+                                    <ShopSections
+                                        menu={menu}
+                                        roots={roots.filter((item) => item.id !== current.id)}
+                                        pages={pages}
+                                        visit={visit}
+                                        busy={busy}
+                                    />
+                                )}
+                                {directory && (
+                                    <PageDirectory
+                                        menu={menu}
+                                        page={current}
+                                        groups={tree.children}
+                                        visit={visit}
+                                        busy={busy}
+                                    />
+                                )}
                             </section>
                         ) : (
                             <Notice>No shop pages yet.</Notice>
                         )}
-                    </div>
+                    </PageTree>
                     {manage && (
                         <PageActions pages={pages} action={action} onClose={() => setAction(null)} onSaved={saved} />
                     )}
@@ -351,11 +389,13 @@ export default function Index({ catalogue, problem, page, q }: Props) {
 }
 
 function ShopSections({
+    menu,
     roots,
     pages,
     visit,
     busy,
 }: {
+    menu: PageMenu;
     roots: Page[];
     pages: Page[];
     visit: (id: number) => void;
@@ -379,7 +419,8 @@ function ShopSections({
         <nav aria-label="Shop sections" className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
             {roots.map((item) => {
                 const total = summary.get(item.id);
-                return (
+                return menu(
+                    item,
                     <button
                         type="button"
                         disabled={busy}
@@ -398,7 +439,101 @@ function ShopSections({
                             </span>
                         </span>
                         <ChevronRight className="size-4 text-muted-foreground group-hover:text-primary" />
-                    </button>
+                    </button>,
+                );
+            })}
+        </nav>
+    );
+}
+
+function PageDirectory({
+    menu,
+    page,
+    groups,
+    visit,
+    busy,
+}: {
+    menu: PageMenu;
+    page: Page;
+    groups: ReturnType<typeof pageIndex>['children'];
+    visit: (id: number) => void;
+    busy: boolean;
+}) {
+    const sections: { path: Page[]; destinations: Page[] }[] = [];
+    const seen = new Set<number>();
+    function collect(parent: Page, path: Page[]) {
+        if (seen.has(parent.id)) return;
+        seen.add(parent.id);
+        const children = groups.get(parent.id) ?? [];
+        const destinations = children.filter((item) => !groups.has(item.id));
+        if (destinations.length || path.length) sections.push({ path, destinations });
+        for (const child of children) {
+            if (groups.has(child.id)) collect(child, [...path, child]);
+        }
+    }
+    collect(page, []);
+    return (
+        <nav aria-label="Subpages" className="grid min-w-0 grid-cols-1 gap-5">
+            {sections.map(({ path, destinations }) => {
+                const parent = path.at(-1);
+                return (
+                    <div key={parent?.id ?? page.id} className="grid min-w-0 grid-cols-1 gap-2">
+                        {parent && (
+                            <div className="flex flex-wrap items-center gap-1 border-t pt-2">
+                                {path.map((ancestor) =>
+                                    menu(
+                                        ancestor,
+                                        <button
+                                            type="button"
+                                            disabled={busy}
+                                            key={ancestor.id}
+                                            onClick={() => visit(ancestor.id)}
+                                            className="flex min-h-8 max-w-full items-center gap-2 rounded-md px-1 text-sm font-semibold hover:bg-muted focus-visible:outline-ring pointer-coarse:min-h-11"
+                                        >
+                                            <PageIcon icon={ancestor.icon} />
+                                            <span className="truncate">{ancestor.caption}</span>
+                                            {ancestor.offer_count > 0 && (
+                                                <span className="text-xs font-normal text-muted-foreground">
+                                                    {ancestor.offer_count}{' '}
+                                                    {ancestor.offer_count === 1 ? 'offer' : 'offers'}
+                                                </span>
+                                            )}
+                                            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                                        </button>,
+                                    ),
+                                )}
+                            </div>
+                        )}
+                        {destinations.length > 0 && (
+                            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,12.5rem),1fr))] gap-2">
+                                {destinations.map((item) =>
+                                    menu(
+                                        item,
+                                        <button
+                                            type="button"
+                                            key={item.id}
+                                            disabled={busy}
+                                            onClick={() => visit(item.id)}
+                                            className="group flex min-h-14 min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-left hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-150"
+                                        >
+                                            <PageIcon icon={item.icon} />
+                                            <span className="grid min-w-0 flex-1 gap-0.5">
+                                                <span className="text-sm font-medium wrap-anywhere">
+                                                    {item.caption}
+                                                </span>
+                                                <span className="text-xs text-muted-foreground">
+                                                    {item.offer_count.toLocaleString()}{' '}
+                                                    {item.offer_count === 1 ? 'offer' : 'offers'}
+                                                    {!item.enabled ? ' · Off' : !item.visible ? ' · Hidden' : ''}
+                                                </span>
+                                            </span>
+                                            <ChevronRight className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                                        </button>,
+                                    ),
+                                )}
+                            </div>
+                        )}
+                    </div>
                 );
             })}
         </nav>
