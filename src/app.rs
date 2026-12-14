@@ -2,7 +2,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
 use crate::config::proxies::Proxies;
-use crate::http::middleware::{HandleInertiaRequests, send_content_security_policy};
+use crate::http::middleware::{HandleInertiaRequests, redirect_to_page, send_content_security_policy};
 use crate::models::User;
 use crate::routes;
 
@@ -27,6 +27,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, config| {
             middleware.trust_proxies(&config.section::<Proxies>().trusted);
             middleware.append(send_content_security_policy);
+            middleware.append(redirect_to_page);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
