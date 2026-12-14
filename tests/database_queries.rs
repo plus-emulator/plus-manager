@@ -160,3 +160,58 @@ async fn unknown_column_suggests_only_approved_keys(app: Application) -> laravel
         });
     Ok(())
 }
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with column grants"]
+async fn player_edits_follow_login_state_and_save_together(app: Application) -> laravel::Result<()> {
+    let editor = support::admin_with(&[DatabaseView, DatabaseBrowse, DatabaseQuery, DatabaseEdit]).await?;
+    let read = json!({"sql":"SELECT id, username, rank FROM users WHERE id >= 71001 ORDER BY id LIMIT 2","page":1});
+    app.post(PATH)
+        .acting_as(&editor)
+        .json(read.clone())
+        .await
+        .assert_ok()
+        .assert_json_path("result.online_rows", json!([0]))
+        .assert_json_path("result.columns.1.editable", true)
+        .assert_json_path("result.columns.2.editable", true);
+    for (id, name) in [(71001, "active_player"), (71002, "offline_player")] {
+        let sql = format!("UPDATE users SET username='changed_player', rank=3 WHERE id={id}");
+        let preview = app
+            .post(PATH)
+            .acting_as(&editor)
+            .json(json!({"sql":sql,"page":1}))
+            .await;
+        let changes = json!([
+            {"column":"username","original":name,"value":"changed_player"},
+            {"column":"rank","original":"1","value":"3"},
+            {"column":"last_change","original":null,"value":"2026-01-03 14:01:02"}
+        ]);
+        let saved = app
+            .put("/database/rows")
+            .acting_as(&editor)
+            .json(json!({
+                "table":"users","keys":json!({"id":id.to_string()}).to_string(),
+                "changes":changes.to_string(),"confirmation":"users","current_password":"password"
+            }))
+            .await;
+        preview.assert_ok();
+        saved.assert_ok();
+        if id == 71001 {
+            preview.assert_json_path_where("error", |e: String| e.contains("online"));
+            saved.assert_json_path_where("error", |e: String| e.contains("online"));
+        } else {
+            preview.assert_json_path("result.preview.values.username", "changed_player");
+            saved.assert_json_path("error", json!(null));
+        }
+    }
+    app.post(PATH)
+        .acting_as(&editor)
+        .json(read)
+        .await
+        .assert_ok()
+        .assert_json_path(
+            "result.rows",
+            json!([["71001", "active_player", "1"], ["71002", "changed_player", "3"]]),
+        );
+    Ok(())
+}
