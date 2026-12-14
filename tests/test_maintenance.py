@@ -53,13 +53,14 @@ class MaintenanceTests(unittest.TestCase):
             folder.mkdir(mode=0o700)
             if name.startswith("20261212"):
                 (folder / "database.sql.gz").write_bytes(b"dump")
+                (folder / "hotel.tar.gz").write_bytes(b"hotel")
         (self.nightly / "20261210-041234-123456789").symlink_to(self.nightly / STAMP)
         snapshot = self.backups / STAMP
         snapshot.mkdir(mode=0o700)
         (snapshot / "files.tar.gz").write_bytes(b"files")
         (snapshot / "database.sql.gz").write_bytes(b"dump")
         self.assertEqual(jobs.inventory(), {
-            "backups": [{"id": STAMP, "bytes": 4, "assets": False}],
+            "backups": [{"id": STAMP, "bytes": 9, "assets": False}],
             "rollback": None,
         })
 
@@ -169,7 +170,60 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(jobs.run_job("backup", None), "succeeded")
         self.calls.assert_called_once()
         self.assertTrue(jobs.inventory()["backups"][0]["assets"])
+        self.assertEqual(jobs.inventory()["backups"][0]["scope"], "all")
         self.assertEqual(list(self.backups.iterdir()), [self.nightly])
+
+    def test_partial_backups_only_offer_the_selected_restore(self):
+        executable = self.root / "plusemu-backup"
+        executable.write_text("#!/bin/bash\n# --manager-scope\n")
+        executable.chmod(0o700)
+        folder = self.nightly / STAMP
+
+        def installer(args):
+            folder.mkdir(mode=0o700)
+            if args[2] == "database":
+                self.assertEqual(args, [str(executable), "--manager-scope", "database"])
+                (folder / jobs.DATABASE).write_bytes(b"dump")
+            else:
+                self.assertEqual(args[:4], [str(executable), "--manager-scope", "files", "--manager-assets"])
+                (self.backups / args[4] / jobs.ASSETS).rename(folder / jobs.ASSETS)
+                (folder / "hotel.tar.gz").write_bytes(b"hotel")
+                (folder / "settings.tar.gz").write_bytes(b"settings")
+
+        self.calls.side_effect = installer
+        with patch.object(jobs, "BACKUP", str(executable)), patch.object(jobs, "trusted_file"):
+            self.assertEqual(jobs.run_job("backup", "database"), "succeeded")
+            self.assertEqual(jobs.inventory()["backups"][0]["scope"], "database")
+            jobs.require_target("restore", STAMP)
+            with self.assertRaises(ValueError):
+                jobs.require_target("assets", STAMP)
+
+            folder.rename(self.nightly / "20261211-041234-123456789")
+            self.install_assets()
+            self.assertEqual(jobs.run_job("backup", "files"), "succeeded")
+            self.assertEqual(jobs.inventory()["backups"][0]["scope"], "files")
+            jobs.require_target("assets", STAMP)
+            with self.assertRaises(ValueError):
+                jobs.require_target("restore", STAMP)
+
+    def test_old_installer_cannot_silently_create_a_full_backup(self):
+        executable = self.root / "plusemu-backup"
+        executable.write_text("#!/bin/bash\nexit 0\n")
+        executable.chmod(0o700)
+        with patch.object(jobs, "BACKUP", str(executable)), patch.object(jobs, "trusted_file"):
+            for scope in ("files", "database"):
+                with self.assertRaises(ValueError):
+                    jobs.run_job("backup", scope)
+        self.calls.assert_not_called()
+
+    def test_failed_upload_is_distinct_from_failed_local_backup(self):
+        self.install_assets()
+        self.calls.side_effect = subprocess.CalledProcessError(74, [jobs.BACKUP])
+        with patch.object(jobs, "STATE", self.root):
+            jobs.write_job({"action": "backup", "target": None, "state": "running"})
+            with self.assertRaises(subprocess.CalledProcessError):
+                jobs.worker()
+            self.assertEqual(jobs.last_job()["state"], "upload_failed")
 
     def test_older_installers_still_keep_local_assets(self):
         paths = self.install_assets()
