@@ -1,4 +1,4 @@
-import { Form, usePage } from '@inertiajs/react';
+import { Form, useForm, usePage } from '@inertiajs/react';
 
 import { FieldError } from '@/components/field-error';
 import { PendingLabel } from '@/components/pending-label';
@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 
 const fields = [
     { name: 'current_password', label: 'Current password', autoComplete: 'current-password' },
@@ -13,7 +14,7 @@ const fields = [
     { name: 'password_confirmation', label: 'Repeat new password', autoComplete: 'new-password' },
 ] as const;
 
-export default function Edit() {
+export default function Edit({ twoFactorRequired }: { twoFactorRequired: boolean }) {
     const { user } = usePage().props.auth;
 
     return (
@@ -27,6 +28,9 @@ export default function Edit() {
                         <dt className="text-muted-foreground">Username</dt>
                         <dd className="font-medium">{user.username}</dd>
                     </dl>
+                )}
+                {user?.is_super_admin && (
+                    <TwoFactorPolicy key={String(twoFactorRequired)} required={twoFactorRequired} />
                 )}
                 <Form
                     action="/account/password"
@@ -67,5 +71,67 @@ export default function Edit() {
                 </Form>
             </div>
         </>
+    );
+}
+
+function TwoFactorPolicy({ required }: { required: boolean }) {
+    const form = useForm({ required, current_password: '' });
+    return (
+        <form
+            className="grid max-w-xl gap-3 rounded-xl border bg-card p-6 shadow-xs"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.transform((data) => ({ ...data, required: data.required ? '1' : '0' }));
+                form.put('/account/two-factor', {
+                    preserveScroll: 'errors',
+                    onFinish: () => form.reset('current_password'),
+                });
+            }}
+        >
+            <h2 className="font-semibold">Panel security</h2>
+            <div className="flex items-center justify-between gap-4">
+                <Label htmlFor="require-two-factor">Require two-factor authentication for all admins</Label>
+                <Switch
+                    id="require-two-factor"
+                    aria-describedby="two-factor-policy"
+                    checked={form.data.required}
+                    disabled={form.processing}
+                    onCheckedChange={(on) => {
+                        form.clearErrors();
+                        form.setData({ required: on, current_password: '' });
+                    }}
+                />
+            </div>
+            <p id="two-factor-policy" className="text-sm text-muted-foreground">
+                {required
+                    ? 'Every admin needs an authenticator app. Turning this off keeps two-factor authentication on for admins who already set it up.'
+                    : 'Turning this on requires every admin, including you, to set up an authenticator app before continuing. This includes admins who are already logged in.'}
+            </p>
+            {form.data.required !== required && (
+                <>
+                    <div className="grid gap-1.5">
+                        <Label htmlFor="policy-password">Confirm your current password</Label>
+                        <Input
+                            id="policy-password"
+                            type="password"
+                            autoComplete="current-password"
+                            required
+                            value={form.data.current_password}
+                            onChange={(event) => form.setData('current_password', event.target.value)}
+                            aria-invalid={!!form.errors.current_password}
+                            className="max-sm:h-11"
+                        />
+                        {form.hasErrors && (
+                            <p role="alert" className="text-sm text-destructive">
+                                {Object.values(form.errors)[0]}
+                            </p>
+                        )}
+                    </div>
+                    <Button type="submit" className="justify-self-start max-sm:min-h-11" disabled={form.processing}>
+                        <PendingLabel pending={form.processing} idle="Save panel security" busy="Saving..." />
+                    </Button>
+                </>
+            )}
+        </form>
     );
 }

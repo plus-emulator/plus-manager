@@ -28,6 +28,7 @@ pub mod service_power;
 pub mod sessions;
 pub mod theme_settings;
 pub mod themes;
+pub mod two_factor;
 pub mod web_server;
 pub mod web_server_config;
 pub mod web_server_restores;

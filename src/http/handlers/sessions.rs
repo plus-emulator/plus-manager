@@ -43,7 +43,16 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
         .await
         .inspect_err(|_| tracing::warn!(%ip, "admin login failed"))?;
 
+    let session = login.request().session()?;
+    session.forget("two_factor");
+    session.forget("recovery_codes");
     rate_limit::clear(&key).await?;
+    if crate::services::two_factor::Access::for_user(user.id, session)
+        .await?
+        .blocked()
+    {
+        return Ok(Redirect::to("/two-factor"));
+    }
     AuditLog::record(&user, AuditAction::Login, None, ip).await?;
 
     Ok(Redirect::intended(dashboard::show, ()))

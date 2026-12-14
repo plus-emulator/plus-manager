@@ -6,10 +6,10 @@ use laravel::http::middleware::LimitUploads;
 use crate::http::handlers::{
     account, account_passwords, admins, asset_files, assets, audit, client_plugins, clothing, clothing_sync, dashboard,
     emulator, emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch, hotel, maintenance, plugins,
-    roles, server, service_logs, service_power, sessions, theme_settings, themes, web_server, web_server_config,
-    web_server_restores, web_server_sites,
+    roles, server, service_logs, service_power, sessions, theme_settings, themes, two_factor, web_server,
+    web_server_config, web_server_restores, web_server_sites,
 };
-use crate::http::middleware::require_permission;
+use crate::http::middleware::{require_permission, require_two_factor};
 use crate::support::permissions::Permission;
 
 const PACKAGE_FORM_MB: usize = 256;
@@ -22,7 +22,18 @@ pub fn routes(route: &mut Router) {
 
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", sessions::destroy);
+        route.get("/two-factor", two_factor::show);
+        route.post("/two-factor", two_factor::store);
+        panel_routes(route);
+    });
 
+    route.fallback(async || laravel::abort(404));
+}
+
+fn panel_routes(route: &mut Router) {
+    route.middleware(require_two_factor).group(|route| {
+        route.get("/two-factor/recovery-codes", two_factor::recovery_codes);
+        route.put("/account/two-factor", two_factor::update);
         hotel_routes(route);
         route.get("/", dashboard::show);
         route.get("/account", account::edit);
@@ -172,8 +183,6 @@ pub fn routes(route: &mut Router) {
                 route.delete("/assets/{root}/files", asset_files::destroy);
             });
     });
-
-    route.fallback(async || laravel::abort(404));
 }
 
 fn hotel_routes(route: &mut Router) {

@@ -35,7 +35,7 @@ void createInertiaApp({
 
         return title ? `${title} - ${appName}` : appName;
     },
-    layout: (name) => (name === 'Auth/Login' || name === 'Error' ? undefined : AppLayout),
+    layout: (name) => (name.startsWith('Auth/') || name === 'Error' ? undefined : AppLayout),
     withApp: (app) => (
         <TooltipProvider>
             {app}

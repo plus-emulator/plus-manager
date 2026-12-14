@@ -1,5 +1,11 @@
 use laravel::inertia::{self, Page};
+use serde_json::json;
 
-pub async fn edit() -> Page {
-    inertia::render("Account/Edit", ())
+use crate::services::two_factor;
+
+pub async fn edit() -> laravel::Result<Page> {
+    Ok(inertia::render(
+        "Account/Edit",
+        json!({ "twoFactorRequired": two_factor::required().await? }),
+    ))
 }

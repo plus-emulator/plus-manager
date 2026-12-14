@@ -10,6 +10,7 @@ pub mod packages;
 pub mod rcon;
 pub mod resources;
 pub mod system;
+pub mod two_factor;
 
 fn command_args(command: Option<&str>) -> Option<Vec<String>> {
     let args: Vec<_> = command?.split_whitespace().map(str::to_owned).collect();
