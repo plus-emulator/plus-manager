@@ -109,7 +109,7 @@ export default function Index({
                                 Switching one off also switches off its part in the game client.
                             </p>
                         </div>
-                        {server_configured && canInstall && (
+                        {import.meta.env.MODE !== 'demo' && server_configured && canInstall && (
                             <PackageUploadDialog
                                 url="/plugins"
                                 title="Upload a server plugin"
@@ -311,7 +311,7 @@ function ClientPlugins({ configured, settingsError, plugins, canToggle, canInsta
                         Client plugins run in the game client. Players get a change when they load the hotel again.
                     </p>
                 </div>
-                {configured && canInstall && (
+                {import.meta.env.MODE !== 'demo' && configured && canInstall && (
                     <PackageUploadDialog
                         url="/client-plugins"
                         title="Upload a client plugin"

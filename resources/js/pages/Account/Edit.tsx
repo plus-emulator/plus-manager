@@ -8,6 +8,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 
+const demo = import.meta.env.MODE === 'demo';
+
 const fields = [
     { name: 'current_password', label: 'Current password', autoComplete: 'current-password' },
     { name: 'password', label: 'New password', autoComplete: 'new-password' },
@@ -32,43 +34,49 @@ export default function Edit({ twoFactorRequired }: { twoFactorRequired: boolean
                 {user?.is_super_admin && (
                     <TwoFactorPolicy key={String(twoFactorRequired)} required={twoFactorRequired} />
                 )}
-                <Form
-                    action="/account/password"
-                    method="put"
-                    options={{ preserveScroll: true }}
-                    resetOnSuccess
-                    resetOnError
-                    className="grid max-w-xl gap-3 rounded-xl border bg-card p-6 shadow-xs"
-                >
-                    {({ errors, processing }) => (
-                        <>
-                            <div className="grid gap-1 pb-2">
-                                <h2 className="font-semibold">Change password</h2>
-                                <p className="text-sm text-muted-foreground">
-                                    Choose a strong password that you do not use anywhere else.
-                                </p>
-                            </div>
-                            {fields.map((field) => (
-                                <div key={field.name} className="grid content-start gap-1.5">
-                                    <Label htmlFor={field.name}>{field.label}</Label>
-                                    <Input
-                                        id={field.name}
-                                        name={field.name}
-                                        type="password"
-                                        autoComplete={field.autoComplete}
-                                        aria-invalid={errors[field.name] ? true : undefined}
-                                    />
-                                    <FieldError message={errors[field.name]} />
+                {demo ? (
+                    <p className="text-sm text-muted-foreground">
+                        The demo account has no password. Log out and back in to try the sample login.
+                    </p>
+                ) : (
+                    <Form
+                        action="/account/password"
+                        method="put"
+                        options={{ preserveScroll: true }}
+                        resetOnSuccess
+                        resetOnError
+                        className="grid max-w-xl gap-3 rounded-xl border bg-card p-6 shadow-xs"
+                    >
+                        {({ errors, processing }) => (
+                            <>
+                                <div className="grid gap-1 pb-2">
+                                    <h2 className="font-semibold">Change password</h2>
+                                    <p className="text-sm text-muted-foreground">
+                                        Choose a strong password that you do not use anywhere else.
+                                    </p>
                                 </div>
-                            ))}
-                            <div>
-                                <Button type="submit" disabled={processing}>
-                                    <PendingLabel pending={processing} idle="Change password" busy="Saving..." />
-                                </Button>
-                            </div>
-                        </>
-                    )}
-                </Form>
+                                {fields.map((field) => (
+                                    <div key={field.name} className="grid content-start gap-1.5">
+                                        <Label htmlFor={field.name}>{field.label}</Label>
+                                        <Input
+                                            id={field.name}
+                                            name={field.name}
+                                            type="password"
+                                            autoComplete={field.autoComplete}
+                                            aria-invalid={errors[field.name] ? true : undefined}
+                                        />
+                                        <FieldError message={errors[field.name]} />
+                                    </div>
+                                ))}
+                                <div>
+                                    <Button type="submit" disabled={processing}>
+                                        <PendingLabel pending={processing} idle="Change password" busy="Saving..." />
+                                    </Button>
+                                </div>
+                            </>
+                        )}
+                    </Form>
+                )}
             </div>
         </>
     );
@@ -110,17 +118,25 @@ function TwoFactorPolicy({ required }: { required: boolean }) {
             {form.data.required !== required && (
                 <>
                     <div className="grid gap-1.5">
-                        <Label htmlFor="policy-password">Confirm your current password</Label>
-                        <Input
-                            id="policy-password"
-                            type="password"
-                            autoComplete="current-password"
-                            required
-                            value={form.data.current_password}
-                            onChange={(event) => form.setData('current_password', event.target.value)}
-                            aria-invalid={!!form.errors.current_password}
-                            className="max-sm:h-11"
-                        />
+                        {demo ? (
+                            <p className="text-sm text-muted-foreground">
+                                This demo uses sample codes. You do not need a password or an authenticator app.
+                            </p>
+                        ) : (
+                            <>
+                                <Label htmlFor="policy-password">Confirm your current password</Label>
+                                <Input
+                                    id="policy-password"
+                                    type="password"
+                                    autoComplete="current-password"
+                                    required
+                                    value={form.data.current_password}
+                                    onChange={(event) => form.setData('current_password', event.target.value)}
+                                    aria-invalid={!!form.errors.current_password}
+                                    className="max-sm:h-11"
+                                />
+                            </>
+                        )}
                         {form.hasErrors && (
                             <p role="alert" className="text-sm text-destructive">
                                 {Object.values(form.errors)[0]}

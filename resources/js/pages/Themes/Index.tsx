@@ -43,6 +43,7 @@ export default function Index({ configured, standard, settings_error, themes, ma
                 description="Themes change the look of the hotel client. Players see a change when they load the hotel again."
                 actions={
                     configured &&
+                    import.meta.env.MODE !== 'demo' &&
                     manage && (
                         <PackageUploadDialog
                             url="/themes"

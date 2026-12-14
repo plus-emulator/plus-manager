@@ -1,3 +1,4 @@
+import { DemoPreview } from '@/demo/preview';
 import { Form, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { FurniturePreview } from '@/components/asset-preview';
@@ -45,7 +46,9 @@ export default function Index({ items, suggestions, problem, page, search, remot
             <PageHeader
                 title="Furniture"
                 description="Manage the furniture players see in the hotel. Add a catalogue offer to sell an item."
-                actions={manage && files && !remote && <Upload converter={converter} />}
+                actions={
+                    import.meta.env.MODE !== 'demo' && manage && files && !remote && <Upload converter={converter} />
+                }
             />
             <div className="grid gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -144,7 +147,11 @@ function Installed({ items, manage }: { items: Item[]; manage: boolean }) {
         <div className="divide-y rounded-xl border bg-card px-4 shadow-xs">
             {items.map((item) => (
                 <div key={item.id} className="flex min-w-0 items-center gap-3 py-4 text-sm">
-                    <FurniturePreview name={item.item_name} icon={item.icon} />
+                    {import.meta.env.MODE === 'demo' ? (
+                        <DemoPreview name={item.item_name} />
+                    ) : (
+                        <FurniturePreview name={item.item_name} icon={item.icon} />
+                    )}
                     <div className="grid min-w-0 flex-1 gap-1">
                         <span className="font-medium wrap-anywhere">
                             {item.name || item.item_name} <Badge variant="secondary">#{item.id}</Badge>
@@ -224,7 +231,11 @@ function Sync({ suggestions, manage }: { suggestions: Suggestion[]; manage: bool
                         key={item.name}
                         className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-4 text-sm shadow-xs has-[[data-checked]]:border-primary"
                     >
-                        <FurniturePreview name={item.name} icon={item.icon} />
+                        {import.meta.env.MODE === 'demo' ? (
+                            <DemoPreview name={item.name} />
+                        ) : (
+                            <FurniturePreview name={item.name} icon={item.icon} />
+                        )}
                         <label className="flex min-w-0 flex-1 items-center gap-3">
                             {manage && (
                                 <Checkbox

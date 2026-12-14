@@ -1,3 +1,4 @@
+import { demoImage } from '@/demo/images';
 import { ArmchairIcon, AwardIcon, FolderIcon } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from 'cn';
@@ -14,8 +15,11 @@ function Artwork({
 }) {
     const [failed, setFailed] = useState<string>();
     const Fallback = kind === 'badge' ? AwardIcon : kind === 'furni' ? ArmchairIcon : FolderIcon;
-    const url = '/catalogue/icons?kind=' + kind + '&name=' + encodeURIComponent(name ?? '');
-    if (!name || failed === url) {
+    const url =
+        import.meta.env.MODE === 'demo'
+            ? demoImage(kind === 'page' ? 'icon_' + name : kind === 'furni' ? name + '_icon' : String(name))
+            : '/catalogue/icons?kind=' + kind + '&name=' + encodeURIComponent(name ?? '');
+    if (!name || !url || failed === url) {
         return kind === 'header' ? null : <Fallback aria-hidden className={cn('text-muted-foreground', className)} />;
     }
     return (

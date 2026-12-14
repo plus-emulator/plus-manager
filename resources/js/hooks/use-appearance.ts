@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 export type Appearance = 'light' | 'dark' | 'system';
 
 const STORAGE_KEY = 'appearance';
+let demoAppearance: Appearance = 'system';
 const listeners = new Set<() => void>();
 
 function darkQuery() {
@@ -10,6 +11,7 @@ function darkQuery() {
 }
 
 function readAppearance(): Appearance {
+    if (import.meta.env.MODE === 'demo') return demoAppearance;
     const stored = window.localStorage.getItem(STORAGE_KEY);
 
     return stored === 'light' || stored === 'dark' ? stored : 'system';
@@ -36,7 +38,9 @@ function subscribe(listener: () => void) {
 }
 
 export function setAppearance(appearance: Appearance) {
-    if (appearance === 'system') {
+    if (import.meta.env.MODE === 'demo') {
+        demoAppearance = appearance;
+    } else if (appearance === 'system') {
         window.localStorage.removeItem(STORAGE_KEY);
     } else {
         window.localStorage.setItem(STORAGE_KEY, appearance);

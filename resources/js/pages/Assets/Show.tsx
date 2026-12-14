@@ -1,3 +1,5 @@
+import { demoImage } from '@/demo/images';
+import { DemoPreview } from '@/demo/preview';
 import { Link, router } from '@inertiajs/react';
 import { ChevronRightIcon, DownloadIcon, FileIcon, FolderIcon, SearchIcon, Trash2Icon, UploadIcon } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -48,6 +50,7 @@ function browseUrl(root: AssetRoot, path: string, search?: string | null, page?:
 }
 
 function fileUrl(root: string, path: string) {
+    if (import.meta.env.MODE === 'demo') return demoImage(path.replace(/\.png$/, ''));
     return `/assets/${root}/file?path=${encodeURIComponent(path)}`;
 }
 
@@ -60,7 +63,10 @@ export default function Show({ root, roots, path, search, entries, max_upload_mb
             <PageHeader
                 title={root.label}
                 description="Folders first, then files by name. Select a thumbnail to view the full image."
-                actions={can('assets.manage') && <UploadDialog root={root} path={path} maxMb={max_upload_mb} />}
+                actions={
+                    import.meta.env.MODE !== 'demo' &&
+                    can('assets.manage') && <UploadDialog root={root} path={path} maxMb={max_upload_mb} />
+                }
             />
             <div className="grid gap-4">
                 {roots.length > 1 && (
@@ -220,6 +226,8 @@ function EntryRow({ root, entry, manage, gameFolder }: FileProps & { manage: boo
                 <span className="flex size-10 items-center justify-center rounded-md bg-muted/60">
                     {folder ? (
                         <FolderIcon className="size-5 text-muted-foreground" />
+                    ) : import.meta.env.MODE === 'demo' ? (
+                        <DemoPreview name={entry.name.replace(/(?:_icon)?\.png$/, '')} className="size-10" />
                     ) : (
                         <FilePreview root={root} entry={entry} gameFolder={gameFolder} />
                     )}

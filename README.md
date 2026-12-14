@@ -2,6 +2,31 @@
 
 Plus Manager is a web panel for PlusEMU hotels. Manage hotel settings, furniture, catalogue offers, clothing, services, plugins, themes, assets, nginx and firewall rules. Manager stores admin accounts, roles and the audit log in its own SQLite database.
 
+## Run the isolated demo
+
+[Try Plus Manager](https://manager-demo.plusemu.dev/) with a separate sample hotel in each browser tab. Visitors can edit hotel settings, import items, add catalogue offers, manage sample staff and try server controls. Furniture and clothing previews use a fixed selection of icons and renders from [HabboAssets](https://www.habboassets.com/).
+
+Open **Catalogue** and select **Furni** to move pages between sections. In **Featured**, select two furniture offers with Ctrl-click or Cmd-click and choose **Bundle**.
+
+In **Database**, choose **Browse** next to `furniture`. Use **Structure** to see editable fields. In **Data**, edit the first row's `name`, review the change and save it. Open **Furniture** to see the new name. The demo uses sample rows and runs a limited `SELECT` in the tab.
+
+In **Account**, require two-factor authentication and save. Choose the sample code, then log out and back in to try a recovery code. The demo never needs your real password or an authenticator app.
+
+To try recovery, open **Maintenance**, choose **Back up now** and change a hotel setting. Choose **Restore database** on that backup and enter `RESTORE`. To recover a deleted sample file, choose **Restore assets** instead. The demo keeps the latest seven backups in the tab. Refresh the tab or choose **Reset demo** to start again.
+
+Use Node.js 24 and run these commands from the project root.
+
+```sh
+npm ci
+npm run build:demo
+```
+
+Serve only `dist/demo/` on a separate static site that accepts GET and HEAD requests. For a local preview, run `python3 -m http.server 4185 --bind 127.0.0.1 --directory dist/demo` on Linux or `py -m http.server 4185 --bind 127.0.0.1 --directory dist/demo` on Windows. Open [the demo](http://127.0.0.1:4185/).
+
+The demo has no upload endpoints. It needs no hotel, database, API key or Manager server. Keep the demo separate from your live panel and never publish your project directory.
+
+Maintainers can publish the built demo to `manager-demo.plusemu.dev` with `npx wrangler@4.151.2 deploy --config wrangler.demo.jsonc` after signing in to the PlusEMU Cloudflare account.
+
 ## Connect your hotel
 
 - [Set up HabboAssets and import furniture](docs/habboassets.md). Connect the hotel database, get a free API token for archive searches, and put an item on sale.
