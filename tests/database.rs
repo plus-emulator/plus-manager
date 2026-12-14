@@ -143,3 +143,63 @@ async fn database_edits_require_exact_keys_confirmation_and_unchanged_value(app:
         .await;
     Ok(())
 }
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with column grants"]
+async fn database_editors_change_one_catalogue_product_by_both_keys(app: Application) -> laravel::Result<()> {
+    let editor = support::admin_with(&[
+        Permission::DatabaseView,
+        Permission::DatabaseBrowse,
+        Permission::DatabaseEdit,
+    ])
+    .await?;
+    app.post("/database/queries")
+        .acting_as(&editor)
+        .json(json!({"sql":"SELECT * FROM catalog_offer_products","page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path("result.columns.9.editable", true)
+        .assert_json_path("result.columns.3.editable", true)
+        .assert_json_path("result.columns.0.editable", false);
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let payload = json!({"table":"catalog_offer_products","column":"amount","keys":r#"{"offer_id":"5","position":"0"}"#,"original":"1","value":"3","confirmation":"catalog_offer_products.amount","current_password":"password"});
+    for (field, invalid) in [
+        ("keys", r#"{"offer_id":"5"}"#),
+        ("value", "3.0"),
+        ("value", "3 OR 1"),
+        ("value", "0"),
+        ("value", "1001"),
+        ("value", "-1"),
+        ("original", "01"),
+    ] {
+        let mut bad = payload.clone();
+        bad[field] = json!(invalid);
+        app.post("/database/edits")
+            .acting_as(&editor)
+            .json(bad)
+            .await
+            .assert_ok()
+            .assert_json_path_where("error", |message: String| !message.is_empty());
+    }
+    for (before, after) in [("1", "3"), ("3", "1")] {
+        let mut good = payload.clone();
+        good["original"] = json!(before);
+        good["value"] = json!(after);
+        app.post("/database/edits")
+            .acting_as(&editor)
+            .json(good)
+            .await
+            .assert_ok()
+            .assert_json_path("error", json!(null));
+        let values = sqlx::query_scalar::<_, u32>(
+            "SELECT amount FROM catalog_offer_products WHERE offer_id IN (5,6) AND position=0 ORDER BY offer_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(values, vec![after.parse::<u32>().unwrap(), 1]);
+    }
+    Ok(())
+}
