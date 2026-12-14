@@ -210,6 +210,10 @@ fn hotel_routes(route: &mut Router) {
                         .middleware(require_permission(Permission::DatabaseCreate))
                         .middleware(hotel::database::limit_requests(true));
                     route
+                        .put("/database/rows", hotel::database_rows::update)
+                        .middleware(require_permission(Permission::DatabaseEdit))
+                        .middleware(hotel::database::limit_requests(true));
+                    route
                         .delete("/database/rows", hotel::database_rows::destroy)
                         .middleware(require_permission(Permission::DatabaseDelete))
                         .middleware(hotel::database::limit_requests(true));

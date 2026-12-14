@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use serde::Deserialize;
+
 use super::{Browser, Column, HotelError, MySql, QueryBuilder, Result, Table, unavailable};
 
 pub struct Change<'a> {
@@ -9,6 +11,14 @@ pub struct Change<'a> {
     pub original: &'a str,
     pub value: &'a str,
     pub confirmation: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FieldChange {
+    column: String,
+    original: String,
+    value: String,
 }
 
 pub struct PendingEdit {
@@ -102,33 +112,61 @@ fn activity_guard(schema: &Table) -> Option<String> {
 
 impl Browser {
     pub async fn prepare_edit(&self, change: Change<'_>) -> Result<PendingEdit> {
-        let Change {
-            table,
-            column,
-            keys,
-            original,
-            value,
-            confirmation,
-        } = change;
-        super::rows::validate_edit(table, column, value)?;
-        if confirmation != format!("{table}.{column}")
-            || !plain_text(value)
-            || value == original
-            || original.ends_with('…')
-            || original.chars().count() > 512
-        {
-            return Err(HotelError::Content(
-                "Confirm one changed, nonempty plain text value of up to 512 characters.".into(),
-            ));
+        if change.confirmation != format!("{}.{}", change.table, change.column) {
+            return Err(unavailable());
+        }
+        let field = FieldChange {
+            column: change.column.to_owned(),
+            original: change.original.to_owned(),
+            value: change.value.to_owned(),
+        };
+        self.prepare_changes(change.table, change.keys, &[field]).await
+    }
+
+    pub async fn prepare_row_edit(
+        &self,
+        table: &str,
+        keys: &str,
+        changes: &str,
+        confirmation: &str,
+    ) -> Result<PendingEdit> {
+        if table != confirmation {
+            return Err(HotelError::Content("Confirm the table you want to edit.".into()));
+        }
+        let changes: Vec<FieldChange> = serde_json::from_str(changes).map_err(|_| unavailable())?;
+        self.prepare_changes(table, keys, &changes).await
+    }
+
+    async fn prepare_changes(&self, table: &str, keys: &str, changes: &[FieldChange]) -> Result<PendingEdit> {
+        if !(1..=64).contains(&changes.len()) {
+            return Err(HotelError::Content("Change between 1 and 64 fields in one row.".into()));
         }
         let keys: BTreeMap<String, String> = serde_json::from_str(keys).map_err(|_| unavailable())?;
         let mut tx = self.connection()?.begin().await?;
         let schema = Table::load(&mut tx, table).await?;
-        let field = schema.column(column)?;
-        if !schema.full_key || !field.editable || keys.len() != schema.keys().count() {
+        if !schema.full_key || keys.len() != schema.keys().count() {
             return Err(unavailable());
         }
-        field.validate_value(table, value)?;
+        let mut fields = Vec::with_capacity(changes.len());
+        for (index, change) in changes.iter().enumerate() {
+            let field = schema.column(&change.column)?;
+            if !field.editable || changes[..index].iter().any(|other| other.column == change.column) {
+                return Err(unavailable());
+            }
+            if !plain_text(&change.value)
+                || change.value == change.original
+                || change.original.ends_with('…')
+                || change.original.chars().count() > 512
+            {
+                return Err(HotelError::Content(format!(
+                    "Enter a different, nonempty plain text value of up to 512 characters for {}.",
+                    field.name
+                )));
+            }
+            super::rows::validate_edit(table, &field.name, &change.value)?;
+            field.validate_value(table, &change.value)?;
+            fields.push((field, change));
+        }
         let mut ids = Vec::new();
         for key in schema.keys() {
             let id = keys.get(&key.name).ok_or_else(unavailable)?;
@@ -138,26 +176,42 @@ impl Browser {
             }
             ids.push((&key.name, number));
         }
-        let identify = |query: &mut QueryBuilder<MySql>| {
+        let identify = |query: &mut QueryBuilder<MySql>, original: bool| {
             for (name, id) in &ids {
                 query.push(format!("`{name}`=")).push_bind(*id).push(" AND ");
             }
+            for (index, (field, change)) in fields.iter().enumerate() {
+                if index > 0 {
+                    query.push(" AND ");
+                }
+                let expected = if original { &change.original } else { &change.value };
+                query
+                    .push(format!(
+                        "BINARY CAST(`{}` AS CHAR CHARACTER SET utf8mb4)=BINARY ",
+                        field.name
+                    ))
+                    .push_bind(expected);
+            }
         };
-        let matches_value = format!("BINARY CAST(`{}` AS CHAR CHARACTER SET utf8mb4)=BINARY ", field.name);
-        let mut query = QueryBuilder::<MySql>::new(format!("UPDATE `{}` SET `{}`=", schema.name, field.name));
-        query.push_bind(value).push(" WHERE ");
-        identify(&mut query);
+        let mut query = QueryBuilder::<MySql>::new(format!("UPDATE `{}` SET ", schema.name));
+        for (index, (field, change)) in fields.iter().enumerate() {
+            if index > 0 {
+                query.push(", ");
+            }
+            query.push(format!("`{}`=", field.name)).push_bind(&change.value);
+        }
+        query.push(" WHERE ");
         if let Some(condition) = activity_guard(&schema) {
             query.push(condition).push(" AND ");
         }
-        query.push(&matches_value).push_bind(original).push(" LIMIT 1");
+        identify(&mut query, true);
+        query.push(" LIMIT 1");
         if query.build().persistent(false).execute(&mut *tx).await?.rows_affected() != 1 {
             return Err(HotelError::Conflict);
         }
 
         let mut verify = QueryBuilder::<MySql>::new(format!("SELECT COUNT(*) FROM `{}` WHERE ", schema.name));
-        identify(&mut verify);
-        verify.push(&matches_value).push_bind(value);
+        identify(&mut verify, false);
         let matches = verify
             .build_query_scalar::<i64>()
             .persistent(false)
@@ -173,10 +227,17 @@ impl Browser {
             .map(|(key, id)| format!("{key}={id}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut target = format!("{}.{} ({row})", schema.name, field.name);
-        if field.integer {
-            target.push_str(&format!(" {original} -> {value}"));
-        }
+        let target = fields
+            .iter()
+            .map(|(field, change)| {
+                let mut label = format!("{}.{} ({row})", schema.name, field.name);
+                if field.integer {
+                    label.push_str(&format!(" {} -> {}", change.original, change.value));
+                }
+                label
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         Ok(PendingEdit { target, tx })
     }
 }

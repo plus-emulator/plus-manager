@@ -18,12 +18,38 @@ pub struct Row {
     confirmation: String,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Update {
+    #[validate(required, current_password)]
+    current_password: Password,
+    #[validate(required, max_length(64))]
+    table: String,
+    #[validate(required, max_length(4096))]
+    keys: String,
+    #[validate(required, max_length(131072))]
+    changes: String,
+    #[validate(required, max_length(64))]
+    confirmation: String,
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     browser: Inject<Browser>,
     input: ValidRequest<Row>,
 ) -> laravel::Result<Json<Value>> {
     apply(user, &browser, input, Action::Create).await
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    browser: Inject<Browser>,
+    input: ValidRequest<Update>,
+) -> laravel::Result<Json<Value>> {
+    let result = browser
+        .prepare_row_edit(&input.table, &input.keys, &input.changes, &input.confirmation)
+        .await;
+    super::database_edits::finish(&user, input.request().ip(), AuditAction::DatabaseEdit, result).await
 }
 
 pub async fn destroy(

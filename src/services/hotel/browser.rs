@@ -56,7 +56,6 @@ struct Column {
     editable: bool,
     #[serde(skip)]
     readable: bool,
-    #[serde(skip)]
     integer: bool,
     #[serde(skip)]
     insertable: bool,
