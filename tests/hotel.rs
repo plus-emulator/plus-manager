@@ -377,3 +377,182 @@ async fn importing_a_bundle_publishes_the_file_and_furniture_row(app: Applicatio
     assert_eq!(std::fs::read(folder.join(filename))?, bytes);
     Ok(())
 }
+
+#[laravel::test]
+async fn visual_catalogue_requires_manage_access(app: Application) -> laravel::Result<()> {
+    let viewer = support::admin_with(&[app::support::permissions::Permission::CatalogueView]).await?;
+    for path in ["page-moves", "moves", "removals", "prices", "bundles"] {
+        app.post(format!("/catalogue/{path}"))
+            .acting_as(&viewer)
+            .await
+            .assert_forbidden();
+    }
+    app.delete("/catalogue/pages/1")
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn visual_catalogue_keeps_tree_and_shared_offers_consistent(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for caption in ["Test branch", "Test sibling", "Test leaf"] {
+        ids.push(
+            sqlx::query("INSERT INTO catalog_pages (caption,position) VALUES (?,7)")
+                .bind(caption)
+                .execute(&pool)
+                .await
+                .unwrap()
+                .last_insert_id() as i32,
+        );
+    }
+    let [a, b, c] = ids[..] else { unreachable!() };
+    sqlx::query("UPDATE catalog_pages SET parent_id=? WHERE id=?")
+        .bind(b)
+        .bind(c)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let tree = |id: i32| {
+        sqlx::query_as::<_, (Option<i32>, i32)>("SELECT parent_id,position FROM catalog_pages WHERE id=?")
+            .bind(id)
+            .fetch_one(&pool)
+    };
+    let place = |id: i32, old: Option<i32>, pos: i32, parent: Option<i32>, before: Option<i32>| {
+        app.post("/catalogue/page-moves").acting_as(&owner).json(json!({"page_id":id,"previous_parent_id":old,"previous_position":pos,"parent_id":parent,"before_id":before}))
+    };
+    place(a, None, 7, Some(b), Some(c))
+        .await
+        .assert_redirect()
+        .assert_session_missing("error");
+    let (parent, position) = tree(a).await.unwrap();
+    assert_eq!(parent, Some(b));
+    assert!(position < tree(c).await.unwrap().1);
+    place(b, None, tree(b).await.unwrap().1, Some(a), None)
+        .await
+        .assert_session_where("error", |message: String| !message.is_empty());
+    place(a, None, 7, None, None)
+        .await
+        .assert_session_where("error", |message: String| !message.is_empty());
+    assert_eq!(tree(a).await.unwrap().0, Some(b));
+    place(a, Some(b), position, None, Some(b))
+        .await
+        .assert_redirect()
+        .assert_session_missing("error");
+    assert_eq!(tree(a).await.unwrap().0, None);
+    app.delete(format!("/catalogue/pages/{b}"))
+        .acting_as(&owner)
+        .await
+        .assert_session_where("error", |message: String| !message.is_empty());
+    let bundle = |items: serde_json::Value| {
+        app.post("/catalogue/bundles").acting_as(&owner).json(json!({"page_id":a,"name":"Test package","products":items.to_string(),"credits":8,"points":0,"points_type":0,"enabled":true}))
+    };
+    let count = || {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM catalog_page_offers WHERE page_id=?")
+            .bind(a)
+            .fetch_one(&pool)
+    };
+    bundle(json!([{"furniture_id":1,"amount":1},{"furniture_id":4294967294u32,"amount":1}]))
+        .await
+        .assert_session_where("error", |message: String| !message.is_empty());
+    assert_eq!(count().await.unwrap(), 0);
+    bundle(json!([{"furniture_id":1,"amount":3},{"furniture_id":2,"amount":1}]))
+        .await
+        .assert_redirect()
+        .assert_session_missing("error");
+    let offer = sqlx::query_scalar::<_, i32>("SELECT offer_id FROM catalog_page_offers WHERE page_id=?")
+        .bind(a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let contents = sqlx::query_as::<_, (u32, u32)>(
+        "SELECT furniture_id,amount FROM catalog_offer_products WHERE offer_id=? ORDER BY position",
+    )
+    .bind(offer)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(contents, vec![(1, 3), (2, 1)]);
+    app.get(format!("/catalogue?page_id={a}"))
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("catalogue.offers.0.products.0.amount", 3);
+    let move_to = |list: Vec<i32>, target: i32| {
+        app.post("/catalogue/moves")
+            .acting_as(&owner)
+            .json(json!({"page_id":a,"target_id":target,"offer_ids":json!(list).to_string(),"before_id":null}))
+    };
+    move_to(vec![offer, i32::MAX], b)
+        .await
+        .assert_session_where("error", |message: String| !message.is_empty());
+    assert_eq!(count().await.unwrap(), 1);
+    move_to(vec![offer], b)
+        .await
+        .assert_redirect()
+        .assert_session_missing("error");
+    assert_eq!(count().await.unwrap(), 0);
+    sqlx::query("INSERT INTO catalog_page_offers (page_id,offer_id,position) VALUES (?,?,0)")
+        .bind(c)
+        .bind(offer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let price = |list: Vec<i32>| {
+        app.post("/catalogue/prices").acting_as(&owner).json(json!({"page_id":b,"offer_ids":json!(list).to_string(),"credits":15,"points":0,"points_type":0,"enabled":false}))
+    };
+    price(vec![offer, i32::MAX])
+        .await
+        .assert_session_where("error", |message: String| !message.is_empty());
+    let cost = || {
+        sqlx::query_scalar::<_, u32>("SELECT cost_credits FROM catalog_offers WHERE id=?")
+            .bind(offer)
+            .fetch_one(&pool)
+    };
+    assert_eq!(cost().await.unwrap(), 8);
+    price(vec![offer])
+        .await
+        .assert_redirect()
+        .assert_session_missing("error");
+    assert_eq!(cost().await.unwrap(), 15);
+    app.post("/catalogue/removals")
+        .acting_as(&owner)
+        .json(json!({"page_id":b,"offer_ids":json!([offer]).to_string()}))
+        .await
+        .assert_redirect()
+        .assert_session_missing("error");
+    assert_eq!(
+        sqlx::query_scalar::<_, i32>("SELECT page_id FROM catalog_page_offers WHERE offer_id=?")
+            .bind(offer)
+            .fetch_all(&pool)
+            .await
+            .unwrap(),
+        vec![c]
+    );
+    app.delete(format!("/catalogue/pages/{a}"))
+        .acting_as(&owner)
+        .await
+        .assert_redirect()
+        .assert_session_missing("error");
+    assert!(tree(a).await.is_err());
+    sqlx::query("DELETE FROM catalog_offers WHERE id=?")
+        .bind(offer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for id in [c, b] {
+        sqlx::query("DELETE FROM catalog_pages WHERE id=?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    Ok(())
+}
