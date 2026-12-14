@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import zipfile
@@ -29,8 +30,15 @@ HELPER = "/usr/local/sbin/plus-manager-maintenance"
 UPDATE = "/usr/local/sbin/plusemu-update"
 BACKUP = "/usr/local/sbin/plusemu-backup"
 STAMP = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{9}")
+ARCHIVE = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{9}(-database|-files)?")
+BUCKET = re.compile(r"# bucket = ([a-z0-9][a-z0-9-]{1,61}[a-z0-9])")
+R2 = HOTEL_ENV.with_name("r2.conf")
+RCLONE = "/usr/local/lib/plusemu/rclone"
 DATABASE = "database.sql.gz"
 ASSETS = "manager-assets.zip"
+MEMBERS = {DATABASE, ASSETS, "hotel.tar.gz", "settings.tar.gz"}
+PARTS = {"database": (DATABASE,), "assets": (ASSETS,), "all": (DATABASE, ASSETS)}
+CONTENTS = {None: tuple(PARTS), "-database": ("database",), "-files": ("assets",)}
 ICONS = "hotel-files/c_images/hof_furni/icons"
 DIRECTORIES = {
     ICONS: None,
@@ -41,12 +49,22 @@ DIRECTORIES = {
 }
 
 
-def validate(action, target):
-    if action in ("check", "update") and target is None:
+class Missing(ValueError):
+    pass
+
+
+def validate(action, target, parts=None):
+    if action == "recover":
+        archive = ARCHIVE.fullmatch(target or "")
+        if archive and parts in CONTENTS[archive[1]]:
+            return
+    elif parts is not None:
+        pass
+    elif action in ("check", "update") and target is None:
         return
-    if action == "backup" and target in (None, "database", "files"):
+    elif action == "backup" and target in (None, "database", "files"):
         return
-    if action in ("restore", "assets") and STAMP.fullmatch(target or ""):
+    elif action in ("restore", "assets") and STAMP.fullmatch(target or ""):
         return
     raise ValueError("Invalid maintenance request")
 
@@ -189,17 +207,28 @@ def replace_asset(parent, name, source):
         raise
 
 
+def asset_members(source):
+    if source.testzip() is not None:
+        raise ValueError("Damaged backup")
+    members = []
+    for member in source.infolist():
+        directory, _, name = member.filename.rpartition("/")
+        if not allowed(directory, name):
+            raise ValueError("Unexpected asset")
+        members.append((directory, name, member))
+    return members
+
+
+def verify_assets(archive):
+    with zipfile.ZipFile(archive) as source:
+        needed = sum(member.file_size for _, _, member in asset_members(source))
+    if needed > shutil.disk_usage(HOTEL).free - MINIMUM_FREE_BYTES:
+        raise OSError("Insufficient space for the assets")
+
+
 def restore_assets(archive):
     with zipfile.ZipFile(archive) as source:
-        if source.testzip() is not None:
-            raise ValueError("Damaged backup")
-        members = []
-        for member in source.infolist():
-            directory, _, name = member.filename.rpartition("/")
-            if not allowed(directory, name):
-                raise ValueError("Unexpected asset")
-            members.append((directory, name, member))
-        for directory, name, member in members:
+        for directory, name, member in asset_members(source):
             with asset_directory(directory) as parent, source.open(member) as content:
                 replace_asset(parent, name, content)
 
@@ -210,6 +239,9 @@ def command(args, *, capture=False, stdin=subprocess.DEVNULL):
         trusted_file(HOTEL_ENV)
         if VERSIONS.exists() or VERSIONS.is_symlink():
             trusted_file(VERSIONS)
+    if args[0] == RCLONE:
+        trusted_file(Path(RCLONE))
+        trusted_file(R2)
     return subprocess.run(
         umask=0o022 if args[0] == UPDATE else 0o077,
         args=args, check=True, stdin=stdin, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
@@ -306,45 +338,122 @@ def recover_database(dump):
                 raise ValueError("Could not import the backup")
 
 
+def verify(file):
+    if file.name == ASSETS:
+        verify_assets(file)
+    else:
+        verify_database(file)
+
+
+def restore(file):
+    if file.name == ASSETS:
+        restore_assets(file)
+    else:
+        recover_database(file)
+
+
+def replace(selected):
+    for file in selected:
+        verify(file)
+    services = ["plusemu"]
+    if Path("/etc/systemd/system/atom-rust.service").exists():
+        services.extend(["atom-rust", "atom-nuxt"])
+    running = [service for service in services if active(service)]
+    restart = True
+    try:
+        if running:
+            command(["systemctl", "stop", *running])
+        safety = create_backup()
+        with installer_lock():
+            for file in selected:
+                copy = safety / file.name
+                if not size(copy):
+                    raise ValueError("Missing recovery copy")
+                verify(copy)
+            changed = []
+            try:
+                for file in selected:
+                    changed.append(safety / file.name)
+                    restore(file)
+            except Exception:
+                restart = False
+                for copy in changed:
+                    restore(copy)
+                restart = True
+                raise
+    finally:
+        if running and restart:
+            command(["systemctl", "start", *running])
+
+
 def recover(action, target):
     name = ASSETS if action == "assets" else DATABASE
-    restore = restore_assets if action == "assets" else recover_database
     with tempfile.TemporaryDirectory(dir=BACKUPS) as temporary:
         selected = Path(temporary) / name
         with installer_lock():
             require_target(action, target)
             os.link(BACKUPS / "nightly" / target / name, selected)
-        if action == "restore":
-            verify_database(selected)
-        services = ["plusemu"]
-        if Path("/etc/systemd/system/atom-rust.service").exists():
-            services.extend(["atom-rust", "atom-nuxt"])
-        running = [service for service in services if active(service)]
-        restart = True
-        try:
-            if running:
-                command(["systemctl", "stop", *running])
-            safety = create_backup() / name
-            with installer_lock():
-                if not size(safety):
-                    raise ValueError("Missing recovery copy")
-                if action == "restore":
-                    verify_database(safety)
-                try:
-                    restore(selected)
-                except Exception:
-                    restart = False
-                    restore(safety)
-                    restart = True
-                    raise
-        finally:
-            if running and restart:
-                command(["systemctl", "start", *running])
+        replace([selected])
 
 
-def require_target(action, target):
-    validate(action, target)
-    if target is None:
+def can_recover():
+    return R2.is_file() and Path(RCLONE).is_file()
+
+
+def download(target, folder):
+    bucket = BUCKET.fullmatch(R2.read_text().partition("\n")[0])
+    if not bucket:
+        raise ValueError("Unknown R2 bucket")
+    remote = f"r2:{bucket[1]}/plusemu/{target}.tar"
+    rclone = [RCLONE, "--config", str(R2)]
+    listed = json.loads(command([*rclone, "lsjson", "--stat", remote], capture=True))
+    expected = listed.get("Size")
+    if listed.get("IsDir") or not isinstance(expected, int) or expected <= 0:
+        raise ValueError("Unexpected R2 object")
+    if shutil.disk_usage(folder).free < 2 * expected + MINIMUM_FREE_BYTES:
+        raise OSError("Insufficient space for the download")
+    archive = folder / "archive.tar"
+    command([*rclone, "copyto", remote, str(archive)])
+    if size(archive) != expected:
+        raise ValueError("Incomplete download")
+    return archive
+
+
+def unpack(archive, names, folder):
+    try:
+        with tarfile.open(archive, "r:") as source:
+            members = {member.name: member for member in source}
+            plain = all(member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) for member in members.values())
+            if len(members) != len(source.getmembers()) or not members.keys() <= MEMBERS or not plain:
+                raise ValueError("Unexpected backup archive")
+            if not members.keys() >= set(names):
+                raise Missing("The backup does not hold the selected data")
+            limit = archive.stat().st_size
+            for name in names:
+                if members[name].size > limit:
+                    raise ValueError("Unexpected backup archive")
+                descriptor = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with source.extractfile(members[name]) as content, os.fdopen(descriptor, "wb") as output:
+                    shutil.copyfileobj(content, output)
+    except tarfile.TarError:
+        raise ValueError("Unexpected backup archive") from None
+    return [folder / name for name in names]
+
+
+def recover_archive(target, parts):
+    BACKUPS.mkdir(mode=0o700, exist_ok=True)
+    private(BACKUPS)
+    with tempfile.TemporaryDirectory(dir=BACKUPS, prefix="recover-") as temporary:
+        folder = Path(temporary)
+        archive = download(target, folder)
+        selected = unpack(archive, PARTS[parts], folder)
+        archive.unlink()
+        replace(selected)
+
+
+def require_target(action, target, parts=None):
+    validate(action, target, parts)
+    if target is None or action == "recover":
         return
     if action == "backup":
         if not selective_backups():
@@ -356,8 +465,8 @@ def require_target(action, target):
     raise ValueError("Backup is no longer available")
 
 
-def run_job(action, target):
-    require_target(action, target)
+def run_job(action, target, parts=None):
+    require_target(action, target, parts)
     if action == "check":
         report = command([UPDATE, "--check"], capture=True)
         if b"Install the update with:" in report:
@@ -365,7 +474,9 @@ def run_job(action, target):
         if b"Everything is up to date." in report:
             return "current"
         raise ValueError("Unknown update result")
-    if action in ("restore", "assets"):
+    if action == "recover":
+        recover_archive(target, parts)
+    elif action in ("restore", "assets"):
         recover(action, target)
     else:
         create_backup(target)
@@ -396,8 +507,10 @@ def last_job():
     return job
 
 
-def start(action, target=None):
-    require_target(action, target)
+def start(action, target=None, parts=None):
+    require_target(action, target, parts)
+    if action == "recover" and not can_recover():
+        raise ValueError("R2 backups are not set up")
     with (STATE / "launch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if active(UNIT):
@@ -405,6 +518,8 @@ def start(action, target=None):
         job = {"action": action, "target": target, "started": int(time.time()), "state": "running"}
         if action == "backup":
             job["scope"] = target or "all"
+        if parts:
+            job["parts"] = parts
         write_job(job)
         try:
             command(["systemd-run", "--quiet", "--collect", "--service-type=exec",
@@ -437,10 +552,11 @@ def worker():
         else:
             with asset_directory("hotel-files") as directory:
                 lock_assets(directory)
-                result = run_job(job["action"], job["target"])
+                result = run_job(job["action"], job["target"], job.get("parts"))
     except Exception as error:
         upload = isinstance(error, subprocess.CalledProcessError) and error.cmd[0] == BACKUP and error.returncode == 74
-        write_job({**job, "state": "upload_failed" if upload else "failed"})
+        state = "upload_failed" if upload else "missing" if isinstance(error, Missing) else "failed"
+        write_job({**job, "state": state})
         raise
     write_job({**job, "state": result})
 
@@ -457,10 +573,10 @@ def main(args):
     private(STATE)
     if args == ["status"]:
         print(json.dumps({**inventory(), "last": last_job(), "selective": selective_backups(),
-                          "r2": HOTEL_ENV.with_name("r2.conf").is_file()}))
+                          "r2": R2.is_file(), "recover": can_recover()}))
     elif args == ["worker"]:
         worker()
-    elif len(args) in (2, 3) and args[0] == "start":
+    elif len(args) in (2, 3, 4) and args[0] == "start":
         start(*args[1:])
     else:
         raise ValueError("Unknown command")

@@ -47,6 +47,7 @@ const actions: Record<string, string> = {
     'maintenance.update': 'Requested a hotel update',
     'maintenance.backup': 'Requested a backup',
     'backups.delete': 'Deleted an R2 backup',
+    'backups.restore': 'Requested an R2 backup restore',
     'maintenance.restore': 'Requested database recovery',
     'maintenance.assets': 'Requested asset recovery',
     'service.start': 'Started a service',

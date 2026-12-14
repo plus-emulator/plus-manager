@@ -5,11 +5,13 @@ use laravel::prelude::*;
 
 use crate::models::{AuditAction, AuditLog, User};
 use crate::services::backups::{BackupError, Backups};
+use crate::services::maintenance::Maintenance;
 
-pub async fn index(settings: Section<R2Config>) -> Page {
+pub async fn index(settings: Section<R2Config>, manager: Inject<Maintenance>) -> Page {
     let store = Backups::new(&settings);
     let configured = store.bucket.is_some();
-    let mut props = props! { configured, bucket => &store.bucket, nightly => store.nightly };
+    let restore = configured && manager.recovers().await;
+    let mut props = props! { configured, restore, bucket => &store.bucket, nightly => store.nightly };
     if configured {
         props.insert("backups", inertia::defer(async move || store.list().await.ok()));
     } else {

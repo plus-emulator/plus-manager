@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::server::MaintenanceConfig;
 use crate::models::AuditAction;
+use crate::services::backups::Parts;
 use crate::support::permissions::Permission;
 
 const HELPER: [&str; 3] = ["/usr/bin/sudo", "-n", "/usr/local/sbin/plus-manager-maintenance"];
@@ -19,6 +20,7 @@ pub enum Action {
     Backup,
     Restore,
     Assets,
+    Recover,
 }
 
 impl Action {
@@ -26,7 +28,7 @@ impl Action {
         match self {
             Self::Check | Self::Update => Permission::UpdatesManage,
             Self::Backup => Permission::BackupsCreate,
-            Self::Restore | Self::Assets => Permission::BackupsRestore,
+            Self::Restore | Self::Assets | Self::Recover => Permission::BackupsRestore,
         }
     }
 
@@ -37,6 +39,7 @@ impl Action {
             Self::Backup => AuditAction::MaintenanceBackup,
             Self::Restore => AuditAction::MaintenanceRestore,
             Self::Assets => AuditAction::MaintenanceAssets,
+            Self::Recover => AuditAction::BackupRestore,
         }
     }
 
@@ -44,7 +47,7 @@ impl Action {
         match self {
             Self::Check | Self::Backup => None,
             Self::Update => Some("UPDATE"),
-            Self::Restore | Self::Assets => Some("RESTORE"),
+            Self::Restore | Self::Assets | Self::Recover => Some("RESTORE"),
         }
     }
 
@@ -53,6 +56,7 @@ impl Action {
             Self::Check | Self::Update => target.is_none(),
             Self::Backup => matches!(target, None | Some("database" | "files")),
             Self::Restore | Self::Assets => target.is_some_and(is_backup_id),
+            Self::Recover => false,
         }
     }
 }
@@ -69,6 +73,7 @@ enum State {
     Failed,
     UploadFailed,
     Interrupted,
+    Missing,
     Available,
     Current,
 }
@@ -88,6 +93,8 @@ struct Job {
     started: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     scope: Option<Scope>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parts: Option<Parts>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,6 +116,8 @@ pub struct Status {
     selective: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     r2: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recover: Option<bool>,
     backups: Vec<Backup>,
     last: Option<Job>,
 }
@@ -156,7 +165,15 @@ impl Maintenance {
         Some(status)
     }
 
-    pub async fn start(&self, action: Action, target: Option<&str>) -> Result<(), StartError> {
+    pub async fn recovers(&self) -> bool {
+        self.status().await.is_some_and(|status| status.recover == Some(true))
+    }
+
+    pub async fn recover(&self, archive: &str, parts: Parts) -> Result<(), StartError> {
+        self.start(Action::Recover, &[archive, parts.as_str()]).await
+    }
+
+    pub async fn start(&self, action: Action, arguments: &[&str]) -> Result<(), StartError> {
         if !self.enabled {
             return Err(StartError::Disabled);
         }
@@ -166,10 +183,11 @@ impl Maintenance {
             Action::Backup => "backup",
             Action::Restore => "restore",
             Action::Assets => "assets",
+            Action::Recover => "recover",
         };
         let mut command = HELPER.to_vec();
         command.extend(["start", verb]);
-        command.extend(target);
+        command.extend(arguments);
         match Process::new(command).timeout(10.seconds()).run().await {
             Ok(output) if output.successful() => Ok(()),
             Ok(output) if output.exit_code() == Some(75) => Err(StartError::Busy),

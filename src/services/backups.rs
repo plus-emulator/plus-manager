@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 
+use laravel::Enum;
 use laravel::process::Process;
 use laravel::time::{Dates, Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,33 @@ pub(super) fn is_backup_id(id: &str) -> bool {
             8 | 15 => b == b'-',
             _ => b.is_ascii_digit(),
         })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum Parts {
+    Database,
+    Assets,
+    All,
+}
+
+impl Parts {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Database => "database",
+            Self::Assets => "assets",
+            Self::All => "all",
+        }
+    }
+}
+
+pub fn restorable_parts(archive: &str) -> Option<&'static [Parts]> {
+    let (stamp, parts): (_, &[Parts]) = match archive.rsplit_once('-') {
+        Some((stamp, "database")) => (stamp, &[Parts::Database]),
+        Some((stamp, "files")) => (stamp, &[Parts::Assets]),
+        _ => (archive, &[Parts::Database, Parts::Assets, Parts::All]),
+    };
+    (stamp.len() == 25 && is_backup_id(stamp)).then_some(parts)
 }
 
 fn is_archive_id(id: &str) -> bool {

@@ -7,6 +7,7 @@ pub mod admins;
 pub mod asset_files;
 pub mod assets;
 pub mod audit;
+pub mod backup_restores;
 pub mod backups;
 pub mod client_plugins;
 pub mod clothing;

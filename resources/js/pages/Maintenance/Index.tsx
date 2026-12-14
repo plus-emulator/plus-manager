@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useId, useState } from 'react';
 
-import { backupOptions, ScopeBadge, type BackupScope } from '@/components/backup-scope';
+import { backupOptions, restoreJobs, ScopeBadge, type BackupScope, type RestoreParts } from '@/components/backup-scope';
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import {
@@ -37,6 +37,7 @@ const labels = {
     backup: 'Back up now',
     restore: 'Restore database',
     assets: 'Restore assets',
+    recover: 'Restore R2 backup',
 };
 const states = {
     running: 'In progress',
@@ -46,13 +47,20 @@ const states = {
     failed: 'Failed. Check the hotel and the maintenance log before trying again.',
     upload_failed: 'Saved on this server. The R2 upload failed. Check the connection and create a new backup.',
     interrupted: 'Interrupted. Check the hotel and backups before starting another job.',
+    missing: 'The backup does not hold the selected data. Nothing was changed.',
 };
 const confirmations = {
     update: 'UPDATE',
     restore: 'RESTORE',
     assets: 'RESTORE',
 };
-type Job = { action: keyof typeof labels; state: keyof typeof states; started: number; scope?: BackupScope };
+type Job = {
+    action: keyof typeof labels;
+    state: keyof typeof states;
+    started: number;
+    scope?: BackupScope;
+    parts?: RestoreParts;
+};
 type Backup = { id: string; bytes: number; assets: boolean; scope?: BackupScope };
 type Maintenance = {
     actions?: Job['action'][];
@@ -251,12 +259,17 @@ function ConfirmJob({
 
 function JobStatus({ job }: { job: Job }) {
     const running = job.state === 'running';
-    const name = job.action === 'backup' ? backupOptions[job.scope ?? 'all'].job : labels[job.action];
+    const name =
+        job.action === 'backup'
+            ? backupOptions[job.scope ?? 'all'].job
+            : job.action === 'recover' && job.parts
+              ? restoreJobs[job.parts]
+              : labels[job.action];
     const message =
         job.state === 'upload_failed' && job.action !== 'backup'
             ? 'Stopped before applying changes. The safety backup was saved locally, but its R2 upload failed.'
             : states[job.state];
-    const failed = job.state === 'upload_failed' || job.state === 'failed' || job.state === 'interrupted';
+    const failed = ['upload_failed', 'failed', 'interrupted', 'missing'].includes(job.state);
     const Icon = running ? LoaderCircleIcon : failed ? CircleAlertIcon : CheckCircle2Icon;
 
     return (

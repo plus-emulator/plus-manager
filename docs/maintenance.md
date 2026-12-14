@@ -2,7 +2,7 @@
 
 ## Connect Cloudflare R2
 
-Open **Server > R2 backups** to see archives uploaded by Linux or Windows hotels. Manager 0.9.0 and later can use the private bucket key from installer 2.13.0 on the same server. The installer asks before linking the panel. The key can read all saved passwords in backups, write objects and delete unlocked backups. Choose **yes** only if you trust the Manager service. This page works even if local maintenance is off. Choose **Recovery steps** to copy a backup to the hotel server. You need the `backups.restore` permission. Retrieving the files does not replace the live database.
+Open **Server > R2 backups** to see archives uploaded by Linux or Windows hotels. Manager 0.9.0 and later can use the private bucket key from installer 2.13.0 on the same server. The installer asks before linking the panel. The key can read all saved passwords in backups, write objects and delete unlocked backups. Choose **yes** only if you trust the Manager service. This page works even if local maintenance is off. Choose **Recovery steps** to copy a backup to the hotel server. You need the `backups.restore` permission. Retrieving the files does not replace the live database. On a hotel with local maintenance, choose **Restore** instead. See [Restore an R2 backup](#restore-an-r2-backup).
 
 ### Connect a separate Manager host
 
@@ -114,3 +114,31 @@ Database recovery uses the installer's local `hotel` account. It recreates the s
 Before you restore assets, check that each folder in the archive exists on the server, including the icons folder if the backup contains icons. Manager keeps the owner, group, and read and write permissions of existing files. It drops execute and special permission bits. New files inherit the folder's owner and group and use mode `0644`.
 
 Manager tries to recover the previous state if the import fails. If recovery and the fallback both fail, the services stay stopped. If a job fails or stops unexpectedly, inspect the backups and the hotel before starting another job. Check the service log with `sudo journalctl -u plus-manager-maintenance.service`. The installer records updates in `/var/log/plusemu-update.log`.
+
+## Restore an R2 backup
+
+Open **Server > R2 backups** and choose **Restore** next to an archive. Manager shows this button when all of these are true.
+
+- Local maintenance is enabled on the hotel server.
+- The installer connected R2 on that server. Both `/etc/plusemu/r2.conf` and `/usr/local/lib/plusemu/rclone` exist.
+- The maintenance helper comes from this Manager version. To refresh it, run `sudo install -o root -g root -m 0700 scripts/maintenance.py /usr/local/sbin/plus-manager-maintenance` from the updated Manager directory.
+- You have the `backups.restore` permission.
+
+Choose what to restore, then type `RESTORE`.
+
+- **Database** replaces the `plus` database with `database.sql.gz` from the archive.
+- **Assets** replaces the files saved in `manager-assets.zip`.
+
+A full backup lets you choose one part or both. An archive that ends in `-database.tar` or `-files.tar` offers only its own part. Scheduled backups hold no ZIP. If the archive does not hold a part you chose, Manager changes nothing and reports this under **Server > Maintenance**.
+
+The helper works in this order.
+
+1. It checks the free disk space. It needs twice the archive size plus 2 GB.
+2. It downloads the archive with the installer's root R2 key into a private folder under `/var/backups/plusemu`.
+3. It accepts only an installer archive that holds plain files named `database.sql.gz`, `hotel.tar.gz`, `settings.tar.gz` or `manager-assets.zip`. It unpacks only the parts you chose and checks them.
+4. It pauses the hotel services, makes a safety backup and replaces the chosen data. The rules in [Recover a backup](#recover-a-backup) apply.
+5. If a step fails, it puts the safety copy back and starts the services again.
+
+Follow the job under **Server > Maintenance**. You can leave the page while it runs. Manager does not restore `hotel.tar.gz` or `settings.tar.gz`. Restore those files on the server. Windows archives and the older three-file nightly folders still show **Recovery steps**.
+
+A restore loads data from the bucket. Anyone who can write to the bucket and start a restore can replace the hotel database. Keep the bucket keys private and reserve `backups.restore` for trusted owners.
