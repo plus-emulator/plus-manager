@@ -1,4 +1,5 @@
 use crate::services::assets::Assets;
+use crate::services::hotel::catalogue::PageArtwork;
 use laravel::http::File;
 use laravel::prelude::*;
 
@@ -6,6 +7,10 @@ use laravel::prelude::*;
 pub struct Artwork {
     kind: String,
     name: String,
+}
+
+pub async fn index(assets: Inject<Assets>) -> laravel::Result<Json<PageArtwork>> {
+    Ok(Json(PageArtwork::available(&assets).await?))
 }
 
 pub async fn show(Query(art): Query<Artwork>, assets: Inject<Assets>) -> laravel::Result<File> {

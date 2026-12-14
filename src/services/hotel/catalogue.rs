@@ -1,7 +1,11 @@
+mod artwork;
 mod placements;
 mod tree;
 
 use super::{Hotel, HotelError, Result};
+use crate::services::assets::Assets;
+use artwork::ImageChanges;
+pub use artwork::PageArtwork;
 pub use placements::{Bundle, MoveOffers, OfferPrices, Removal};
 use serde::Serialize;
 use sqlx::{FromRow, MySql, MySqlConnection, QueryBuilder};
@@ -14,6 +18,8 @@ struct Page {
     icon: i32,
     layout: String,
     header: Option<String>,
+    teaser: Option<String>,
+    secondary: Option<String>,
     offer_count: i64,
     can_delete: bool,
     position: i32,
@@ -72,6 +78,10 @@ pub struct PageDetails {
     parent_id: Option<i32>,
     position: i32,
     visible: bool,
+    icon: Option<i32>,
+    enabled: Option<bool>,
+    #[validate(max_length(2000))]
+    image_changes: Option<String>,
 }
 
 #[laravel::input]
@@ -121,7 +131,7 @@ impl Hotel {
         let mut tx = self.pool()?.begin_with("START TRANSACTION READ ONLY").await?;
         let pages = sqlx::query_as::<_, Page>(
             "SELECT p.id, p.caption, p.icon, p.layout, p.position, p.visible, p.enabled, p.parent_id,
-                    NULLIF(i.image,'') AS header,
+                    NULLIF(i.image,'') AS header, NULLIF(t.image,'') AS teaser, NULLIF(s.image,'') AS secondary,
                     (SELECT COUNT(*) FROM catalog_page_offers a WHERE a.page_id=p.id) AS offer_count,
                     NOT EXISTS(SELECT 1 FROM catalog_pages child WHERE child.parent_id=p.id)
                      AND NOT EXISTS(SELECT 1 FROM catalog_page_images img WHERE img.page_id=p.id)
@@ -129,6 +139,8 @@ impl Hotel {
                      AND NOT EXISTS(SELECT 1 FROM catalog_page_offers o WHERE o.page_id=p.id) AS can_delete
              FROM catalog_pages p
              LEFT JOIN catalog_page_images i ON i.page_id=p.id AND i.slot=0
+             LEFT JOIN catalog_page_images t ON t.page_id=p.id AND t.slot=1
+             LEFT JOIN catalog_page_images s ON s.page_id=p.id AND s.slot=2
              WHERE p.catalog_mode='NORMAL' ORDER BY p.position,p.id",
         )
         .fetch_all(&mut *tx)
@@ -216,37 +228,47 @@ impl Hotel {
         .await?)
     }
 
-    pub async fn create_page(&self, details: &PageDetails) -> Result<String> {
-        let pool = self.pool()?;
+    pub async fn create_page(&self, details: &PageDetails, assets: &Assets) -> Result<String> {
+        let changes = ImageChanges::validate(details, assets).await?;
+        let mut tx = self.pool()?.begin().await?;
         if let Some(id) = details.parent_id {
-            sqlx::query("SELECT id FROM catalog_pages WHERE id=? AND catalog_mode='NORMAL'")
-                .bind(id)
-                .fetch_optional(pool)
-                .await?
-                .ok_or_else(missing_page)?;
+            lock_page(&mut tx, id).await?;
         }
-        let result = sqlx::query("INSERT INTO catalog_pages (caption,parent_id,position,visible) VALUES (?,?,?,?)")
-            .bind(&details.caption)
-            .bind(details.parent_id)
-            .bind(details.position)
-            .bind(details.visible)
-            .execute(pool)
-            .await?;
-        Ok(result.last_insert_id().to_string())
+        let result = sqlx::query(
+            "INSERT INTO catalog_pages (caption,parent_id,position,visible,icon,enabled) VALUES (?,?,?,?,?,?)",
+        )
+        .bind(&details.caption)
+        .bind(details.parent_id)
+        .bind(details.position)
+        .bind(details.visible)
+        .bind(details.icon.unwrap_or_default())
+        .bind(details.enabled.unwrap_or(true))
+        .execute(&mut *tx)
+        .await?;
+        let id = i32::try_from(result.last_insert_id()).map_err(|_| HotelError::Conflict)?;
+        changes.save(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(id.to_string())
     }
 
-    pub async fn edit_page(&self, id: i32, details: &PageDetails) -> Result<String> {
-        let result =
-            sqlx::query("UPDATE catalog_pages SET caption=?,position=?,visible=? WHERE id=? AND catalog_mode='NORMAL'")
-                .bind(&details.caption)
-                .bind(details.position)
-                .bind(details.visible)
-                .bind(id)
-                .execute(self.pool()?)
-                .await?;
-        if result.rows_affected() != 1 {
-            return Err(HotelError::Conflict);
-        }
+    pub async fn edit_page(&self, id: i32, details: &PageDetails, assets: &Assets) -> Result<String> {
+        let changes = ImageChanges::validate(details, assets).await?;
+        let mut tx = self.pool()?.begin().await?;
+        lock_page(&mut tx, id).await?;
+        sqlx::query(
+            "UPDATE catalog_pages SET caption=?,position=?,visible=?,icon=COALESCE(?,icon),enabled=COALESCE(?,enabled)
+              WHERE id=? AND catalog_mode='NORMAL'",
+        )
+        .bind(&details.caption)
+        .bind(details.position)
+        .bind(details.visible)
+        .bind(details.icon)
+        .bind(details.enabled)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        changes.save(&mut tx, id).await?;
+        tx.commit().await?;
         Ok(id.to_string())
     }
 

@@ -37,14 +37,16 @@ async fn publish(
 
 pub mod pages {
     use super::*;
+    use crate::services::assets::Assets;
 
     pub async fn store(
         Authenticated(user): Authenticated<User>,
         hotel: Inject<Hotel>,
         rcon: Inject<Rcon>,
+        assets: Inject<Assets>,
         input: ValidRequest<PageDetails>,
     ) -> laravel::Result<Redirect> {
-        let result = hotel.create_page(&input).await;
+        let result = hotel.create_page(&input, &assets).await;
         publish(&user, input.request(), AuditAction::PageCreate, result, &rcon).await
     }
 
@@ -53,9 +55,10 @@ pub mod pages {
         Params(id): Params<i32>,
         hotel: Inject<Hotel>,
         rcon: Inject<Rcon>,
+        assets: Inject<Assets>,
         input: ValidRequest<PageDetails>,
     ) -> laravel::Result<Redirect> {
-        let result = hotel.edit_page(id, &input).await;
+        let result = hotel.edit_page(id, &input, &assets).await;
         publish(&user, input.request(), AuditAction::PageUpdate, result, &rcon).await
     }
 

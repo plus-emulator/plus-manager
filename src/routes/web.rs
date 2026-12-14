@@ -235,6 +235,7 @@ fn hotel_routes(route: &mut Router) {
     route
         .middleware(require_permission(Permission::CatalogueManage))
         .group(|route| {
+            route.get("/catalogue/artwork", hotel::catalogue_icons::index);
             route.get("/catalogue/furniture", catalogue::furniture::index);
             route.post("/catalogue/page-moves", catalogue::page_moves::store);
             route.post("/catalogue/moves", catalogue::moves::store);
