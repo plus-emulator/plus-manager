@@ -118,6 +118,8 @@ pub struct Status {
     r2: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recover: Option<bool>,
+    #[serde(default, skip_serializing)]
+    bucket: Option<String>,
     backups: Vec<Backup>,
     last: Option<Job>,
 }
@@ -165,8 +167,10 @@ impl Maintenance {
         Some(status)
     }
 
-    pub async fn recovers(&self) -> bool {
-        self.status().await.is_some_and(|status| status.recover == Some(true))
+    pub async fn recovers(&self, bucket: &str) -> bool {
+        self.status()
+            .await
+            .is_some_and(|status| status.recover == Some(true) && status.bucket.as_deref() == Some(bucket))
     }
 
     pub async fn recover(&self, archive: &str, parts: Parts) -> Result<(), StartError> {

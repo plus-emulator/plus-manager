@@ -10,7 +10,10 @@ use crate::services::maintenance::Maintenance;
 pub async fn index(settings: Section<R2Config>, manager: Inject<Maintenance>) -> Page {
     let store = Backups::new(&settings);
     let configured = store.bucket.is_some();
-    let restore = configured && manager.recovers().await;
+    let restore = match &store.bucket {
+        Some(bucket) => manager.recovers(bucket).await,
+        None => false,
+    };
     let mut props = props! { configured, restore, bucket => &store.bucket, nightly => store.nightly };
     if configured {
         props.insert("backups", inertia::defer(async move || store.list().await.ok()));

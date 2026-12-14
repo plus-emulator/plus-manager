@@ -219,10 +219,22 @@ def asset_members(source):
     return members
 
 
+def installed_size(directory, name):
+    try:
+        with asset_directory(directory) as parent:
+            return os.stat(name, dir_fd=parent, follow_symlinks=False).st_size
+    except FileNotFoundError:
+        return 0
+
+
 def verify_assets(archive):
     with zipfile.ZipFile(archive) as source:
-        needed = sum(member.file_size for _, _, member in asset_members(source))
-    if needed > shutil.disk_usage(HOTEL).free - MINIMUM_FREE_BYTES:
+        members = asset_members(source)
+    sizes = [member.file_size for _, _, member in members]
+    growth = sum(
+        max(0, member.file_size - installed_size(directory, name)) for directory, name, member in members
+    )
+    if growth + max(sizes, default=0) > shutil.disk_usage(HOTEL).free - MINIMUM_FREE_BYTES:
         raise OSError("Insufficient space for the assets")
 
 
@@ -369,7 +381,8 @@ def replace(selected):
                 copy = safety / file.name
                 if not size(copy):
                     raise ValueError("Missing recovery copy")
-                verify(copy)
+                if copy.name == DATABASE:
+                    verify_database(copy)
             changed = []
             try:
                 for file in selected:
@@ -396,15 +409,22 @@ def recover(action, target):
         replace([selected])
 
 
-def can_recover():
-    return R2.is_file() and Path(RCLONE).is_file()
+def bucket():
+    name = BUCKET.fullmatch(R2.read_text().partition("\n")[0])
+    if not name:
+        raise ValueError("Unknown R2 bucket")
+    return name[1]
+
+
+def recovery_bucket():
+    try:
+        return bucket() if Path(RCLONE).is_file() else None
+    except (OSError, ValueError):
+        return None
 
 
 def download(target, folder):
-    bucket = BUCKET.fullmatch(R2.read_text().partition("\n")[0])
-    if not bucket:
-        raise ValueError("Unknown R2 bucket")
-    remote = f"r2:{bucket[1]}/plusemu/{target}.tar"
+    remote = f"r2:{bucket()}/plusemu/{target}.tar"
     rclone = [RCLONE, "--config", str(R2)]
     listed = json.loads(command([*rclone, "lsjson", "--stat", remote], capture=True))
     expected = listed.get("Size")
@@ -413,7 +433,7 @@ def download(target, folder):
     if shutil.disk_usage(folder).free < 2 * expected + MINIMUM_FREE_BYTES:
         raise OSError("Insufficient space for the download")
     archive = folder / "archive.tar"
-    command([*rclone, "copyto", remote, str(archive)])
+    command([*rclone, "copyto", "--max-size", f"{expected}B", remote, str(archive)])
     if size(archive) != expected:
         raise ValueError("Incomplete download")
     return archive
@@ -423,15 +443,17 @@ def unpack(archive, names, folder):
     try:
         with tarfile.open(archive, "r:") as source:
             members = {member.name: member for member in source}
-            plain = all(member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) for member in members.values())
+            plain = all(
+                member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and member.sparse is None
+                for member in members.values()
+            )
             if len(members) != len(source.getmembers()) or not members.keys() <= MEMBERS or not plain:
                 raise ValueError("Unexpected backup archive")
             if not members.keys() >= set(names):
                 raise Missing("The backup does not hold the selected data")
-            limit = archive.stat().st_size
+            if sum(members[name].size for name in names) > archive.stat().st_size:
+                raise ValueError("Unexpected backup archive")
             for name in names:
-                if members[name].size > limit:
-                    raise ValueError("Unexpected backup archive")
                 descriptor = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                 with source.extractfile(members[name]) as content, os.fdopen(descriptor, "wb") as output:
                     shutil.copyfileobj(content, output)
@@ -443,12 +465,17 @@ def unpack(archive, names, folder):
 def recover_archive(target, parts):
     BACKUPS.mkdir(mode=0o700, exist_ok=True)
     private(BACKUPS)
+    for interrupted in BACKUPS.glob("recover-*"):
+        private(interrupted)
+        shutil.rmtree(interrupted)
     with tempfile.TemporaryDirectory(dir=BACKUPS, prefix="recover-") as temporary:
         folder = Path(temporary)
         archive = download(target, folder)
         selected = unpack(archive, PARTS[parts], folder)
         archive.unlink()
-        replace(selected)
+        with asset_directory("hotel-files") as directory:
+            lock_assets(directory)
+            replace(selected)
 
 
 def require_target(action, target, parts=None):
@@ -509,7 +536,7 @@ def last_job():
 
 def start(action, target=None, parts=None):
     require_target(action, target, parts)
-    if action == "recover" and not can_recover():
+    if action == "recover" and not recovery_bucket():
         raise ValueError("R2 backups are not set up")
     with (STATE / "launch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -547,12 +574,14 @@ def worker():
     if job["state"] != "running":
         raise ValueError("Job already finished")
     try:
-        if job["action"] == "check" or (job["action"] == "backup" and job["target"] == "database"):
+        if job["action"] == "recover":
+            result = run_job(job["action"], job["target"], job.get("parts"))
+        elif job["action"] == "check" or (job["action"] == "backup" and job["target"] == "database"):
             result = run_job(job["action"], job["target"])
         else:
             with asset_directory("hotel-files") as directory:
                 lock_assets(directory)
-                result = run_job(job["action"], job["target"], job.get("parts"))
+                result = run_job(job["action"], job["target"])
     except Exception as error:
         upload = isinstance(error, subprocess.CalledProcessError) and error.cmd[0] == BACKUP and error.returncode == 74
         state = "upload_failed" if upload else "missing" if isinstance(error, Missing) else "failed"
@@ -572,8 +601,12 @@ def main(args):
     STATE.mkdir(mode=0o700, exist_ok=True)
     private(STATE)
     if args == ["status"]:
-        print(json.dumps({**inventory(), "last": last_job(), "selective": selective_backups(),
-                          "r2": R2.is_file(), "recover": can_recover()}))
+        name = recovery_bucket()
+        status = {**inventory(), "last": last_job(), "selective": selective_backups(),
+                  "r2": R2.is_file(), "recover": bool(name)}
+        if name:
+            status["bucket"] = name
+        print(json.dumps(status))
     elif args == ["worker"]:
         worker()
     elif len(args) in (2, 3, 4) and args[0] == "start":

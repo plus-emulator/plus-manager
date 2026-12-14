@@ -121,6 +121,7 @@ Open **Server > R2 backups** and choose **Restore** next to an archive. Manager 
 
 - Local maintenance is enabled on the hotel server.
 - The installer connected R2 on that server. Both `/etc/plusemu/r2.conf` and `/usr/local/lib/plusemu/rclone` exist.
+- Manager lists the same bucket that the first line of `/etc/plusemu/r2.conf` names.
 - The maintenance helper comes from this Manager version. To refresh it, run `sudo install -o root -g root -m 0700 scripts/maintenance.py /usr/local/sbin/plus-manager-maintenance` from the updated Manager directory.
 - You have the `backups.restore` permission.
 
@@ -133,11 +134,11 @@ A full backup lets you choose one part or both. An archive that ends in `-databa
 
 The helper works in this order.
 
-1. It checks the free disk space. It needs twice the archive size plus 2 GB.
+1. It checks the free disk space. The download needs twice the archive size plus 2 GB. The safety backup in step 4 needs its own space on top. An asset restore also needs room for the files that grow, plus the largest file, plus 2 GB.
 2. It downloads the archive with the installer's root R2 key into a private folder under `/var/backups/plusemu`.
 3. It accepts only an installer archive that holds plain files named `database.sql.gz`, `hotel.tar.gz`, `settings.tar.gz` or `manager-assets.zip`. It unpacks only the parts you chose and checks them.
 4. It pauses the hotel services, makes a safety backup and replaces the chosen data. The rules in [Recover a backup](#recover-a-backup) apply.
-5. If a step fails, it puts the safety copy back and starts the services again.
+5. If a step fails, it puts the safety copy back and starts the services again. Asset files that exist only in the archive stay on the server. The safety copy cannot remove them.
 
 Follow the job under **Server > Maintenance**. You can leave the page while it runs. Manager does not restore `hotel.tar.gz` or `settings.tar.gz`. Restore those files on the server. Windows archives and the older three-file nightly folders still show **Recovery steps**.
 
