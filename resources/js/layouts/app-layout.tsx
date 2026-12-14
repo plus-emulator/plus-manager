@@ -53,6 +53,7 @@ import {
     SidebarProvider,
     SidebarTrigger,
 } from '@/components/ui/sidebar';
+import { DemoHeader } from '@/demo/header';
 import { setAppearance, useAppearance, type Appearance } from '@/hooks/use-appearance';
 import { useCan } from '@/hooks/use-can';
 import type { AuthUser, Permission } from '@/types';
@@ -94,8 +95,11 @@ const navigation: { label: string; items: NavItem[] }[] = [
     },
 ];
 
+const demo = import.meta.env.MODE === 'demo';
+
 function isCurrent(url: string, href: string) {
-    const path = url.split('?')[0];
+    const route = demo ? (new URLSearchParams(url.split('?')[1]).get('screen') ?? '/') : url;
+    const path = route.split('?')[0];
 
     return href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`);
 }
@@ -141,7 +145,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                                             <SidebarMenuButton
                                                 isActive={isCurrent(url, item.href)}
                                                 tooltip={item.title}
-                                                render={<Link href={item.href} prefetch />}
+                                                render={<Link href={item.href} prefetch={!demo} />}
                                             >
                                                 <item.icon />
                                                 <span>{item.title}</span>
@@ -158,6 +162,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             <SidebarInset>
                 <header className="flex h-12 shrink-0 items-center px-3 md:px-4">
                     <SidebarTrigger className="-ml-1 text-muted-foreground" />
+                    {demo && <DemoHeader />}
                 </header>
                 <div className="mx-auto w-full max-w-5xl flex-1 px-4 pb-12 md:px-8">{children}</div>
             </SidebarInset>

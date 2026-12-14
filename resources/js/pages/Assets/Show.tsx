@@ -1,3 +1,5 @@
+import { demoImage } from '@/demo/images';
+import { DemoPreview } from '@/demo/preview';
 import { Link, router } from '@inertiajs/react';
 import { ChevronRightIcon, DownloadIcon, FileIcon, FolderIcon, SearchIcon, Trash2Icon, UploadIcon } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -44,6 +46,7 @@ function browseUrl(root: AssetRoot, path: string, search?: string | null, page?:
 }
 
 function fileUrl(root: AssetRoot, path: string) {
+    if (import.meta.env.MODE === 'demo') return demoImage(path.replace(/\.png$/, ''));
     return `/assets/${root.key}/file?path=${encodeURIComponent(path)}`;
 }
 
@@ -56,7 +59,10 @@ export default function Show({ root, roots, path, search, entries, max_upload_mb
             <PageHeader
                 title={root.label}
                 description="Folders first, then files by name. Images show a preview."
-                actions={can('assets.manage') && <UploadDialog root={root} path={path} maxMb={max_upload_mb} />}
+                actions={
+                    import.meta.env.MODE !== 'demo' &&
+                    can('assets.manage') && <UploadDialog root={root} path={path} maxMb={max_upload_mb} />
+                }
             />
             <div className="grid gap-4">
                 {roots.length > 1 && (
@@ -188,21 +194,25 @@ function EntryRow({ root, entry, manage }: { root: AssetRoot; entry: AssetEntry;
     return (
         <TableRow>
             <TableCell>
-                <span className="flex size-10 items-center justify-center overflow-hidden rounded-md bg-muted/60">
-                    {folder ? (
-                        <FolderIcon className="size-5 text-muted-foreground" />
-                    ) : entry.preview ? (
-                        <img
-                            src={fileUrl(root, entry.path)}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                            className="max-h-10 max-w-10 object-contain [image-rendering:pixelated]"
-                        />
-                    ) : (
-                        <FileIcon className="size-5 text-muted-foreground" />
-                    )}
-                </span>
+                {import.meta.env.MODE === 'demo' ? (
+                    <DemoPreview name={entry.name.replace(/(?:_icon)?\.png$/, '')} className="size-10" />
+                ) : (
+                    <span className="flex size-10 items-center justify-center overflow-hidden rounded-md bg-muted/60">
+                        {folder ? (
+                            <FolderIcon className="size-5 text-muted-foreground" />
+                        ) : entry.preview ? (
+                            <img
+                                src={fileUrl(root, entry.path)}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                className="max-h-10 max-w-10 object-contain [image-rendering:pixelated]"
+                            />
+                        ) : (
+                            <FileIcon className="size-5 text-muted-foreground" />
+                        )}
+                    </span>
+                )}
             </TableCell>
             <TableCell className="w-full max-w-0 truncate font-medium">
                 {folder ? (

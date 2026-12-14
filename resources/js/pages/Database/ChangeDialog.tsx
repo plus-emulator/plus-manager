@@ -53,6 +53,7 @@ export function ChangeDialog({
     onSaved,
     onFailure,
 }: Props) {
+    const demo = import.meta.env.MODE === 'demo';
     const removing = kind === 'delete';
     const editing = kind === 'edit';
     const [review, setReview] = useState(removing);
@@ -73,13 +74,13 @@ export function ChangeDialog({
     const initial = { confirmation: editing ? target : '', current_password: '' };
     const form = useHttp<typeof initial, { error: string | null }>(initial);
     const { confirmation, current_password } = form.data;
-    const confirmed = confirmation === target && current_password.length > 0;
+    const confirmed = confirmation === target && (demo || current_password.length > 0);
     const uncertain = 'Could not confirm the change. Reload the table and check the row before trying again.';
 
     async function save() {
         if (!review || !valid || !confirmed || form.processing) return;
         setFailure('');
-        form.transform((data) => ({ ...payload, ...data }));
+        form.transform((data) => (demo ? { ...payload, confirmation: data.confirmation } : { ...payload, ...data }));
         try {
             const response = removing
                 ? await form.delete('/database/rows')
@@ -139,25 +140,31 @@ export function ChangeDialog({
                                 />
                             </label>
                         )}
-                        <label className="grid gap-1.5">
-                            Your current password
-                            <Input
-                                type="password"
-                                autoComplete="current-password"
-                                onKeyDown={(event) => {
-                                    if (
-                                        editing &&
-                                        event.key === 'Enter' &&
-                                        !event.nativeEvent.isComposing &&
-                                        !event.repeat
-                                    )
-                                        void save();
-                                }}
-                                disabled={form.processing}
-                                value={current_password}
-                                onChange={(event) => form.setData('current_password', event.target.value)}
-                            />
-                        </label>
+                        {demo ? (
+                            <p className="text-sm text-muted-foreground">
+                                This change affects only the sample hotel in this tab.
+                            </p>
+                        ) : (
+                            <label className="grid gap-1.5">
+                                Your current password
+                                <Input
+                                    type="password"
+                                    autoComplete="current-password"
+                                    onKeyDown={(event) => {
+                                        if (
+                                            editing &&
+                                            event.key === 'Enter' &&
+                                            !event.nativeEvent.isComposing &&
+                                            !event.repeat
+                                        )
+                                            void save();
+                                    }}
+                                    disabled={form.processing}
+                                    value={current_password}
+                                    onChange={(event) => form.setData('current_password', event.target.value)}
+                                />
+                            </label>
+                        )}
                         {form.hasErrors && <Alert variant="destructive">{Object.values(form.errors).join(' ')}</Alert>}
                         {failure && <Alert variant="destructive">{failure}</Alert>}
                     </div>

@@ -1,3 +1,4 @@
+import { DemoPreview } from '@/demo/preview';
 import { router, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { Choice, HotelEditor, Notice, PageLinks } from '@/components/hotel-editor';
@@ -108,11 +109,9 @@ export default function Index({
                     ) : (
                         <div className="divide-y rounded-xl border bg-card px-4 shadow-xs">
                             {catalogue.offers.map((offer) => (
-                                <div
-                                    key={offer.id}
-                                    className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm"
-                                >
-                                    <div className="grid min-w-0 gap-1">
+                                <div key={offer.id} className="flex min-w-0 items-center gap-3 py-4 text-sm">
+                                    {import.meta.env.MODE === 'demo' && <DemoPreview name={offer.name} />}
+                                    <div className="grid min-w-0 flex-1 gap-1">
                                         <span className="font-medium wrap-anywhere">
                                             {offer.name || 'Offer'} #{offer.id}{' '}
                                             {!offer.enabled && <Badge variant="secondary">Disabled</Badge>}
@@ -203,10 +202,14 @@ function OfferEditor({ page, offer }: { page: Section; offer?: Offer }) {
                         Furniture ID
                         <Input type="number" name="furniture_id" min={1} required />
                     </label>
-                    {can('furniture.view') && (
-                        <Link href="/furniture" target="_blank" rel="noopener" className="text-primary underline">
-                            Look up furniture in a new tab
-                        </Link>
+                    {import.meta.env.MODE === 'demo' ? (
+                        <p className="text-sm text-muted-foreground">Use an ID from Furniture in this tab.</p>
+                    ) : (
+                        can('furniture.view') && (
+                            <Link href="/furniture" target="_blank" rel="noopener" className="text-primary underline">
+                                Look up furniture in a new tab
+                            </Link>
+                        )
                     )}
                     <label className="grid gap-1.5">
                         Quantity

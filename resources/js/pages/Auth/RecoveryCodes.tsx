@@ -19,7 +19,9 @@ export default function RecoveryCodes({ codes }: { codes: string[] }) {
                         {codes.join('\n')}
                     </pre>
                     <p className="text-sm">
-                        Save these codes in a safe place before you continue. You will only see them once.
+                        {import.meta.env.MODE === 'demo'
+                            ? 'These sample codes work only in this tab. Log out and back in to try one.'
+                            : 'Save these codes in a safe place before you continue. You will only see them once.'}
                     </p>
                     <Button size="lg" className="max-sm:h-11" nativeButton={false} render={<Link href="/" replace />}>
                         I saved my codes
