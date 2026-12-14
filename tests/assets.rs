@@ -750,3 +750,65 @@ async fn catalogue_icons_only_serve_supported_artwork(app: Application) -> larav
     }
     Ok(())
 }
+
+#[laravel::test]
+async fn bundle_previews_use_only_mapped_hotel_folders_and_authorized_icons(app: Application) -> laravel::Result<()> {
+    use app::config::hotel::ContentConfig;
+    use app::services::habbo_assets::HabboAssets;
+
+    let user = admin_with(&[Permission::AssetsView]).await?;
+    let dir = TempDir::new()?;
+    let hotel = dir.path();
+    let furniture = hotel.join("assets/furniture");
+    let clothing = hotel.join("assets/figure");
+    let icons = hotel.join("c_images/hof_furni/icons");
+    let unrelated = hotel.join("other");
+    for folder in [&furniture, &clothing, &icons, &unrelated] {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(furniture.join("chair.hab"), "chair")?;
+    fs::write(clothing.join("hat.nitro"), "hat")?;
+    fs::write(unrelated.join("private.hab"), "private")?;
+    app.swap(HabboAssets::new(ContentConfig {
+        hotel_files: Some(text(hotel).to_owned()),
+        ..Default::default()
+    }));
+    let roots = format!("Bundles={},Furniture={}", text(&hotel.join("assets")), text(&unrelated));
+    app.swap(Assets::new(AssetsConfig {
+        roots: roots.clone(),
+        max_upload_mb: 64,
+    }));
+    app.get("/assets/furniture")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("game_folder", Value::Null);
+    app.get("/assets/bundles?path=figure")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("game_folder.kind", "clothing");
+    let path = "/assets/bundles?path=furniture";
+    app.get(path)
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("game_folder", json!({"kind":"furniture","icons":null}));
+    app.swap(Assets::new(AssetsConfig {
+        roots: format!("{roots},Images={}", text(&hotel.join("c_images"))),
+        max_upload_mb: 64,
+    }));
+    app.get(path)
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals(
+            "game_folder",
+            json!({"kind":"furniture","icons":{"root":"images","path":"hof_furni/icons"}}),
+        );
+    Ok(())
+}

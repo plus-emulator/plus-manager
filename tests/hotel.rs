@@ -842,3 +842,65 @@ async fn catalogue_page_access_and_child_order(app: Application) -> laravel::Res
         .unwrap();
     Ok(())
 }
+
+#[laravel::test]
+async fn preview_images_are_allowed_only_from_the_imaging_path_on_the_site(app: Application) {
+    let response = app.get("/login").await;
+    let policy = response.header("content-security-policy").unwrap();
+    let images = policy
+        .split("; ")
+        .find(|directive| directive.starts_with("img-src "))
+        .unwrap();
+    assert!(
+        images
+            .split_whitespace()
+            .any(|source| source == "https://www.habboassets.com/imaging/")
+    );
+    assert!(
+        !images
+            .split_whitespace()
+            .any(|source| source == "https://www.habboassets.com")
+    );
+}
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn preview_uses_only_regular_local_furniture_icons(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let dir = tempfile::tempdir()?;
+    let folder = dir.path().join("c_images/hof_furni/icons");
+    std::fs::create_dir_all(&folder)?;
+    let icon = folder.join("bc_block_1_1_icon.png");
+    let png = b"\x89PNG\r\n\x1a\n";
+    std::fs::write(&icon, png)?;
+    app.swap(HabboAssets::new(ContentConfig {
+        hotel_files: Some(dir.path().to_string_lossy().into_owned()),
+        ..Default::default()
+    }));
+    app.get("/furniture?search=bc_block_1%2A1")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies("items", |rows: Vec<serde_json::Value>| {
+            rows.iter()
+                .any(|row| row["item_name"] == "bc_block_1*1" && row["icon"] == "data:image/png;base64,iVBORw0KGgo=")
+        });
+    std::fs::remove_file(&icon)?;
+    let outside = dir.path().join("other.png");
+    std::fs::write(&outside, png)?;
+    std::os::unix::fs::symlink(outside, icon)?;
+    app.get("/furniture?search=bc_block_1%2A1")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies("items", |rows: Vec<serde_json::Value>| {
+            rows.iter().any(|row| {
+                row["item_name"] == "bc_block_1*1"
+                    && row["icon"]
+                        == "https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/59601/bc_block_1_1_icon.png"
+            })
+        });
+    Ok(())
+}

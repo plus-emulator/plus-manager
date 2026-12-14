@@ -60,3 +60,17 @@ fn source_pagination_takes_precedence_over_row_count() {
     let full = json!({"data": rows, "meta": {"page": 3, "last_page": 3}});
     assert!(!Source::Archive.parse(&full, "chair").unwrap().more);
 }
+
+#[test]
+fn preview_feed_uses_the_inventory_icon_from_the_trusted_source() {
+    let icon = "https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/76342/crystal_r26_vase_icon.png";
+    let rows = json!({"data": [
+        {"subject": "crystal_r26_vase", "image": icon},
+        {"subject": "chair", "image": "https://cdn.habboassets.com.example.org/chair.png"},
+        {"subject": "table"}
+    ]});
+    let result = serde_json::to_value(Source::Feed.parse(&rows, "").unwrap()).unwrap();
+    assert_eq!(result["items"][0]["icon"], icon);
+    assert!(result["items"][1]["icon"].is_null());
+    assert!(result["items"][2]["icon"].is_null());
+}
