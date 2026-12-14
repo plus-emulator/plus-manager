@@ -11,6 +11,16 @@ Plus Manager is a web panel for PlusEMU hotels. Manage hotel settings, furniture
 
 After you connect the hotel database, open **Settings** to change one gameplay setting at a time. Open **Database** to check supported tables or refresh MariaDB statistics. Use **Roles** to grant staff only the pages and actions they need. Check **Audit log** for saved changes.
 
+## Require two-factor authentication
+
+After an upgrade, run `./plus-manager migrate --force` from the installation directory as the Manager service user before starting the new version. Back up the Manager database and keep a separate secure copy of the original `APP_KEY`. Manager needs this key to decrypt authenticator secrets.
+
+A super admin can open **Account > Panel security**, enable **Require two-factor authentication for all admins**, confirm their password and save. This setting starts off. It applies to the whole panel, including existing sessions and the super admin who enables it.
+
+Each admin scans a QR code with an authenticator app or enters the setup key. Enter the current password and the six-digit code. Save the eight single-use recovery codes somewhere private. Manager shows them once. At the next login, use a fresh authenticator code or an unused recovery code.
+
+Turning off the requirement allows accounts without an authenticator to continue. Enrolled accounts still need their second factor.
+
 ## First local run
 
 Use Rust 1.99 or later and Node.js 24 on Linux. Run these commands from the project root on a new installation. Keep the existing application key when updating an installation.

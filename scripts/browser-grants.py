@@ -11,11 +11,12 @@ def identifier(value):
     return f"`{value}`"
 
 
-def grants(database, host, inventory):
+def grants(database, host, inventory, *, upgrade=False):
     db = identifier(database)
     account = f"'plus_browser'@'{host}'"
     pattern = db.replace("_", r"\_")
-    yield f"GRANT REFERENCES ON {pattern}.* TO {account};"
+    if not upgrade:
+        yield f"GRANT REFERENCES ON {pattern}.* TO {account};"
     for line in Path(__file__).resolve().parents[1].joinpath("database/browser-columns.txt").read_text().splitlines():
         table, *fields = line.split()
         columns = inventory.get(table, set())
@@ -23,12 +24,18 @@ def grants(database, host, inventory):
         editable = [identifier(f[1:]) for f in fields if f.startswith("+") and f[1:] in columns]
         if not readable:
             continue
+        if upgrade:
+            if editable:
+                yield f"GRANT UPDATE ({', '.join(editable)}) ON {db}.{identifier(table)} TO {account};"
+            continue
         access = "SELECT (" + ", ".join(readable) + ")"
         if editable:
             access += ", UPDATE (" + ", ".join(editable) + ")"
         yield f"GRANT {access} ON {db}.{identifier(table)} TO {account};"
-    yield "CREATE DATABASE plus_manager_guard;"
-    yield f"""CREATE SQL SECURITY DEFINER VIEW plus_manager_guard.editable_tables AS
+    if not upgrade:
+        yield "CREATE DATABASE plus_manager_guard;"
+    operation = "ALTER" if upgrade else "CREATE"
+    yield f"""{operation} SQL SECURITY DEFINER VIEW plus_manager_guard.editable_tables AS
 SELECT t.TABLE_SCHEMA AS db_name, t.TABLE_NAME AS table_name
 FROM information_schema.TABLES t
 WHERE t.TABLE_SCHEMA = '{database}' AND t.TABLE_TYPE='BASE TABLE' AND t.ENGINE='InnoDB'
@@ -42,6 +49,7 @@ AND NOT EXISTS (
 AND NOT EXISTS (
     SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS r
     WHERE r.UNIQUE_CONSTRAINT_SCHEMA=t.TABLE_SCHEMA AND r.REFERENCED_TABLE_NAME=t.TABLE_NAME
+    AND NOT (r.UNIQUE_CONSTRAINT_NAME <=> 'PRIMARY')
     AND r.UPDATE_RULE NOT IN ('NO ACTION','RESTRICT'));"""
     yield f"GRANT SELECT ON plus_manager_guard.editable_tables TO {account};"
 
@@ -76,7 +84,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Print column grants for a new Plus Manager browser account.")
     parser.add_argument("database")
     parser.add_argument("--host", choices=["localhost", "127.0.0.1", "%"], default="localhost")
-    parser.add_argument("--row-actions", action="store_true", help="Print additional grants for reviewed row actions after base setup")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--upgrade-edits", action="store_true", help="Update the guard view and grant edits to an existing browser account")
+    actions.add_argument("--row-actions", action="store_true", help="Print additional grants for reviewed row actions after base setup")
     args = parser.parse_args()
     inventory = {}
     for line in sys.stdin:
@@ -84,5 +94,8 @@ if __name__ == "__main__":
         inventory.setdefault(table, set()).add(column)
     if not {"users", "rooms", "furniture", "catalog_pages"} <= inventory.keys():
         parser.error("Expected the PlusEMU column inventory on stdin")
-    generate = row_grants if args.row_actions else grants
-    print("\n".join(generate(args.database, args.host, inventory)))
+    if args.row_actions:
+        statements = row_grants(args.database, args.host, inventory)
+    else:
+        statements = grants(args.database, args.host, inventory, upgrade=args.upgrade_edits)
+    print("\n".join(statements))

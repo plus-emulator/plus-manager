@@ -11,11 +11,11 @@ SELECT id, caption FROM catalog_pages WHERE caption LIKE 'Furni%' ORDER BY id LI
 - Sort by one column with `ORDER BY` and optional `ASC` or `DESC`. `LIMIT` sets the page size from 1 to 50. Omit the final semicolon.
 - The server builds a new statement and binds the filter values. It rejects joins, functions, subqueries, comments, multiple statements and writes. The browser allows 60 requests per minute and 1,000 per day per admin.
 
-## Edit one display value
+## Edit a row
 
-Include the primary key in the result. Choose the pencil next to a value, review the row key and both values, type the table and column name, and enter your current Manager password. Five failed confirmations block further attempts for 15 minutes.
+Include the primary key in the result. Choose **Edit row** and select a field or use the pencil next to the value. Review the row key and both values, type the table and column name, and enter your current Manager password. Five failed confirmations block further attempts for 15 minutes.
 
-Only fields marked with `+` in [the column list](../database/browser-columns.txt) can change. Edits require a complete numeric primary key, the original value and a matching database grant. Nulls, truncated values, occupied rooms and online users are protected. Tables with update triggers, automatic timestamp updates or cascading updates are read-only. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
+Only fields marked with `+` in [the column list](../database/browser-columns.txt) can change. Edits require a complete numeric primary key, the original value and a matching database grant. Nulls, truncated values, occupied rooms and online users are protected. Tables with update triggers, automatic timestamp updates or cascading updates on mutable keys are read-only. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
 
 Manager checks the saved value before committing. A pending audit entry identifies the admin, field and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log leaves out passwords, query text and cell values. Keep backups for recovery. A running emulator may cache data until you reload it.
 
@@ -44,7 +44,7 @@ Start with `database.view`. Add only the actions each person needs. Super admins
 | `database.browse` | Browse approved rows | View |
 | `database.query` | Use the read-only SQL editor | View and browse |
 | `database.create` | Add one approved row | View and browse |
-| `database.edit` | Edit one approved display value | View and browse |
+| `database.edit` | Change one approved field, including prices and balances | View and browse |
 | `database.delete` | Permanently delete one approved row | View and browse |
 | `database.manage` | Check supported tables | View |
 | `database.analyze` | Refresh statistics | View |
@@ -98,3 +98,20 @@ mariadb < rows.sql
 ```
 
 Open **Database** and choose **Row actions**. Check the available controls under **Browse**. To turn off creation and deletion for one table, revoke its added insert and delete privileges and remove the corresponding staff permissions as needed.
+
+## Upgrade edit access from version 0.3
+
+Back up both databases. Review who has `database.edit` before applying these grants. This permission now covers gameplay values, balances and catalogue prices. Restrict it to trusted administrators. The editor checks the stored format and the database constraints. Check game-specific limits before saving.
+
+For an existing local browser account, generate the additional grants and the updated guard view. Replace `plus` with the hotel database name.
+
+```sh
+umask 077
+mariadb plus -NBe 'SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()' |
+  python3 scripts/browser-grants.py plus --upgrade-edits > edits.sql
+less edits.sql
+```
+
+Check each column and the target account. Run `mariadb < edits.sql` as a database administrator after review. This adds update grants and keeps existing permissions. It does not enable row creation or deletion.
+
+The editor needs the complete numeric primary key. Use **Browse** to include all available fields. The editor skips keys, generated values, nulls and truncated values. It cannot change a primary key, so cascading references to that key do not block unrelated edits.
