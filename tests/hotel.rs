@@ -556,3 +556,94 @@ async fn visual_catalogue_keeps_tree_and_shared_offers_consistent(app: Applicati
     }
     Ok(())
 }
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn visual_catalogue_reorders_in_display_order_and_rejects_collisions(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let new_page = || sqlx::query("INSERT INTO catalog_pages (caption) VALUES ('Test order')").execute(&pool);
+    let source = new_page().await.unwrap().last_insert_id() as i32;
+    let target = new_page().await.unwrap().last_insert_id() as i32;
+    sqlx::query("INSERT INTO catalog_page_offers (page_id,offer_id,position) SELECT ?,id,7 FROM catalog_offers ORDER BY id LIMIT 41")
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let order = |page: i32| {
+        sqlx::query_scalar::<_, i32>(
+            "SELECT offer_id FROM catalog_page_offers WHERE page_id=? ORDER BY position,offer_id",
+        )
+        .bind(page)
+        .fetch_all(&pool)
+    };
+    let mut ids = order(source).await.unwrap();
+    assert_eq!(ids.len(), 41);
+    let selected = json!([ids[3], ids[2]]).to_string();
+    app.post("/catalogue/moves")
+        .acting_as(&owner)
+        .json(json!({"page_id":source,"target_id":source,"offer_ids":selected,"before_id":ids[0]}))
+        .await
+        .assert_redirect()
+        .assert_session_missing("error");
+    ids[..4].rotate_left(2);
+    assert_eq!(order(source).await.unwrap(), ids);
+    sqlx::query("INSERT INTO catalog_page_offers (page_id,offer_id) VALUES (?,?)")
+        .bind(target)
+        .bind(ids[1])
+        .execute(&pool)
+        .await
+        .unwrap();
+    app.post("/catalogue/moves")
+        .acting_as(&owner)
+        .json(json!({"page_id":source,"target_id":target,"offer_ids":selected,"before_id":null}))
+        .await
+        .assert_session_where("error", |message: String| !message.is_empty());
+    assert_eq!(order(source).await.unwrap(), ids);
+    assert_eq!(order(target).await.unwrap(), vec![ids[1]]);
+    let response = app.get(format!("/catalogue?page_id={source}")).acting_as(&owner).await;
+    sqlx::query("DELETE FROM catalog_pages WHERE id IN (?,?)")
+        .bind(source)
+        .bind(target)
+        .execute(&pool)
+        .await
+        .unwrap();
+    response
+        .assert_ok()
+        .assert_inertia()
+        .equals("catalogue.next_offer_id", ids[40]);
+    Ok(())
+}
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn visual_catalogue_protects_pages_with_only_text_or_images(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    for insert in [
+        "INSERT INTO catalog_page_images(page_id,slot,image) VALUES (?,0,'image')",
+        "INSERT INTO catalog_page_texts(page_id,slot,text) VALUES (?,0,'description')",
+    ] {
+        let id = sqlx::query("INSERT INTO catalog_pages (caption) VALUES ('Test content')")
+            .execute(&pool)
+            .await
+            .unwrap()
+            .last_insert_id();
+        sqlx::query(insert).bind(id).execute(&pool).await.unwrap();
+        app.delete(format!("/catalogue/pages/{id}"))
+            .acting_as(&owner)
+            .await
+            .assert_session_where("error", |message: String| !message.is_empty());
+        let cleanup = sqlx::query("DELETE FROM catalog_pages WHERE id=?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(cleanup.rows_affected(), 1);
+    }
+    Ok(())
+}
