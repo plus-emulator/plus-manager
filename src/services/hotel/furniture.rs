@@ -1,4 +1,5 @@
 mod assets;
+pub(super) mod icons;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +20,10 @@ use assets::{Bundle, StagedFiles};
 pub struct Item {
     id: u32,
     item_name: String,
+    #[serde(skip)]
+    revision: i32,
+    #[sqlx(skip)]
+    icon: Option<String>,
     name: String,
     description: String,
     kind: String,
@@ -34,6 +39,7 @@ struct Selection {
     name: String,
     label: String,
     installed: bool,
+    icon: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -78,6 +84,7 @@ impl Source {
                 name: name.into(),
                 label: label.chars().take(100).collect(),
                 installed: false,
+                icon: icons::remote(row, name),
             });
         }
         let meta = &data["meta"];
@@ -112,9 +119,9 @@ pub fn names(input: &str) -> Option<Vec<String>> {
 }
 
 impl Hotel {
-    pub async fn furniture(&self, search: &str, offset: u32) -> Result<Vec<Item>> {
-        Ok(sqlx::query_as(
-            "SELECT id, item_name, COALESCE(NULLIF(name, ''), public_name) AS name,
+    pub async fn furniture(&self, provider: &HabboAssets, search: &str, offset: u32) -> Result<Vec<Item>> {
+        let mut items = sqlx::query_as::<_, Item>(
+            "SELECT id, item_name, revision, COALESCE(NULLIF(name, ''), public_name) AS name,
                     COALESCE(description, '') AS description, CAST(type AS CHAR) AS kind,
                     sprite_id, width, length, allow_trade, allow_gift
              FROM furniture
@@ -126,7 +133,14 @@ impl Hotel {
         .bind(search.parse::<u32>().ok())
         .bind(offset)
         .fetch_all(self.pool()?)
-        .await?)
+        .await?;
+        icons::load(provider, move |icons| {
+            for item in &mut items {
+                item.icon = icons.get(&item.item_name, item.revision);
+            }
+            items
+        })
+        .await
     }
 
     pub async fn suggestions(&self, provider: &HabboAssets, page: u32, search: &str) -> Result<Suggestions> {

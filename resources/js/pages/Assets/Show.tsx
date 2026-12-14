@@ -2,6 +2,7 @@ import { Link, router } from '@inertiajs/react';
 import { ChevronRightIcon, DownloadIcon, FileIcon, FolderIcon, SearchIcon, Trash2Icon, UploadIcon } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 
+import { AssetPreview, FurniturePreview } from '@/components/asset-preview';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { PageHeader } from '@/components/page-header';
 import { PendingLabel } from '@/components/pending-label';
@@ -24,7 +25,10 @@ import { useCan } from '@/hooks/use-can';
 import { formatBytes, formatUnixTime } from '@/lib/format';
 import type { AssetEntry, AssetListing, AssetRoot } from '@/types';
 
+type GameFolder = { kind: 'furniture'; icons: { root: string; path: string } | null } | { kind: 'clothing' } | null;
+
 type Props = {
+    game_folder: GameFolder;
     root: AssetRoot;
     roots: AssetRoot[];
     path: string;
@@ -43,11 +47,11 @@ function browseUrl(root: AssetRoot, path: string, search?: string | null, page?:
     return `/assets/${root.key}${text ? `?${text}` : ''}`;
 }
 
-function fileUrl(root: AssetRoot, path: string) {
-    return `/assets/${root.key}/file?path=${encodeURIComponent(path)}`;
+function fileUrl(root: string, path: string) {
+    return `/assets/${root}/file?path=${encodeURIComponent(path)}`;
 }
 
-export default function Show({ root, roots, path, search, entries, max_upload_mb }: Props) {
+export default function Show({ root, roots, path, search, entries, max_upload_mb, game_folder }: Props) {
     const can = useCan();
     const parts = path === '' ? [] : path.split('/');
 
@@ -55,7 +59,7 @@ export default function Show({ root, roots, path, search, entries, max_upload_mb
         <>
             <PageHeader
                 title={root.label}
-                description="Folders first, then files by name. Images show a preview."
+                description="Folders first, then files by name. Select a thumbnail to view the full image."
                 actions={can('assets.manage') && <UploadDialog root={root} path={path} maxMb={max_upload_mb} />}
             />
             <div className="grid gap-4">
@@ -130,6 +134,7 @@ export default function Show({ root, roots, path, search, entries, max_upload_mb
                                         key={entry.path}
                                         root={root}
                                         entry={entry}
+                                        gameFolder={game_folder}
                                         manage={can('assets.manage')}
                                     />
                                 ))}
@@ -182,25 +187,41 @@ function PageLink({ href, disabled, label }: { href: string; disabled: boolean; 
     );
 }
 
-function EntryRow({ root, entry, manage }: { root: AssetRoot; entry: AssetEntry; manage: boolean }) {
+type FileProps = { root: AssetRoot; entry: AssetEntry; gameFolder: GameFolder };
+
+function FilePreview({ root, entry, gameFolder }: FileProps) {
+    if (entry.preview)
+        return <AssetPreview name={entry.name} fullSize={fileUrl(root.key, entry.path)} className="size-10" />;
+
+    const name = entry.name.match(/^([a-z0-9_-]+)\.(?:hab|nitro)$/i)?.[1];
+    if (!name || !gameFolder) return <FileIcon className="size-5 text-muted-foreground" />;
+    if (gameFolder.kind === 'clothing') {
+        return (
+            <AssetPreview
+                name={name}
+                fullSize={`https://www.habboassets.com/imaging/clothing/${name}.png`}
+                className="size-10"
+                renderOnOpen
+            />
+        );
+    }
+
+    const { icons } = gameFolder;
+    const icon = icons && fileUrl(icons.root, [icons.path, `${name}_icon.png`].filter(Boolean).join('/'));
+    return <FurniturePreview name={name} icon={icon} className="size-10" />;
+}
+
+function EntryRow({ root, entry, manage, gameFolder }: FileProps & { manage: boolean }) {
     const folder = entry.kind === 'folder';
 
     return (
         <TableRow>
             <TableCell>
-                <span className="flex size-10 items-center justify-center overflow-hidden rounded-md bg-muted/60">
+                <span className="flex size-10 items-center justify-center rounded-md bg-muted/60">
                     {folder ? (
                         <FolderIcon className="size-5 text-muted-foreground" />
-                    ) : entry.preview ? (
-                        <img
-                            src={fileUrl(root, entry.path)}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                            className="max-h-10 max-w-10 object-contain [image-rendering:pixelated]"
-                        />
                     ) : (
-                        <FileIcon className="size-5 text-muted-foreground" />
+                        <FilePreview root={root} entry={entry} gameFolder={gameFolder} />
                     )}
                 </span>
             </TableCell>
@@ -226,7 +247,7 @@ function EntryRow({ root, entry, manage }: { root: AssetRoot; entry: AssetEntry;
                             variant="ghost"
                             size="icon"
                             nativeButton={false}
-                            render={<a href={fileUrl(root, entry.path)} download={entry.name} />}
+                            render={<a href={fileUrl(root.key, entry.path)} download={entry.name} />}
                             aria-label={`Download ${entry.name}`}
                         >
                             <DownloadIcon />

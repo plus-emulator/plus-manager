@@ -40,7 +40,7 @@ pub async fn index(hotel: Inject<Hotel>, provider: Inject<HabboAssets>, Query(fi
         let (rows, error) = super::page_data(hotel.suggestions(&provider, page, &search).await);
         (None, rows, error)
     } else {
-        let (rows, error) = super::page_data(hotel.furniture(&search, (page - 1) * 40).await);
+        let (rows, error) = super::page_data(hotel.furniture(&provider, &search, (page - 1) * 40).await);
         (rows, None, error)
     };
     let token = provider.config().token.is_some();

@@ -1,7 +1,8 @@
 import { Link, router, useForm } from '@inertiajs/react';
-import { PencilIcon, SearchIcon, ShirtIcon, UploadIcon } from 'lucide-react';
+import { PencilIcon, SearchIcon, UploadIcon } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
+import { AssetPreview } from '@/components/asset-preview';
 import { FieldError } from '@/components/field-error';
 import { NativeSelect } from '@/components/native-select';
 import { PageHeader } from '@/components/page-header';
@@ -176,6 +177,14 @@ export default function Index({ remote, search, page, last_page, total, converte
                             <ul className="divide-y rounded-xl border bg-card shadow-xs">
                                 {sets.map((set) => (
                                     <li key={`${set.kind}-${set.id}`} className="flex min-w-0 items-center gap-3 p-4">
+                                        <AssetPreview
+                                            name={set.libraries.join(', ') || `${set.kind}-${set.id}`}
+                                            fullSize={
+                                                set.libraries.length === 1
+                                                    ? `https://www.habboassets.com/imaging/clothing/${encodeURIComponent(set.libraries[0])}.png?set=${set.id}`
+                                                    : `https://www.habboassets.com/imaging/clothing/set/${set.id}.png`
+                                            }
+                                        />
                                         <div className="min-w-0 flex-1">
                                             <h2 className="text-sm font-medium wrap-anywhere">
                                                 {set.libraries.join(', ') || 'Unmapped set'}
@@ -452,41 +461,36 @@ function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) 
                     const checked = selected.includes(id);
                     const enabled = manage && lib.wearable && !lib.installed;
                     return (
-                        <Label
+                        <div
                             key={id}
                             className="flex items-center gap-3 rounded-xl border bg-card p-3 font-normal shadow-xs has-checked:border-primary has-checked:bg-primary/5"
                         >
-                            <span className="grid size-16 shrink-0 place-items-center rounded-lg bg-muted">
-                                {lib.preview ? (
-                                    <img
-                                        loading="lazy"
-                                        src={lib.preview}
-                                        alt=""
-                                        className="max-h-16 max-w-16 object-contain"
-                                        referrerPolicy="no-referrer"
-                                    />
-                                ) : (
-                                    <ShirtIcon className="text-muted-foreground" />
-                                )}
-                            </span>
-                            <span className="grid min-w-0 flex-1 gap-1.5">
-                                <span className="font-medium wrap-anywhere">{lib.name}</span>
-                                <span className="text-xs text-muted-foreground">
-                                    {lib.installed
-                                        ? 'Installed'
-                                        : !lib.wearable
-                                          ? 'No wearable set'
-                                          : `Revision ${lib.revision}`}
+                            <AssetPreview
+                                name={lib.name}
+                                thumbnail={lib.preview}
+                                fullSize={`https://www.habboassets.com/imaging/clothing/${encodeURIComponent(lib.name)}.png?revision=${encodeURIComponent(lib.revision)}`}
+                                className="size-16"
+                            />
+                            <Label className="min-w-0 flex-1 gap-3 font-normal leading-normal">
+                                <span className="grid min-w-0 flex-1 gap-1.5">
+                                    <span className="font-medium wrap-anywhere">{lib.name}</span>
+                                    <span className="text-xs text-muted-foreground">
+                                        {lib.installed
+                                            ? 'Installed'
+                                            : !lib.wearable
+                                              ? 'No wearable set'
+                                              : `Revision ${lib.revision}`}
+                                    </span>
                                 </span>
-                            </span>
-                            {enabled && (
-                                <Checkbox
-                                    checked={checked}
-                                    disabled={!checked && selected.length >= 12}
-                                    onCheckedChange={(value) => select(id, value === true)}
-                                />
-                            )}
-                        </Label>
+                                {enabled && (
+                                    <Checkbox
+                                        checked={checked}
+                                        disabled={!checked && selected.length >= 12}
+                                        onCheckedChange={(value) => select(id, value === true)}
+                                    />
+                                )}
+                            </Label>
+                        </div>
                     );
                 })}
             </div>

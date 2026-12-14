@@ -1,5 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
 import { useState } from 'react';
+import { FurniturePreview } from '@/components/asset-preview';
 import { Choice, HotelEditor, Notice, PageLinks } from '@/components/hotel-editor';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -11,6 +12,7 @@ import { useCan } from '@/hooks/use-can';
 type Item = {
     id: number;
     item_name: string;
+    icon: string | null;
     name: string;
     description: string;
     kind: string;
@@ -20,7 +22,7 @@ type Item = {
     allow_trade: boolean;
     allow_gift: boolean;
 };
-type Suggestion = { name: string; label: string; installed: boolean };
+type Suggestion = { name: string; icon: string | null; label: string; installed: boolean };
 type Props = {
     items: Item[] | null;
     suggestions: { items: Suggestion[]; more: boolean } | null;
@@ -141,8 +143,9 @@ function Installed({ items, manage }: { items: Item[]; manage: boolean }) {
     return (
         <div className="divide-y rounded-xl border bg-card px-4 shadow-xs">
             {items.map((item) => (
-                <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm">
-                    <div className="grid min-w-0 gap-1">
+                <div key={item.id} className="flex min-w-0 items-center gap-3 py-4 text-sm">
+                    <FurniturePreview name={item.item_name} icon={item.icon} />
+                    <div className="grid min-w-0 flex-1 gap-1">
                         <span className="font-medium wrap-anywhere">
                             {item.name || item.item_name} <Badge variant="secondary">#{item.id}</Badge>
                         </span>
@@ -217,31 +220,36 @@ function Sync({ suggestions, manage }: { suggestions: Suggestion[]; manage: bool
             )}
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                 {suggestions.map((item) => (
-                    <label
+                    <div
                         key={item.name}
                         className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-4 text-sm shadow-xs has-[[data-checked]]:border-primary"
                     >
-                        {manage && (
-                            <Checkbox
-                                checked={selected.includes(item.name)}
-                                disabled={item.installed || (selected.length >= 25 && !selected.includes(item.name))}
-                                onCheckedChange={(on) =>
-                                    setSelected((current) =>
-                                        on ? [...current, item.name] : current.filter((id) => id !== item.name),
-                                    )
-                                }
-                            />
-                        )}
-                        <div className="grid min-w-0 gap-1 wrap-anywhere">
-                            <span className="font-medium">{item.label}</span>
-                            <span className="text-xs text-muted-foreground">{item.name}</span>
-                        </div>
-                        {item.installed && (
-                            <Badge variant="secondary" className="ml-auto">
-                                Installed
-                            </Badge>
-                        )}
-                    </label>
+                        <FurniturePreview name={item.name} icon={item.icon} />
+                        <label className="flex min-w-0 flex-1 items-center gap-3">
+                            {manage && (
+                                <Checkbox
+                                    checked={selected.includes(item.name)}
+                                    disabled={
+                                        item.installed || (selected.length >= 25 && !selected.includes(item.name))
+                                    }
+                                    onCheckedChange={(on) =>
+                                        setSelected((current) =>
+                                            on ? [...current, item.name] : current.filter((id) => id !== item.name),
+                                        )
+                                    }
+                                />
+                            )}
+                            <span className="grid min-w-0 gap-1 wrap-anywhere">
+                                <span className="font-medium">{item.label}</span>
+                                <span className="text-xs text-muted-foreground">{item.name}</span>
+                            </span>
+                            {item.installed && (
+                                <Badge variant="secondary" className="ml-auto">
+                                    Installed
+                                </Badge>
+                            )}
+                        </label>
+                    </div>
                 ))}
             </div>
         </div>

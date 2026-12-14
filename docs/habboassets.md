@@ -42,6 +42,20 @@ Back up the hotel database and asset folders together before importing. Only use
 
 5. Restart Manager. Under **Roles**, grant `furniture.view` to browse and `furniture.manage` to import or edit. Give catalogue editors both `catalogue.view` and `catalogue.manage`.
 
+## Preview an asset
+
+Select an icon in **Furniture**, **Clothing** or **Assets**. Choose **1×** for the original size, **2×** or **4×** for a closer look, or **Fit** for a large image. Opening a preview leaves your import selection unchanged.
+
+Manager uses local furniture icons when available. Your browser can request missing icons, clothing previews and full renders from HabboAssets using the item class, library name or set ID. These requests use no API token. The artwork comes from HabboAssets and can differ from a custom bundle. If the full render is missing, Manager keeps the available thumbnail.
+
+In **Assets**, images open directly from the hotel. To preview `.hab` and `.nitro` bundles there, include the folders you want staff to browse in `ASSET_ROOTS`. For example, with the hotel path above, use the following setting.
+
+```dotenv
+ASSET_ROOTS="Furniture=/var/www/hotel/hotel-files/assets/furniture,Icons=/var/www/hotel/hotel-files/c_images/hof_furni/icons,Clothing=/var/www/hotel/hotel-files/assets/figure"
+```
+
+Only include folders that staff with `assets.view` should be able to download from. Staff with `assets.manage` can also change files in these folders.
+
 ## Get an API key
 
 1. [Sign in to HabboAssets](https://www.habboassets.com/login) or choose **Create an account**.

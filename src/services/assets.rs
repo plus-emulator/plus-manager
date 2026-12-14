@@ -25,6 +25,19 @@ pub struct AssetRoot {
     pub path: PathBuf,
 }
 
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum GameFolder {
+    Furniture { icons: Option<IconFolder> },
+    Clothing,
+}
+
+#[derive(Serialize)]
+pub struct IconFolder {
+    root: String,
+    path: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Entry {
     pub name: String,
@@ -85,6 +98,26 @@ impl Assets {
 
     pub fn root(&self, key: &str) -> Option<&AssetRoot> {
         self.roots.iter().find(|root| root.key == key)
+    }
+
+    pub fn game_folder(&self, root: &AssetRoot, path: &str, hotel_files: Option<&str>) -> Option<GameFolder> {
+        let hotel = Path::new(hotel_files?);
+        let folder = root.path.join(path);
+        if folder == hotel.join("assets/figure") {
+            return Some(GameFolder::Clothing);
+        }
+        if folder != hotel.join("assets/furniture") {
+            return None;
+        }
+        let directory = hotel.join("c_images/hof_furni/icons");
+        let icons = self.roots.iter().find_map(|root| {
+            let path = directory.strip_prefix(&root.path).ok()?;
+            Some(IconFolder {
+                root: root.key.clone(),
+                path: clean(path.to_str()?)?,
+            })
+        });
+        Some(GameFolder::Furniture { icons })
     }
 
     pub fn max_upload_mb(&self) -> u64 {

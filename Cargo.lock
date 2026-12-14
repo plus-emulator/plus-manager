@@ -2709,12 +2709,14 @@ dependencies = [
 name = "plus-manager"
 version = "0.6.0"
 dependencies = [
+ "base64 0.22.1",
  "flate2",
  "hex",
  "laravel-rust",
  "mimalloc",
  "reqwest",
  "roxmltree",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
