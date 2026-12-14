@@ -40,6 +40,41 @@ async fn backup_routes_require_login_and_permission(app: Application) -> laravel
 }
 
 #[laravel::test(app = with_r2)]
+async fn opens_the_page_before_contacting_r2(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&[Permission::MaintenanceView]).await?;
+    let processes = process::fake().with(LIST, "[]");
+    let page = app
+        .get("/backups")
+        .acting_as(&viewer)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    processes.assert_nothing_ran();
+    page.component("Backups/Index")
+        .equals("bucket", "hotel")
+        .missing("backups")
+        .deferred("default", &["backups"]);
+    page.load_deferred_props().await.equals("backups", json!([]));
+    processes.assert_ran(LIST);
+    Ok(())
+}
+
+#[laravel::test]
+async fn unconfigured_storage_needs_no_deferred_request(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&[Permission::MaintenanceView]).await?;
+    let processes = process::fake();
+    app.get("/backups")
+        .acting_as(&viewer)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("configured", false)
+        .equals("backups", json!(null));
+    processes.assert_nothing_ran();
+    Ok(())
+}
+
+#[laravel::test(app = with_r2)]
 async fn lists_installer_archives_by_upload_time_without_exposing_metadata(app: Application) -> laravel::Result<()> {
     let viewer = admin_with(&[Permission::MaintenanceView]).await?;
     app.travel_to("2026-12-14T12:00:00Z".parse::<Timestamp>()?);
@@ -58,6 +93,8 @@ async fn lists_installer_archives_by_upload_time_without_exposing_metadata(app: 
         .assert_inertia()
         .component("Backups/Index")
         .equals("configured", json!(true))
+        .load_deferred_props()
+        .await
         .equals(
             "backups",
             json!([
@@ -142,6 +179,8 @@ async fn remote_failures_do_not_expose_secrets_or_claim_deletion(app: Applicatio
         .assert_ok()
         .assert_inertia()
         .equals("configured", json!(true))
+        .load_deferred_props()
+        .await
         .equals("backups", json!(null));
     app.delete(format!("/backups/{WINDOWS}"))
         .acting_as(&owner)
@@ -199,6 +238,8 @@ async fn shows_only_complete_legacy_backups_and_keeps_them_read_only(app: Applic
         .await
         .assert_ok()
         .assert_inertia()
+        .load_deferred_props()
+        .await
         .equals(
             "backups",
             json!([{"id":id,"bytes":36,"uploaded":1796644800,"protected":false,"legacy":true}]),
