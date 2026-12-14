@@ -151,6 +151,13 @@ impl Backups {
 
     pub async fn list(&self) -> Result<Vec<Backup>, BackupError> {
         let bucket = self.bucket.as_deref().ok_or(BackupError::Unavailable)?;
+        let (mut backups, nightly) = tokio::try_join!(self.archives(bucket), self.legacy_archives(bucket))?;
+        backups.extend(nightly);
+        backups.sort_by_key(|backup| Reverse(backup.uploaded));
+        Ok(backups)
+    }
+
+    async fn archives(&self, bucket: &str) -> Result<Vec<Backup>, BackupError> {
         let json = self
             .run(&[
                 "lsjson",
@@ -160,22 +167,24 @@ impl Backups {
             ])
             .await?;
         let objects: Vec<Object> = serde_json::from_str(&json).map_err(|_| BackupError::Unavailable)?;
-        let mut backups: Vec<_> = objects.iter().filter_map(Object::backup).collect();
-        if self.nightly {
-            let json = self
-                .run(&[
-                    "lsjson",
-                    "--use-server-modtime",
-                    "--files-only",
-                    "--recursive",
-                    &format!("r2:{bucket}/nightly"),
-                ])
-                .await?;
-            let files: Vec<Object> = serde_json::from_str(&json).map_err(|_| BackupError::Unavailable)?;
-            backups.extend(nightly_backups(&files));
+        Ok(objects.iter().filter_map(Object::backup).collect())
+    }
+
+    async fn legacy_archives(&self, bucket: &str) -> Result<Vec<Backup>, BackupError> {
+        if !self.nightly {
+            return Ok(Vec::new());
         }
-        backups.sort_by_key(|backup| Reverse(backup.uploaded));
-        Ok(backups)
+        let json = self
+            .run(&[
+                "lsjson",
+                "--use-server-modtime",
+                "--files-only",
+                "--recursive",
+                &format!("r2:{bucket}/nightly"),
+            ])
+            .await?;
+        let files: Vec<Object> = serde_json::from_str(&json).map_err(|_| BackupError::Unavailable)?;
+        Ok(nightly_backups(&files))
     }
 
     pub async fn delete(&self, id: &str) -> Result<(), BackupError> {

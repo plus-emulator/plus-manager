@@ -14,11 +14,36 @@ import {
     DialogTitle,
     DialogTrigger,
 } from '@/components/ui/dialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useCan } from '@/hooks/use-can';
 import { formatBytes, formatUnixTime } from '@/lib/format';
 
 type Backup = { id: string; bytes: number; uploaded: number; protected: boolean; legacy?: boolean };
-type Props = { configured: boolean; bucket: string | null; nightly: boolean; backups: Backup[] | null };
+type Props = { configured: boolean; bucket: string | null; nightly: boolean; backups?: Backup[] | null };
+
+function LoadingBackups() {
+    return (
+        <div role="status" className="divide-y rounded-xl border bg-card shadow-xs">
+            <span className="sr-only">Loading R2 backups</span>
+            {[0, 1, 2, 3].map((row) => (
+                <div
+                    key={row}
+                    aria-hidden="true"
+                    className="flex flex-wrap items-center justify-between gap-3 p-4 [&_*]:motion-reduce:animate-none"
+                >
+                    <div className="grid w-64 max-w-full gap-2">
+                        <Skeleton className="h-4 w-4/5" />
+                        <Skeleton className="h-4" />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <Skeleton className="h-8 w-28" />
+                        <Skeleton className="h-4 w-52" />
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+}
 
 function Recovery({ backup, bucket, nightly }: { backup: Backup; bucket: string; nightly: boolean }) {
     const { id } = backup;
@@ -64,6 +89,14 @@ export default function Index({ configured, backups, bucket, nightly }: Props) {
     const can = useCan();
     const [busy, setBusy] = useState(false);
 
+    const loading = configured && backups === undefined;
+    const [refreshing, setRefreshing] = useState(false);
+
+    function refresh() {
+        setRefreshing(true);
+        router.reload({ only: ['backups'], onFinish: () => setRefreshing(false) });
+    }
+
     function remove(id: string) {
         setBusy(true);
         router.delete(`/backups/${id}`, { preserveScroll: true, onFinish: () => setBusy(false) });
@@ -76,13 +109,16 @@ export default function Index({ configured, backups, bucket, nightly }: Props) {
                 description="Manager protects each backup for seven days after upload. Deleting a backup here leaves the local copy on the server."
                 actions={
                     configured && (
-                        <Button variant="outline" disabled={busy} onClick={() => router.reload()}>
-                            <RefreshCwIcon /> Refresh
+                        <Button variant="outline" disabled={busy || refreshing || loading} onClick={refresh}>
+                            <RefreshCwIcon className={refreshing || loading ? 'motion-safe:animate-spin' : undefined} />
+                            {loading ? 'Loading' : refreshing ? 'Refreshing' : 'Refresh'}
                         </Button>
                     )
                 }
             />
-            {backups?.length ? (
+            {loading ? (
+                <LoadingBackups />
+            ) : backups?.length ? (
                 <ul className="divide-y rounded-xl border bg-card shadow-xs">
                     {backups.map((backup) => (
                         <li key={backup.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
@@ -112,7 +148,7 @@ export default function Index({ configured, backups, bucket, nightly }: Props) {
                                     can('backups.delete') && (
                                         <ConfirmDialog
                                             trigger={
-                                                <Button variant="outline" disabled={busy}>
+                                                <Button variant="outline" disabled={busy || refreshing}>
                                                     Delete
                                                 </Button>
                                             }
