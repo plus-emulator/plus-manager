@@ -414,3 +414,65 @@ async fn clothing_publishes_client_readable_bundles_and_a_private_pending_list(
     assert_eq!(mode("gamedata/ClothingPending.json"), 0o600);
     Ok(())
 }
+
+#[laravel::test]
+async fn clothing_recovers_only_valid_sprite_parts_for_a_custom_set(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let dir = wardrobe(&app);
+    let asset = br#"{"assets":{"h_std_ha_51_0_0":{},"h_wlk_ha_51_1_2":{},"other_std_ha_90_0_0":{},"h_std_ha_0_0_0":{},"h_std_??_92_0_0":{},"h_std_ha_53_any_1":{}}}"#;
+    let index = json!({"format":"hab","version":1,"entries":[{"name":"hat_night.json","offset":0,"storedLength":asset.len(),"originalLength":asset.len(),"compression":"none"}]}).to_string();
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(index.as_bytes())?;
+    let compressed = encoder.finish()?;
+    let mut bytes = b"HAB\0\x01\0\x01\0".to_vec();
+    for size in [compressed.len(), index.len(), asset.len()] {
+        bytes.extend_from_slice(&(size as u32).to_le_bytes());
+    }
+    bytes.extend(compressed);
+    bytes.extend(asset);
+    let info = json!({"library":"hat_night","latest":"76229","figuremap":null,"figuredata":[]});
+    app.post("/clothing")
+        .acting_as(&owner)
+        .from("/clothing")
+        .attach("metadata", Attachment::from_data(info.to_string(), "hat_night.json"))
+        .attach("bundle", Attachment::from_data(bytes, "hat_night.hab"))
+        .form([("keep_pending", "1")])
+        .await
+        .assert_session_present("status");
+    let stored = read(dir.path(), "ClothingPending.json");
+    assert_eq!(stored[0]["parts"], json!([{"id":51,"type":"ha"}]));
+    let wrong: Value = serde_json::from_str(&metadata().to_string().replace("51", "52"))?;
+    activate(&app, &owner, wrong).await.assert_invalid(&["metadata"]);
+    activate(&app, &owner, metadata())
+        .await
+        .assert_session_present("status");
+    assert_eq!(read(dir.path(), "FigureMap.json")["libraries"][1]["id"], "hat_night");
+    Ok(())
+}
+
+#[laravel::test]
+async fn clothing_placeholder_revision_can_be_saved_but_never_published(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let dir = wardrobe(&app);
+    for rev in ["../other", "%2f", "%%BAD%%"] {
+        stage_clothing(
+            &app,
+            &owner,
+            json!({"library":"hat_night","latest":rev,"figuremap":null,"figuredata":[]}),
+        )
+        .await
+        .assert_invalid(&["bundle"]);
+    }
+    stage_clothing(
+        &app,
+        &owner,
+        json!({"library":"hat_night","latest":"%%REVISION%%","figuremap":null,"figuredata":[]}),
+    )
+    .await
+    .assert_session_present("status");
+    assert_eq!(read(dir.path(), "ClothingPending.json")[0]["revision"], "%%REVISION%%");
+    let wrong: Value = serde_json::from_str(&metadata().to_string().replace("76229", "%%REVISION%%"))?;
+    activate(&app, &owner, wrong).await.assert_invalid(&["metadata"]);
+    assert_eq!(fs::read_to_string(dir.path().join("gamedata/FigureMap.json"))?, MAP);
+    Ok(())
+}
