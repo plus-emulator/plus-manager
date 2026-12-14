@@ -694,3 +694,48 @@ async fn published_assets_are_not_group_or_world_writable(app: Application) -> l
     assert_eq!(support::mode(&roots.badges().join("NEW.gif")) & 0o022, 0);
     Ok(())
 }
+
+#[laravel::test]
+async fn catalogue_icons_only_serve_supported_artwork(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&[Permission::CatalogueView]).await?;
+    let other = admin_with(&[]).await?;
+    let roots = assets(&app);
+    let icons = roots.furniture().join("icons");
+    fs::create_dir(&icons)?;
+    fs::write(icons.join("chair_icon.png"), GIF)?;
+    fs::write(roots.badges().join("icon_5.png"), GIF)?;
+    std::os::unix::fs::symlink(roots.badges().join("notes.txt"), icons.join("secret_icon.png"))?;
+    app.swap(Assets::new(AssetsConfig {
+        roots: format!(
+            "Catalogue images={},Furniture={}",
+            text(&roots.badges()),
+            text(&roots.furniture())
+        ),
+        max_upload_mb: 64,
+    }));
+    for (query, kind) in [
+        ("kind=furni&name=chair", "image/png"),
+        ("kind=page&name=5", "image/png"),
+        ("kind=header&name=ADM", "image/gif"),
+    ] {
+        let path = format!("/catalogue/icons?{query}");
+        app.get(&path).acting_as(&other).await.assert_forbidden();
+        app.get(&path)
+            .acting_as(&viewer)
+            .await
+            .assert_ok()
+            .assert_header("content-type", kind);
+    }
+    for query in [
+        "kind=furni&name=secret",
+        "kind=page&name=vip",
+        "kind=header&name=..%2Fnotes",
+        "kind=other&name=chair",
+    ] {
+        app.get(format!("/catalogue/icons?{query}"))
+            .acting_as(&viewer)
+            .await
+            .assert_not_found();
+    }
+    Ok(())
+}
