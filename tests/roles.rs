@@ -66,7 +66,7 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "database.browse", "group": "Database", "label": "Browse approved rows", "grantable": false },
                 { "key": "database.query", "group": "Database", "label": "Run limited SELECT queries", "grantable": false },
                 { "key": "database.create", "group": "Database", "label": "Create approved rows with password confirmation", "grantable": false },
-                { "key": "database.edit", "group": "Database", "label": "Change approved display fields with password confirmation", "grantable": false },
+                { "key": "database.edit", "group": "Database", "label": "Edit hotel data, including prices and balances, with password confirmation", "grantable": false },
                 { "key": "database.delete", "group": "Database", "label": "Delete one approved row with password confirmation", "grantable": false },
                 { "key": "database.manage", "group": "Database", "label": "Check supported tables", "grantable": false },
                 { "key": "database.analyze", "group": "Database", "label": "Refresh table statistics", "grantable": false },

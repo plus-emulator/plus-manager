@@ -77,3 +77,60 @@ async fn mandatory_two_factor_blocks_existing_and_new_sessions_until_verificatio
         .assert_redirect_to("/login");
     Ok(())
 }
+
+#[laravel::test]
+async fn setup_codes_and_recovery_codes_cannot_be_replayed(app: Application) -> laravel::Result<()> {
+    use totp_rs::{Builder, Secret};
+    let owner = User::factory().super_admin().create().await?;
+    let login = app
+        .post("/login")
+        .form([("username", owner.username.as_str()), ("password", "password")])
+        .await;
+    let policy = app
+        .put("/account/two-factor")
+        .with_cookies_from(&login)
+        .form([("required", "1"), ("current_password", "password")])
+        .await;
+    policy.assert_redirect_to("/two-factor");
+    let setup = app.get("/two-factor").with_cookies_from(&policy).await;
+    let page = setup.assert_inertia();
+    let key = page.prop("setup.secret").unwrap().as_str().unwrap();
+    let generator = Builder::new().with_secret(Secret::try_from_base32(key)?).build()?;
+    let code = generator.generate_current().to_string();
+    let enrolled = app
+        .post("/two-factor")
+        .with_cookies_from(&setup)
+        .form([("current_password", "password"), ("code", code.as_str())])
+        .await;
+    enrolled.assert_redirect_to("/two-factor/recovery-codes");
+    let recovery = app.get("/two-factor/recovery-codes").with_cookies_from(&enrolled).await;
+    let codes = recovery.assert_inertia();
+    let backup = codes.prop("codes.0").unwrap().as_str().unwrap();
+    app.get("/account")
+        .with_cookies_from(&recovery)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("twoFactorRequired", true);
+    app.get("/two-factor/recovery-codes")
+        .with_cookies_from(&recovery)
+        .await
+        .assert_redirect();
+    app.get("/account")
+        .acting_as(&owner)
+        .await
+        .assert_redirect_to("/two-factor");
+    app.post("/two-factor")
+        .acting_as(&owner)
+        .form([("code", code.as_str())])
+        .await
+        .assert_invalid(&["code"]);
+    let recovered = app.post("/two-factor").acting_as(&owner).form([("code", backup)]).await;
+    recovered.assert_redirect_to("/");
+    app.post("/two-factor")
+        .acting_as(&owner)
+        .form([("code", backup)])
+        .await
+        .assert_invalid(&["code"]);
+    Ok(())
+}
