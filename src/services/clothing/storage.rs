@@ -3,6 +3,8 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use super::pending::Pending;
+use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use super::{Clothing, Import};
@@ -16,7 +18,8 @@ pub(super) struct Files {
     pub data: String,
     pub map: String,
     pub xml: String,
-    paths: [PathBuf; 3],
+    paths: [PathBuf; 4],
+    pub pending: Option<String>,
     figures: PathBuf,
     backups: PathBuf,
 }
@@ -53,21 +56,60 @@ impl Files {
             gamedata.join("FigureData.json"),
             gamedata.join("FigureMap.json"),
             xml.to_owned(),
+            gamedata.join("ClothingPending.json"),
         ];
         Ok(Self {
             _lock: lock,
             data: read(&paths[0])?,
             map: read(&paths[1])?,
             xml: read(&paths[2])?,
+            pending: match paths[3].symlink_metadata() {
+                Ok(_) => Some(read(&paths[3])?),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(_) => return Err(UNAVAILABLE.into()),
+            },
             paths,
             figures,
             backups: config.backups.clone(),
         })
     }
 
-    pub fn publish(&self, data: &str, map: Option<&str>, xml: &str, imports: Vec<Import>) -> Result<(), String> {
+    pub fn waiting(&self) -> Result<Vec<Pending>, String> {
+        serde_json::from_str(self.pending.as_deref().unwrap_or("[]"))
+            .map_err(|_| "Check ClothingPending.json before importing clothing.".into())
+    }
+
+    pub fn bundle_digest(&self, name: &str) -> Result<String, String> {
+        let path = self.figures.join(format!("{name}.hab"));
+        if !disk::is_real_file(&path) {
+            return Err("The pending clothing file is missing or is not a regular file.".into());
+        }
+        let mut digest = Sha256::new();
+        let mut source = File::open(path).map_err(io_problem)?.take(MAX_FILE + 1);
+        let mut bytes = [0u8; 16384];
+        loop {
+            let count = source.read(&mut bytes).map_err(io_problem)?;
+            if count == 0 {
+                break;
+            }
+            digest.update(&bytes[..count]);
+        }
+        Ok(hex::encode(digest.finalize()))
+    }
+
+    pub fn publish(
+        &self,
+        data: Option<&str>,
+        map: Option<&str>,
+        xml: Option<&str>,
+        waiting: Option<&str>,
+        imports: Vec<Import>,
+    ) -> Result<(), String> {
         let mut pending = Vec::new();
         for import in imports {
+            let Some(bundle) = import.bundle else {
+                continue;
+            };
             let path = self.figures.join(format!("{}.hab", import.library.name));
             if path.symlink_metadata().is_ok() {
                 return Err(format!(
@@ -75,12 +117,18 @@ impl Files {
                     import.library.name
                 ));
             }
-            pending.push(Change::bundle(path, &import.bundle).map_err(io_problem)?);
+            pending.push(Change::bundle(path, &bundle).map_err(io_problem)?);
         }
         let changes = [
             (1, "FigureMap.json", self.map.as_str(), map),
-            (2, "figuredata.xml", self.xml.as_str(), Some(xml)),
-            (0, "FigureData.json", self.data.as_str(), Some(data)),
+            (2, "figuredata.xml", self.xml.as_str(), xml),
+            (0, "FigureData.json", self.data.as_str(), data),
+            (
+                3,
+                "ClothingPending.json",
+                self.pending.as_deref().unwrap_or("[]"),
+                waiting,
+            ),
         ];
         for (index, name, original, updated) in changes {
             let Some(updated) = updated else { continue };
@@ -88,6 +136,10 @@ impl Files {
                 return Err(format!("{name} would exceed 16 MB."));
             }
             let target = &self.paths[index];
+            if index == 3 && self.pending.is_none() {
+                pending.push(Change::bundle(target.clone(), updated.as_bytes()).map_err(io_problem)?);
+                continue;
+            }
             if read(target)? != original {
                 return Err("The hotel files changed. Reload the page and try again.".into());
             }

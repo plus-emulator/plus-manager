@@ -80,6 +80,9 @@ fn panel_routes(route: &mut Router) {
                 route
                     .post("/clothing", clothing::store)
                     .middleware(LimitUploads::megabytes(17));
+                route
+                    .post("/clothing/activation", clothing::activate)
+                    .middleware(LimitUploads::megabytes(1));
                 route.post("/clothing/sync", clothing_sync::store);
                 route.put("/clothing/{kind}/{id}", clothing::update);
             });

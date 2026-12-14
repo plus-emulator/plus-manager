@@ -1,4 +1,5 @@
 mod metadata;
+mod pending;
 mod storage;
 mod wardrobe;
 
@@ -12,12 +13,13 @@ use serde::Serialize;
 use crate::config::{hotel::ContentConfig, server::PackagesConfig};
 use crate::services::habbo_assets::{HabboAssets, validate_hab};
 use metadata::{Library, valid_name, valid_revision};
+use pending::Pending;
 use storage::Files;
 use wardrobe::{InstalledSet, Wardrobe};
 
 const PER_PAGE: usize = 24;
 const PROVIDER: &str = "https://cdn.habboassets.com/derived/clothing";
-const INVALID_SELECTION: &str = "Choose up to 12 wearable libraries from the current results.";
+const INVALID_SELECTION: &str = "Choose up to 12 clothing libraries from the current results.";
 
 #[derive(Clone)]
 pub struct Clothing {
@@ -44,6 +46,8 @@ pub struct Rules {
 #[derive(Default)]
 pub struct Listing {
     pub sets: Vec<InstalledSet>,
+    pub pending: Vec<Pending>,
+    pub set_types: Vec<serde_json::Value>,
     pub libraries: Vec<Preview>,
     pub total: usize,
     pub last_page: usize,
@@ -56,11 +60,13 @@ pub struct Preview {
     preview: Option<String>,
     installed: bool,
     wearable: bool,
+    downloadable: bool,
+    pending: bool,
 }
 
 pub struct Import {
     library: Library,
-    bundle: Vec<u8>,
+    bundle: Option<Vec<u8>>,
 }
 
 impl Clothing {
@@ -76,13 +82,22 @@ impl Clothing {
         page: usize,
     ) -> Result<Listing, String> {
         if remote {
-            let installed = self.with_files(false, |wardrobe| Ok(wardrobe.names())).await?;
-            return previews(provider, installed, &search, page).await;
+            let (installed, pending) = self
+                .with_files(false, |wardrobe| Ok((wardrobe.names(), wardrobe.waiting()?)))
+                .await?;
+            return previews(provider, installed, pending, &search, page).await;
         }
         self.with_files(false, move |wardrobe| {
             let sets = wardrobe.installed(&search)?;
+            let pending = wardrobe
+                .waiting()?
+                .into_iter()
+                .filter(|item| item.name.to_ascii_lowercase().contains(&search.to_ascii_lowercase()))
+                .collect();
             let total = sets.len();
             Ok(Listing {
+                pending,
+                set_types: wardrobe.set_types()?,
                 sets: sets
                     .into_iter()
                     .skip(page.saturating_sub(1).saturating_mul(PER_PAGE))
@@ -126,6 +141,7 @@ impl Clothing {
 async fn previews(
     provider: &HabboAssets,
     installed: HashSet<String>,
+    pending: Vec<Pending>,
     search: &str,
     page: usize,
 ) -> Result<Listing, String> {
@@ -158,7 +174,9 @@ async fn previews(
                 revision: revision.into(),
                 preview,
                 installed: installed.contains(&name.to_ascii_lowercase()),
-                wearable: row["wearable"] == true && row["nitro"] == format!("{prefix}{name}.nitro"),
+                wearable: row["wearable"] == true,
+                downloadable: row["nitro"] == format!("{prefix}{name}.nitro"),
+                pending: pending.iter().any(|item| item.name.eq_ignore_ascii_case(name)),
             })
         })
         .collect();
@@ -172,17 +190,34 @@ async fn previews(
 }
 
 impl Import {
-    pub async fn upload(
-        provider: &HabboAssets,
-        metadata: &UploadedFile,
-        bundle: &UploadedFile,
-    ) -> Result<Self, String> {
+    pub fn pending(&self) -> bool {
+        self.library.sets.is_empty()
+    }
+
+    async fn read_metadata(metadata: &UploadedFile, keep_pending: bool) -> Result<Library, String> {
         let bytes = metadata
             .bytes()
             .await
             .map_err(|_| "Could not read the clothing metadata.")?;
         let info = serde_json::from_slice(&bytes).map_err(|_| "Choose a clothing metadata JSON file.")?;
-        let library = Library::parse(&info)?;
+        Library::parse(&info, keep_pending)
+    }
+
+    pub async fn activate(name: &str, metadata: &UploadedFile) -> Result<Self, String> {
+        let library = Self::read_metadata(metadata, false).await?;
+        if library.name != name {
+            return Err("Choose metadata for the selected pending library.".into());
+        }
+        Ok(Self { library, bundle: None })
+    }
+
+    pub async fn upload(
+        provider: &HabboAssets,
+        metadata: &UploadedFile,
+        bundle: &UploadedFile,
+        keep_pending: bool,
+    ) -> Result<Self, String> {
+        let library = Self::read_metadata(metadata, keep_pending).await?;
         let bundle_path = bundle.client_name();
         let nitro = bundle_path == format!("{}.nitro", library.name);
         if !nitro && bundle_path != format!("{}.hab", library.name) {
@@ -198,7 +233,10 @@ impl Import {
                 .await
                 .map_err(|_| "Could not check the bundle.")??
         };
-        Ok(Self { library, bundle })
+        Ok(Self {
+            library,
+            bundle: Some(bundle),
+        })
     }
 
     pub async fn sync(provider: &HabboAssets, selection: &[String]) -> Result<Vec<Self>, String> {
@@ -219,7 +257,7 @@ impl Import {
             let mut total = 0;
             for (name, revision) in selected {
                 let info = provider.get(&format!("imaging/info/clothing/{name}"), &[]).await?;
-                let library = Library::parse(&info).map_err(|error| format!("{name}: {error}"))?;
+                let library = Library::parse(&info, true).map_err(|error| format!("{name}: {error}"))?;
                 if library.name != name || library.revision != revision {
                     return Err(format!("{name} changed. Refresh the list before importing."));
                 }
@@ -231,7 +269,10 @@ impl Import {
                 if total > 32 * 1024 * 1024 {
                     return Err("Choose a smaller batch. Clothing bundles may total up to 32 MB.".into());
                 }
-                imports.push(Self { library, bundle });
+                imports.push(Self {
+                    library,
+                    bundle: Some(bundle),
+                });
             }
             Ok(imports)
         })
