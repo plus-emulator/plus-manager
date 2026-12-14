@@ -202,3 +202,18 @@ async fn an_unconfirmed_job_is_audited_without_claiming_success(app: Application
     .await;
     Ok(())
 }
+
+#[laravel::test]
+async fn backup_only_hosts_report_their_supported_actions(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::MaintenanceView]).await?;
+    app.swap(Maintenance::new(true));
+    let status = json!({"actions":["backup"],"retention":7,"backups":[],"last":null});
+    let _processes = process::fake().with(&format!("{COMMAND} status"), status.to_string());
+    app.get("/maintenance")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("maintenance", status);
+    Ok(())
+}
