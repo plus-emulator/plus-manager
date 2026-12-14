@@ -302,7 +302,7 @@ export default function Index({ catalogue, problem, page, q }: Props) {
                                             maxLength={100}
                                             defaultValue={q}
                                             aria-label="Find offers"
-                                            placeholder="Offer ID or furniture name"
+                                            placeholder="Offer, furniture or badge code"
                                         />
                                         <Button type="submit" variant="outline" disabled={busy} className="max-sm:h-11">
                                             <Search />

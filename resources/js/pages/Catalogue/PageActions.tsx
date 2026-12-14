@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { PageAccess, PageDesign } from './PageDesign';
-import { FurniIcon } from './Icons';
+import { ProductIcon } from './Icons';
 import type { Page, Offer } from './types';
 
 export type Action =
@@ -290,11 +290,21 @@ export function PageActions({
                                         <ul className="divide-y rounded-lg border">
                                             {action.offers.map((offer) => (
                                                 <li key={offer.id} className="flex items-center gap-3 px-3 py-2">
-                                                    <FurniIcon
-                                                        name={offer.products[0]?.item_name ?? null}
-                                                        className="size-8"
-                                                    />
-                                                    <span className="min-w-0 flex-1 wrap-anywhere">{offer.name}</span>
+                                                    <ProductIcon product={offer.products[0]} className="size-8" />
+                                                    <span className="min-w-0 flex-1 wrap-anywhere">
+                                                        {offer.name}
+                                                        {offer.products.map(
+                                                            (product) =>
+                                                                product.badge_code && (
+                                                                    <span
+                                                                        className="block text-xs text-muted-foreground"
+                                                                        key={product.badge_code}
+                                                                    >
+                                                                        Badge {product.badge_code}
+                                                                    </span>
+                                                                ),
+                                                        )}
+                                                    </span>
                                                     <span className="text-xs text-muted-foreground">#{offer.id}</span>
                                                 </li>
                                             ))}

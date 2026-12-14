@@ -16,7 +16,7 @@ import {
 import { useRef, useState, type DragEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { CatalogueMenu } from './CatalogueMenu';
-import { FurniIcon } from './Icons';
+import { ProductIcon } from './Icons';
 import { usePageDrag } from './PageTree';
 import { currency, MoveOffers, OfferEditors } from './OfferDialogs';
 import type { Offer, Page, Product } from './types';
@@ -38,11 +38,22 @@ type Props = {
 };
 
 function productName(product: Product) {
+    if (product.kind === 'badge') return product.badge_code ? 'Badge ' + product.badge_code : 'Badge';
     return product.public_name || product.item_name || [product.kind, product.extra_param].join(' ').trim();
 }
 
 function title(offer: Offer) {
+    if (offer.products.length === 1 && offer.products[0].kind === 'badge') return productName(offer.products[0]);
     return (offer.products.length === 1 && offer.products[0].public_name) || offer.name || 'Offer #' + offer.id;
+}
+
+function previewProducts(products: Product[], limit: number) {
+    const preview = products.slice(0, limit);
+    if (!preview.some((product) => product.kind === 'badge')) {
+        const badge = products.find((product) => product.kind === 'badge');
+        if (badge) preview[limit - 1] = badge;
+    }
+    return preview;
 }
 
 function Price({ offer }: { offer: Offer }) {
@@ -89,10 +100,10 @@ function Preview({ offers }: { offers: Offer[] }) {
     return (
         <div className="grid min-w-0 justify-items-center gap-1 text-center text-xs">
             <div className="flex h-24 w-full items-center justify-center rounded-lg border bg-linear-to-b from-primary/5 to-primary/15">
-                {products.slice(0, 3).map((product, index) => (
-                    <FurniIcon
+                {previewProducts(products, 3).map((product, index) => (
+                    <ProductIcon
                         key={index}
-                        name={product.item_name}
+                        product={product}
                         className={products.length === 1 ? 'size-20' : 'size-12'}
                     />
                 ))}
@@ -121,7 +132,7 @@ function Preview({ offers }: { offers: Offer[] }) {
                 <ul className="mt-2 grid max-h-40 w-full gap-1 overflow-y-auto overscroll-contain border-t pt-2 text-left">
                     {products.map((product, index) => (
                         <li key={index} className="flex min-w-0 items-center gap-2">
-                            <FurniIcon name={product.item_name} className="size-6 shrink-0" />
+                            <ProductIcon product={product} className="size-6 shrink-0" />
                             <div className="min-w-0 flex-1">
                                 <p className="wrap-anywhere">{productName(product)}</p>
                                 {product.furniture_id !== null && (
@@ -325,6 +336,8 @@ export function OfferGrid({
                             const item = offer.products[0];
                             const bundle = offer.products.length > 1;
                             const label = title(offer);
+                            const badgeCode =
+                                bundle && offer.products.find((product) => product.badge_code)?.badge_code;
                             const group = active ? ids : [offer.id];
                             return (
                                 <CatalogueMenu
@@ -370,7 +383,7 @@ export function OfferGrid({
                                     <button
                                         type="button"
                                         data-offer-id={offer.id}
-                                        title={label + ' #' + offer.id}
+                                        title={label + ' #' + offer.id + (badgeCode ? ' · Badge ' + badgeCode : '')}
                                         aria-pressed={active}
                                         disabled={busy}
                                         draggable={editable}
@@ -481,20 +494,21 @@ export function OfferGrid({
                                             )}
                                         >
                                             {bundle ? (
-                                                offer.products
-                                                    .slice(0, 2)
-                                                    .map((product, i) => (
-                                                        <FurniIcon
-                                                            key={i}
-                                                            name={product.item_name}
-                                                            className="size-9 even:-ml-2 even:translate-y-1"
-                                                        />
-                                                    ))
+                                                previewProducts(offer.products, 2).map((product, i) => (
+                                                    <ProductIcon
+                                                        key={i}
+                                                        product={product}
+                                                        className="size-9 even:-ml-2 even:translate-y-1"
+                                                    />
+                                                ))
                                             ) : (
-                                                <FurniIcon name={item?.item_name ?? null} className="size-12" />
+                                                <ProductIcon product={item} className="size-12" />
                                             )}
                                         </span>
-                                        <span className="w-full truncate font-medium">{label}</span>
+                                        <span className="w-full truncate font-medium">
+                                            {badgeCode && <span className="text-muted-foreground">{badgeCode} · </span>}
+                                            {label}
+                                        </span>
                                         {offer.enabled ? (
                                             <Price offer={offer} />
                                         ) : (

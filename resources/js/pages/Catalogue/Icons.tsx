@@ -1,6 +1,7 @@
-import { ArmchairIcon, FolderIcon } from 'lucide-react';
+import { ArmchairIcon, AwardIcon, FolderIcon } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from 'cn';
+import type { Product } from './types';
 
 function Artwork({
     name,
@@ -8,18 +9,18 @@ function Artwork({
     className,
 }: {
     name: string | null;
-    kind: 'page' | 'furni' | 'header';
+    kind: 'page' | 'furni' | 'header' | 'badge';
     className?: string;
 }) {
     const [failed, setFailed] = useState<string>();
-    const Fallback = kind === 'furni' ? ArmchairIcon : FolderIcon;
+    const Fallback = kind === 'badge' ? AwardIcon : kind === 'furni' ? ArmchairIcon : FolderIcon;
     const url = '/catalogue/icons?kind=' + kind + '&name=' + encodeURIComponent(name ?? '');
     if (!name || failed === url) {
         return kind === 'header' ? null : <Fallback aria-hidden className={cn('text-muted-foreground', className)} />;
     }
     return (
         <img
-            alt=""
+            alt={kind === 'badge' ? 'Badge ' + name : ''}
             loading="lazy"
             decoding="async"
             draggable={false}
@@ -36,6 +37,13 @@ export function PageIcon({ icon }: { icon: number }) {
 
 export function FurniIcon({ name, className }: { name: string | null; className?: string }) {
     return <Artwork name={name} kind="furni" className={className ?? 'size-10'} />;
+}
+
+export function ProductIcon({ product, className }: { product?: Product; className: string }) {
+    if (product?.kind === 'badge') {
+        return <Artwork name={product.badge_code} kind="badge" className={cn(className, 'object-scale-down')} />;
+    }
+    return <FurniIcon name={product?.item_name ?? null} className={className} />;
 }
 
 export function PageBanner({ name }: { name: string }) {

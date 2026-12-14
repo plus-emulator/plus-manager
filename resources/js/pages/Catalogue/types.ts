@@ -18,6 +18,7 @@ export type Page = {
 export type Product = {
     kind: string;
     furniture_id: number | null;
+    badge_code: string | null;
     item_name: string | null;
     public_name: string | null;
     amount: number;

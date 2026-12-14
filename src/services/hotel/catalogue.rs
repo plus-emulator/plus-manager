@@ -51,6 +51,7 @@ struct Product {
     offer_id: i32,
     kind: String,
     furniture_id: Option<u32>,
+    badge_code: Option<String>,
     item_name: Option<String>,
     public_name: Option<String>,
     amount: u32,
@@ -166,14 +167,15 @@ impl Hotel {
              FROM catalog_page_offers p
              JOIN catalog_offers o ON o.id=p.offer_id
              WHERE p.page_id=? AND (?='' OR o.id=? OR LOCATE(?,o.localization_key)>0 OR EXISTS (
-                SELECT 1 FROM catalog_offer_products prod JOIN furniture f ON f.id=prod.furniture_id
-                WHERE prod.offer_id=o.id AND (LOCATE(?,f.item_name)>0 OR LOCATE(?,f.public_name)>0)
+                SELECT 1 FROM catalog_offer_products prod LEFT JOIN furniture f ON f.id=prod.furniture_id
+                WHERE prod.offer_id=o.id AND (LOCATE(?,f.item_name)>0 OR LOCATE(?,f.public_name)>0 OR LOCATE(?,prod.badge_code)>0)
              ))
              ORDER BY p.position, o.id LIMIT 41 OFFSET ?",
         )
         .bind(selected)
         .bind(term)
         .bind(term.parse::<i32>().ok())
+        .bind(term)
         .bind(term)
         .bind(term)
         .bind(term)
@@ -184,7 +186,7 @@ impl Hotel {
         offers.truncate(40);
         if !offers.is_empty() {
             let mut query = QueryBuilder::<MySql>::new(
-                "SELECT p.offer_id,p.product_type AS kind,p.furniture_id,p.amount,p.extra_param,
+                "SELECT p.offer_id,p.product_type AS kind,p.furniture_id,p.badge_code,p.amount,p.extra_param,
                         f.item_name,f.public_name
                  FROM catalog_offer_products p LEFT JOIN furniture f ON f.id=p.furniture_id
                  WHERE p.offer_id IN (",

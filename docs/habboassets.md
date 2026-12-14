@@ -16,6 +16,8 @@ Back up the hotel database and asset folders together before importing. Only use
 
    For catalogue previews, set `Catalogue images` and `Furniture` in `ASSET_ROOTS`. Manager reads page icons and headers from the first folder and furniture icons from the `icons` subfolder of the second. You can add `Catalogue icons=/srv/manager/catalogue-icons` for missing files. Keep the extra PNG icons and GIF headers directly in that folder.
 
+   Add `Badges=/srv/hotel-files/c_images/album1584` to `ASSET_ROOTS` using your badge folder. Manager looks for the exact badge code with a `.gif` or `.png` extension. For missing artwork, put a copy in the `badges` subfolder under `Catalogue icons`, such as `/srv/manager/catalogue-icons/badges/WP010.gif`. A badge without artwork still shows its code. Catalogue search accepts badge codes.
+
 2. Use a dedicated account for the PlusEMU database. Encode special characters in the connection URL. For a remote server, use a hostname that matches its trusted TLS certificate. Grant only the permissions you need.
 
    | Feature | MariaDB permissions |

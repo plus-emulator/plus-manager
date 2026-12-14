@@ -18,18 +18,32 @@ pub async fn show(Query(art): Query<Artwork>, assets: Inject<Assets>) -> laravel
     if name.is_empty() || name.len() > 200 || name.starts_with('.') || name.contains(['/', '\\', '\0']) {
         laravel::abort!(404);
     }
-    let (key, filename) = match art.kind.as_str() {
-        "page" if name.bytes().all(|b| b.is_ascii_digit()) => ("catalogue-images", format!("icon_{name}.png")),
-        "header" => ("catalogue-images", format!("{name}.gif")),
-        "furni" => ("furniture", format!("{}_icon.png", name.replace('*', "_"))),
+    let candidates = match art.kind.as_str() {
+        "badge"
+            if name.len() <= 35
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
+        {
+            vec![
+                ("badges", format!("{name}.gif")),
+                ("badges", format!("{name}.png")),
+                ("catalogue-icons", format!("badges/{name}.gif")),
+                ("catalogue-icons", format!("badges/{name}.png")),
+            ]
+        }
+        "page" if name.bytes().all(|b| b.is_ascii_digit()) => page_images(format!("icon_{name}.png")),
+        "header" => page_images(format!("{name}.gif")),
+        "furni" => {
+            let filename = format!("{}_icon.png", name.replace('*', "_"));
+            vec![
+                ("furniture", format!("icons/{filename}")),
+                ("catalogue-icons", filename),
+            ]
+        }
         _ => laravel::abort!(404),
     };
-    let path = if key == "furniture" {
-        format!("icons/{filename}")
-    } else {
-        filename.clone()
-    };
-    for (folder, relative) in [(key, path), ("catalogue-icons", filename)] {
+    for (folder, relative) in candidates {
         let Some(root) = assets.root(folder) else {
             continue;
         };
@@ -41,4 +55,8 @@ pub async fn show(Query(art): Query<Artwork>, assets: Inject<Assets>) -> laravel
         }
     }
     laravel::abort!(404)
+}
+
+fn page_images(filename: String) -> Vec<(&'static str, String)> {
+    vec![("catalogue-images", filename.clone()), ("catalogue-icons", filename)]
 }
