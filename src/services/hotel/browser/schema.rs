@@ -51,6 +51,10 @@ impl Column {
         let unsigned = schema.sql_type.split_ascii_whitespace().any(|part| part == "unsigned");
         schema.limit = schema.max_chars.map(|n| n.min(512));
         schema.kind = match self.data_type.as_str() {
+            "date" | "datetime" | "time" | "timestamp" => {
+                schema.limit = Some(26);
+                Kind::Text
+            }
             "decimal" | "float" | "double" => {
                 schema.min = unsigned.then_some(0);
                 Kind::Decimal
@@ -111,6 +115,12 @@ impl Column {
             if schema.kind == Kind::Integer && self.name != "position" {
                 schema.min = Some(i128::from(self.name != "pet_type"));
             }
+            return;
+        }
+        if table == "users" {
+            schema.allow_null = self.editable && schema.nullable;
+            schema.allow_empty =
+                schema.kind == Kind::Text && self.data_type.ends_with("char") && self.name != "username";
             return;
         }
         schema.allow_null &= optional_text

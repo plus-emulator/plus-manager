@@ -172,8 +172,8 @@ add(
     'users',
     [
         id,
-        text('username', 25, false),
-        integer('rank', false),
+        text('username', 125),
+        integer('rank'),
         integer('credits'),
         choice('gender', ['M', 'F']),
         text('motto', 127),

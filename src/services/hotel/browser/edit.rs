@@ -35,6 +35,10 @@ impl PendingEdit {
     }
 }
 
+pub(super) fn online_player() -> HotelError {
+    HotelError::Content("This player is online. Wait for them to log out, then refresh the row.".into())
+}
+
 pub(super) fn activity_guard(table: &str) -> Option<String> {
     let offline = |owner: &str| format!("EXISTS (SELECT 1 FROM users u WHERE u.id={owner} AND u.online=0)");
     let empty =
@@ -202,13 +206,24 @@ impl Browser {
             .execute(&mut *tx)
             .await
             .map_err(|error| {
-                if offers.is_some() {
+                if table == "users" && error.as_database_error().is_some_and(|e| e.is_unique_violation()) {
+                    HotelError::Content("That username is already taken. Nothing was saved.".into())
+                } else if offers.is_some() {
                     product::save_error(error)
                 } else {
                     error.into()
                 }
             })?;
         if result.rows_affected() != 1 {
+            if table == "users"
+                && let [(_, id)] = ids.as_slice()
+                && sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND NOT (online <=> 0))")
+                    .bind(*id)
+                    .fetch_one(&mut *tx)
+                    .await?
+            {
+                return Err(online_player());
+            }
             return Err(HotelError::Conflict);
         }
         if let Some(offers) = offers {
