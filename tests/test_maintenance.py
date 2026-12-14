@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from scripts import maintenance as jobs
 
@@ -144,7 +144,42 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(jobs.run_job("check", None), "current")
 
     def test_update_aborts_when_a_safety_backup_fails(self):
+        self.install_assets()
         self.calls.side_effect = subprocess.CalledProcessError(1, ["backup"])
         with self.assertRaises(subprocess.CalledProcessError):
             jobs.run_job("update", None)
-        self.calls.assert_called_once_with(["/usr/local/sbin/plusemu-backup"])
+        self.calls.assert_called_once_with(["/usr/local/sbin/plusemu-backup", "--manager-assets", ANY])
+        self.assertEqual(list(self.backups.iterdir()), [self.nightly])
+
+    def test_manager_assets_are_ready_when_the_installer_uploads(self):
+        paths = self.install_assets()
+        folder = self.nightly / STAMP
+
+        def installer(args):
+            self.assertEqual(args[:2], [jobs.BACKUP, "--manager-assets"])
+            staging = self.backups / args[2]
+            jobs.private(staging)
+            folder.mkdir(mode=0o700)
+            (folder / jobs.DATABASE).write_bytes(b"dump")
+            (staging / jobs.ASSETS).rename(folder / jobs.ASSETS)
+            with zipfile.ZipFile(folder / jobs.ASSETS) as saved:
+                self.assertCountEqual(saved.namelist(), paths)
+
+        self.calls.side_effect = installer
+        self.assertEqual(jobs.run_job("backup", None), "succeeded")
+        self.calls.assert_called_once()
+        self.assertTrue(jobs.inventory()["backups"][0]["assets"])
+        self.assertEqual(list(self.backups.iterdir()), [self.nightly])
+
+    def test_older_installers_still_keep_local_assets(self):
+        paths = self.install_assets()
+        folder = self.nightly / STAMP
+
+        def installer(args):
+            folder.mkdir(mode=0o700)
+            (folder / jobs.DATABASE).write_bytes(b"dump")
+
+        self.calls.side_effect = installer
+        self.assertEqual(jobs.create_backup(), folder)
+        with zipfile.ZipFile(folder / jobs.ASSETS) as saved:
+            self.assertCountEqual(saved.namelist(), paths)
