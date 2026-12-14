@@ -123,6 +123,8 @@ async fn maintenance_refuses_unconfirmed_changes_and_invalid_targets(app: Applic
         ("backup", "files database", "", "target"),
         ("backup", "--help", "", "target"),
         ("restore", "20261212-041234-123-files", "RESTORE", "target"),
+        ("recover", BACKUP, "RESTORE", "target"),
+        ("recover", "", "RESTORE", "target"),
     ] {
         app.post("/maintenance")
             .acting_as(&user)
@@ -225,5 +227,25 @@ async fn backup_only_hosts_report_their_supported_actions(app: Application) -> l
         .assert_ok()
         .assert_inertia()
         .equals("maintenance", status);
+    Ok(())
+}
+
+#[laravel::test]
+async fn maintenance_reports_r2_restores_and_what_they_replaced(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::MaintenanceView]).await?;
+    app.swap(Maintenance::new(true));
+    for state in ["running", "succeeded", "missing", "failed"] {
+        let status = json!({
+            "selective":true, "r2":true, "recover":true, "backups":[],
+            "last":{"action":"recover", "parts":"database", "state":state, "started":123}
+        });
+        let _processes = process::fake().with(&format!("{COMMAND} status"), status.to_string());
+        app.get("/maintenance")
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("maintenance", status);
+    }
     Ok(())
 }

@@ -1,16 +1,27 @@
+import gzip
+import io
+import json
 import os
+import shutil
 import stat
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import zipfile
+from collections import namedtuple
 from pathlib import Path
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, call, patch
 
 from scripts import maintenance as jobs
 
 
 STAMP = "20261212-041234-123456789"
+SAFETY = "20261213-000000-000000001"
+DUMP = gzip.compress(
+    b"-- MariaDB dump\n-- Host: localhost    Database: plus\nCREATE TABLE t (id int);\n"
+    b"-- Dump completed on 2026-12-14 12:00:00\n"
+)
 
 
 class MaintenanceTests(unittest.TestCase):
@@ -244,3 +255,223 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(jobs.create_backup(), folder)
         with zipfile.ZipFile(folder / jobs.ASSETS) as saved:
             self.assertCountEqual(saved.namelist(), paths)
+
+    def pack(self, members):
+        archive = self.root / "upload.tar"
+        with tarfile.open(archive, "w") as tar:
+            for name, data in members:
+                info = name if isinstance(name, tarfile.TarInfo) else tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        return archive
+
+    def asset_archive(self):
+        self.install_assets()
+        jobs.save_assets(self.archive)
+        return self.archive.read_bytes()
+
+    def uploaded(self, members):
+        archive = self.pack(members)
+
+        def download(target, folder):
+            self.assertEqual(target, STAMP)
+            jobs.private(folder)
+            return Path(shutil.copy(archive, folder / "archive.tar"))
+
+        return patch.object(jobs, "download", side_effect=download)
+
+    def safety_backup(self):
+        def create():
+            folder = self.nightly / SAFETY
+            folder.mkdir(mode=0o700)
+            (folder / jobs.DATABASE).write_bytes(DUMP)
+            shutil.copy(self.archive, folder / jobs.ASSETS)
+            return folder
+
+        return patch.object(jobs, "create_backup", side_effect=create)
+
+    def test_recover_requests_name_an_archive_and_the_data_it_holds(self):
+        for target, parts in [
+            (STAMP, "database"), (STAMP, "assets"), (STAMP, "all"),
+            (STAMP + "-database", "database"), (STAMP + "-files", "assets"),
+        ]:
+            jobs.validate("recover", target, parts)
+        for action, target, parts in [
+            ("recover", STAMP, None), ("recover", STAMP, "files"), ("recover", STAMP, "--help"),
+            ("recover", STAMP + "-database", "assets"), ("recover", STAMP + "-database", "all"),
+            ("recover", STAMP + "-files", "database"), ("recover", STAMP + "-files", "all"),
+            ("recover", "../x", "database"), ("recover", "20261212-041234", "database"),
+            ("recover", STAMP + "-other", "database"), ("recover", STAMP + "\n", "database"),
+            ("recover", None, "database"), ("restore", STAMP, "database"), ("backup", "database", "all"),
+        ]:
+            with self.assertRaises(ValueError):
+                jobs.validate(action, target, parts)
+        self.calls.assert_not_called()
+
+    def test_unpacking_takes_only_the_selected_files(self):
+        archive = self.pack([
+            (jobs.DATABASE, DUMP), ("hotel.tar.gz", b"hotel"), ("settings.tar.gz", b"settings"),
+            (jobs.ASSETS, b"assets"),
+        ])
+        folder = self.backups / "recover"
+        folder.mkdir(mode=0o700)
+        self.assertEqual(jobs.unpack(archive, (jobs.DATABASE,), folder), [folder / jobs.DATABASE])
+        self.assertEqual([file.name for file in folder.iterdir()], [jobs.DATABASE])
+        self.assertEqual((folder / jobs.DATABASE).read_bytes(), DUMP)
+        self.assertEqual(stat.S_IMODE((folder / jobs.DATABASE).stat().st_mode), 0o600)
+
+    def test_unpacking_refuses_unexpected_archives(self):
+        link = tarfile.TarInfo(jobs.DATABASE)
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/etc/shadow"
+        folder = self.backups / "recover"
+        folder.mkdir(mode=0o700)
+        for members in [
+            [(link, b"")],
+            [("../" + jobs.DATABASE, DUMP)],
+            [("/" + jobs.DATABASE, DUMP)],
+            [(jobs.DATABASE, DUMP), ("run.sh", b"id")],
+            [(jobs.DATABASE, DUMP), (jobs.DATABASE, DUMP)],
+        ]:
+            with self.assertRaises(ValueError) as refused:
+                jobs.unpack(self.pack(members), (jobs.DATABASE,), folder)
+            self.assertNotIsInstance(refused.exception, jobs.Missing)
+            self.assertEqual(list(folder.iterdir()), [])
+        with self.assertRaises(jobs.Missing):
+            jobs.unpack(self.pack([(jobs.DATABASE, DUMP)]), (jobs.DATABASE, jobs.ASSETS), folder)
+        self.assertEqual(list(folder.iterdir()), [])
+        compressed = self.root / "upload.tar"
+        with tarfile.open(compressed, "w:gz") as tar:
+            info = tarfile.TarInfo(jobs.DATABASE)
+            info.size = len(DUMP)
+            tar.addfile(info, io.BytesIO(DUMP))
+        with self.assertRaises(ValueError):
+            jobs.unpack(compressed, (jobs.DATABASE,), folder)
+
+    def test_download_checks_free_space_before_fetching_from_the_bucket(self):
+        settings = self.root / "r2.conf"
+        settings.write_text("# bucket = hotel-backups\n[r2]\ntype = s3\n")
+        folder = self.backups / "recover"
+        folder.mkdir(mode=0o700)
+        remote = f"r2:hotel-backups/plusemu/{STAMP}-database.tar"
+        rclone = [jobs.RCLONE, "--config", str(settings)]
+        usage = namedtuple("usage", "total used free")
+
+        def storage(args, capture=False):
+            if args[3] == "lsjson":
+                return json.dumps({"Path": STAMP + "-database.tar", "Size": 1000, "IsDir": False}).encode()
+            Path(args[5]).write_bytes(b"x" * 1000)
+
+        self.calls.side_effect = storage
+        with patch.object(jobs, "R2", settings):
+            with patch.object(shutil, "disk_usage", return_value=usage(0, 0, jobs.MINIMUM_FREE_BYTES + 1999)):
+                with self.assertRaises(OSError):
+                    jobs.download(STAMP + "-database", folder)
+            self.calls.assert_called_once_with([*rclone, "lsjson", "--stat", remote], capture=True)
+            with patch.object(shutil, "disk_usage", return_value=usage(0, 0, jobs.MINIMUM_FREE_BYTES + 2000)):
+                archive = jobs.download(STAMP + "-database", folder)
+            self.assertEqual(self.calls.call_args_list[-1], call([*rclone, "copyto", remote, str(archive)]))
+            self.assertEqual(archive.parent, folder)
+
+            settings.write_text("# bucket = ../other\n")
+            with self.assertRaises(ValueError):
+                jobs.download(STAMP, folder)
+            self.assertEqual(self.calls.call_count, 3)
+
+    def test_download_refuses_an_object_that_changed_size(self):
+        settings = self.root / "r2.conf"
+        settings.write_text("# bucket = hotel-backups\n")
+        folder = self.backups / "recover"
+        folder.mkdir(mode=0o700)
+
+        def storage(args, capture=False):
+            if args[3] == "lsjson":
+                return json.dumps({"Path": STAMP + ".tar", "Size": 10, "IsDir": False}).encode()
+            Path(args[5]).write_bytes(b"x" * 11)
+
+        self.calls.side_effect = storage
+        with patch.object(jobs, "R2", settings), self.assertRaises(ValueError):
+            jobs.download(STAMP, folder)
+
+    def test_recover_replaces_only_the_selected_data_after_a_safety_backup(self):
+        assets = self.asset_archive()
+        members = [(jobs.DATABASE, DUMP), ("hotel.tar.gz", b"hotel"), (jobs.ASSETS, assets)]
+        with self.uploaded(members), self.safety_backup() as backup, \
+                patch.object(jobs, "active", return_value=True), \
+                patch.object(jobs, "recover_database") as database, \
+                patch.object(jobs, "restore_assets") as files:
+            self.assertEqual(jobs.run_job("recover", STAMP, "database"), "succeeded")
+            backup.assert_called_once()
+            database.assert_called_once()
+            self.assertEqual(database.call_args.args[0].name, jobs.DATABASE)
+            self.assertNotEqual(database.call_args.args[0].parent, self.nightly / SAFETY)
+            files.assert_not_called()
+            self.assertEqual(self.calls.call_args_list, [
+                call(["systemctl", "stop", "plusemu"]), call(["systemctl", "start", "plusemu"]),
+            ])
+            self.assertCountEqual(self.backups.iterdir(), [self.nightly])
+
+            shutil.rmtree(self.nightly / SAFETY)
+            database.reset_mock()
+            self.assertEqual(jobs.run_job("recover", STAMP, "all"), "succeeded")
+            database.assert_called_once()
+            files.assert_called_once()
+            self.assertEqual(files.call_args.args[0].name, jobs.ASSETS)
+
+    def test_recover_puts_back_the_safety_copy_when_a_part_fails(self):
+        assets = self.asset_archive()
+        safety = self.nightly / SAFETY
+        with self.uploaded([(jobs.DATABASE, DUMP), (jobs.ASSETS, assets)]), self.safety_backup(), \
+                patch.object(jobs, "active", return_value=True), \
+                patch.object(jobs, "recover_database") as database, \
+                patch.object(jobs, "restore_assets", side_effect=[OSError("disk"), None]) as files:
+            with self.assertRaises(OSError):
+                jobs.run_job("recover", STAMP, "all")
+            self.assertEqual([entry.args[0].parent == safety for entry in database.call_args_list], [False, True])
+            self.assertEqual([entry.args[0].parent == safety for entry in files.call_args_list], [False, True])
+            self.assertEqual(self.calls.call_args_list[-1], call(["systemctl", "start", "plusemu"]))
+
+    def test_services_stay_stopped_when_the_safety_copy_cannot_be_put_back(self):
+        with self.uploaded([(jobs.DATABASE, DUMP)]), self.safety_backup(), \
+                patch.object(jobs, "active", return_value=True), \
+                patch.object(jobs, "recover_database", side_effect=ValueError("import")):
+            self.asset_archive()
+            with self.assertRaises(ValueError):
+                jobs.run_job("recover", STAMP, "database")
+            self.assertEqual(self.calls.call_args_list, [call(["systemctl", "stop", "plusemu"])])
+
+    def test_a_backup_without_the_selected_data_changes_nothing(self):
+        self.install_assets()
+        with self.uploaded([(jobs.DATABASE, DUMP), ("hotel.tar.gz", b"hotel")]), \
+                patch.object(jobs, "create_backup") as backup, patch.object(jobs, "STATE", self.root), \
+                patch.object(jobs, "recover_database") as database:
+            jobs.write_job({"action": "recover", "target": STAMP, "parts": "all", "state": "running"})
+            with self.assertRaises(jobs.Missing):
+                jobs.worker()
+            self.assertEqual(jobs.last_job()["state"], "missing")
+            backup.assert_not_called()
+            database.assert_not_called()
+        self.calls.assert_not_called()
+        self.assertCountEqual(self.backups.iterdir(), [self.nightly])
+
+    def test_damaged_downloads_are_refused_before_the_hotel_stops(self):
+        assets = self.asset_archive()
+        cut = gzip.compress(b"-- Host: localhost    Database: plus\nCREATE TABLE t (id int);\n")
+        other = gzip.compress(b"-- Host: localhost    Database: mysql\n-- Dump completed on 2026-12-14\n")
+        with zipfile.ZipFile(self.root / "other.zip", "w") as unlisted:
+            unlisted.writestr("emulator/Config/config.json", "{}")
+        for members, parts in [
+            ([(jobs.DATABASE, cut), (jobs.ASSETS, assets)], "all"),
+            ([(jobs.DATABASE, other)], "database"),
+            ([(jobs.DATABASE, DUMP), (jobs.ASSETS, (self.root / "other.zip").read_bytes())], "all"),
+            ([(jobs.ASSETS, assets[:-40])], "assets"),
+        ]:
+            with self.uploaded(members), patch.object(jobs, "create_backup") as backup, \
+                    patch.object(jobs, "recover_database") as database, \
+                    patch.object(jobs, "restore_assets") as files:
+                with self.assertRaises(Exception):
+                    jobs.run_job("recover", STAMP, parts)
+                backup.assert_not_called()
+                database.assert_not_called()
+                files.assert_not_called()
+        self.calls.assert_not_called()
