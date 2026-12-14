@@ -860,3 +860,75 @@ async fn catalogue_badge_previews_only_read_badge_files(app: Application) -> lar
     }
     Ok(())
 }
+
+#[laravel::test]
+async fn page_redirects_after_offer_edits_ignore_catalogue_images(app: Application) -> laravel::Result<()> {
+    let owner = app::models::User::factory().super_admin().create().await?;
+    let _roots = assets(&app);
+    let image = app.get("/catalogue/icons?kind=badge&name=ADM").acting_as(&owner).await;
+    image.assert_ok();
+
+    let price = [
+        ("credits", "1"),
+        ("points", "0"),
+        ("points_type", "5"),
+        ("enabled", "1"),
+    ];
+    app.put("/catalogue/offers/18629")
+        .with_cookies_from(&image)
+        .acting_as(&owner)
+        .from("https://alternate.example/catalogue?page_id=7")
+        .header("X-Inertia", "true")
+        .form(price)
+        .await
+        .assert_redirect_to("/catalogue")
+        .assert_session_present("error");
+    app.put("/catalogue/offers/18629")
+        .with_cookies_from(&image)
+        .acting_as(&owner)
+        .from("/catalogue?page_id=7&page=2")
+        .form(price)
+        .await
+        .assert_redirect_to("/catalogue?page_id=7&page=2");
+    Ok(())
+}
+
+#[laravel::test]
+async fn page_redirects_after_import_validation_ignore_background_requests(app: Application) -> laravel::Result<()> {
+    let owner = app::models::User::factory().super_admin().create().await?;
+    let _roots = assets(&app);
+    for url in [
+        "/catalogue/icons?kind=badge&name=ADM",
+        "/catalogue/roles",
+        "/catalogue/artwork",
+        "/catalogue/furniture?q=chair",
+    ] {
+        let background = app.get(url).acting_as(&owner).await;
+        app.post("/furniture/imports")
+            .with_cookies_from(&background)
+            .acting_as(&owner)
+            .form([("selection", "../bad")])
+            .await
+            .assert_redirect_to("/furniture")
+            .assert_invalid(&["selection"]);
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn page_redirects_after_uploads_ignore_file_previews(app: Application) -> laravel::Result<()> {
+    let owner = app::models::User::factory().super_admin().create().await?;
+    let roots = assets(&app);
+    let file = app.get("/assets/badges/file?path=ADM.gif").acting_as(&owner).await;
+    file.assert_ok();
+    app.post("/assets/badges/files")
+        .acting_as(&owner)
+        .with_cookies_from(&file)
+        .attach("files[]", Attachment::from_data(GIF.to_vec(), "NEW.gif"))
+        .form([("path", "")])
+        .await
+        .assert_redirect_to("/assets/badges")
+        .assert_session_present("status");
+    assert_eq!(fs::read(roots.badges().join("NEW.gif"))?, GIF);
+    Ok(())
+}
