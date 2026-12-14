@@ -378,3 +378,17 @@ async fn saving_a_row_is_atomic_and_checks_every_field(app: Application) -> lara
     assert_eq!(read().await.unwrap(), vec![(1, 1), (1, 2)]);
     Ok(())
 }
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with column grants"]
+async fn row_editor_distinguishes_integer_fields_from_text(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    app.post("/database/queries")
+        .acting_as(&owner)
+        .json(json!({"sql":"SELECT id, caption, icon FROM catalog_pages LIMIT 1","page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path("result.columns.1.integer", false)
+        .assert_json_path("result.columns.2.integer", true);
+    Ok(())
+}
