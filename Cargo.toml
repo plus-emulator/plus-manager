@@ -1,6 +1,6 @@
 [package]
 name = "plus-manager"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -11,6 +11,7 @@ name = "app"
 [dependencies]
 base64 = "0.22.1"
 rustix = { version = "1", features = ["fs"] }
+same-file = "1"
 laravel-rust = { version = "0.3", features = ["database-sqlite"] }
 mimalloc = "0.1"
 flate2 = "1"

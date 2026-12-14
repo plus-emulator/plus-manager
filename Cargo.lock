@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "plus-manager"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -2717,6 +2717,7 @@ dependencies = [
  "reqwest",
  "roxmltree",
  "rustix",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",

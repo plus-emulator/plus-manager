@@ -1,5 +1,8 @@
-use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -18,7 +21,7 @@ pub struct Staging {
 impl Staging {
     pub fn create(parent: &Path) -> io::Result<Self> {
         let path = parent.join(format!("{STAGING_PREFIX}{}", random_name()));
-        DirBuilder::new().mode(0o700).create(&path)?;
+        private_dir(&path)?;
 
         Ok(Self { path, published: false })
     }
@@ -28,6 +31,7 @@ impl Staging {
     }
 
     pub fn publish(mut self, target: &Path) -> io::Result<()> {
+        #[cfg(unix)]
         fs::set_permissions(&self.path, Permissions::from_mode(0o755))?;
         fs::rename(&self.path, target)?;
         self.published = true;
@@ -72,7 +76,7 @@ pub fn create_backup(backups: &Path, kind_folder: &str, id: &str) -> io::Result<
     fs::create_dir_all(&folder)?;
     for _ in 0..100 {
         let path = folder.join(format!("{id}-{}", stamp()));
-        match DirBuilder::new().mode(0o700).create(&path) {
+        match private_dir(&path) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -133,10 +137,13 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(from)?;
     let kind = metadata.file_type();
     if kind.is_symlink() {
+        #[cfg(unix)]
         return symlink(fs::read_link(from)?, to);
+        #[cfg(windows)]
+        return Err(io::Error::other("Cannot copy a link across volumes"));
     }
     if kind.is_dir() {
-        DirBuilder::new().mode(0o700).create(to)?;
+        private_dir(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
             copy_tree(&entry.path(), &to.join(entry.file_name()))?;
@@ -148,11 +155,10 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     }
 
     let mut source = fs::File::open(from)?;
-    let mut target = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(metadata.permissions().mode())
-        .open(to)?;
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(metadata.permissions().mode());
+    let mut target = options.write(true).create_new(true).open(to)?;
     io::copy(&mut source, &mut target)?;
     target.set_permissions(metadata.permissions())
 }
@@ -255,4 +261,11 @@ mod tests {
         assert_eq!(stamp_at(&later), "20261210T223919.000042");
         assert!(is_stamp(&stamp_at(&later)));
     }
+}
+
+fn private_dir(path: &Path) -> io::Result<()> {
+    let mut dirs = DirBuilder::new();
+    #[cfg(unix)]
+    dirs.mode(0o700);
+    dirs.create(path)
 }
