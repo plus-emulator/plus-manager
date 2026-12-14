@@ -269,3 +269,131 @@ async fn maintenance_lock_returns_a_clothing_notice_without_waiting(app: Applica
     assert_eq!(fs::read_to_string(dir.path().join("gamedata/FigureData.json"))?, DATA);
     Ok(())
 }
+
+async fn stage_clothing(app: &Application, user: &User, info: Value) -> TestResponse {
+    app.post("/clothing")
+        .acting_as(user)
+        .from("/clothing")
+        .attach("metadata", Attachment::from_data(info.to_string(), "hat_night.json"))
+        .attach("bundle", Attachment::from_data(hab(), "hat_night.hab"))
+        .form([("keep_pending", "1")])
+        .await
+}
+
+async fn activate(app: &Application, user: &User, info: Value) -> TestResponse {
+    app.post("/clothing/activation")
+        .acting_as(user)
+        .from("/clothing")
+        .attach("metadata", Attachment::from_data(info.to_string(), "hat_night.json"))
+        .form([("library", "hat_night")])
+        .await
+}
+
+#[laravel::test]
+async fn clothing_can_store_an_unpublished_library_then_activate_the_verified_set(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let dir = wardrobe(&app);
+    let root = dir.path();
+    let mut pending = metadata();
+    pending["figuredata"] = json!([]);
+    stage_clothing(&app, &owner, pending.clone())
+        .await
+        .assert_redirect_to("/clothing")
+        .assert_session_present("status");
+    assert_eq!(fs::read(root.join("assets/figure/hat_night.hab"))?, hab());
+    assert_eq!(fs::read_to_string(root.join("figuredata.xml"))?, XML);
+    assert_eq!(fs::read_to_string(root.join("gamedata/FigureData.json"))?, DATA);
+    assert_eq!(fs::read_to_string(root.join("gamedata/FigureMap.json"))?, MAP);
+    app.get("/clothing")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("sets", 1)
+        .has_count("pending", 1)
+        .equals("pending.0.name", "hat_night")
+        .equals("pending.0.revision", "76229");
+    stage_clothing(&app, &owner, pending).await.assert_invalid(&["bundle"]);
+    let viewer = admin_with(&[ClothingView]).await?;
+    activate(&app, &viewer, metadata()).await.assert_forbidden();
+    for (from, to) in [("76229", "76230"), ("51", "52"), ("22", "21")] {
+        let wrong: Value = serde_json::from_str(&metadata().to_string().replace(from, to)).unwrap();
+        activate(&app, &owner, wrong).await.assert_invalid(&["metadata"]);
+    }
+    assert_eq!(fs::read_to_string(root.join("figuredata.xml"))?, XML);
+    activate(&app, &owner, metadata())
+        .await
+        .assert_redirect_to("/clothing")
+        .assert_session_present("status");
+    assert_eq!(read(root, "FigureData.json")["setTypes"][0]["sets"][1]["id"], 22);
+    assert_eq!(read(root, "FigureMap.json")["libraries"][1]["id"], "hat_night");
+    assert!(fs::read_to_string(root.join("figuredata.xml"))?.contains(r#"id="22""#));
+    app.get("/clothing")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("sets", 2)
+        .has_count("pending", 0);
+    activate(&app, &owner, metadata()).await.assert_invalid(&["metadata"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn clothing_pending_bundles_cannot_replace_or_activate_changed_files(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let dir = wardrobe(&app);
+    let root = dir.path();
+    let mut info = metadata();
+    info["figuremap"] = Value::Null;
+    info["figuredata"] = json!([]);
+    stage_clothing(&app, &owner, info)
+        .await
+        .assert_redirect_to("/clothing")
+        .assert_session_present("status");
+    let path = root.join("assets/figure/hat_night.hab");
+    assert_eq!(fs::read(&path)?, hab());
+    fs::write(&path, b"replaced")?;
+    activate(&app, &owner, metadata()).await.assert_invalid(&["metadata"]);
+    assert_eq!(fs::read_to_string(root.join("figuredata.xml"))?, XML);
+    assert_eq!(fs::read_to_string(root.join("gamedata/FigureMap.json"))?, MAP);
+    assert_eq!(fs::read(&path)?, b"replaced");
+    Ok(())
+}
+
+#[laravel::test]
+async fn clothing_preserves_authored_companion_layers_within_a_mapped_part_group(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let dir = wardrobe(&app);
+    let mut info = metadata();
+    info["figuremap"] = json!(
+        r#"<lib id="hat_night" revision="76229"><part id="51" type="ha"/><part id="51" type="hrb"/><part id="52" type="ha"/></lib>"#
+    );
+    info["figuredata"][0]["xml"]=json!(info["figuredata"][0]["xml"].as_str().unwrap().replace("<hiddenlayers>",r#"<part id="51" type="hrb" colorable="1" index="0" colorindex="1"/><part id="52" type="ha" colorable="1" index="1" colorindex="2"/><part id="52" type="hrb" colorable="1" index="1" colorindex="2"/><hiddenlayers>"#));
+    let mut wrong = info.clone();
+    wrong["figuredata"][0]["xml"] = json!(
+        info["figuredata"][0]["xml"]
+            .as_str()
+            .unwrap()
+            .replace(r#"id="52" type="hrb""#, r#"id="52" type="missing""#)
+    );
+    upload(&app, &owner, wrong, hab()).await.assert_invalid(&["bundle"]);
+    upload(&app, &owner, info, hab())
+        .await
+        .assert_redirect_to("/clothing")
+        .assert_session_present("status");
+    let data = read(dir.path(), "FigureData.json");
+    assert_eq!(data["setTypes"][0]["sets"][1]["parts"][3]["type"], "hrb");
+    assert_eq!(
+        read(dir.path(), "FigureMap.json")["libraries"][1]["parts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    Ok(())
+}
