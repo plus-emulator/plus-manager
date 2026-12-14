@@ -25,6 +25,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useCan } from '@/hooks/use-can';
 import type { Admin, RoleOption } from '@/types';
 
+const demo = import.meta.env.MODE === 'demo';
+
 type Props = { admins: Admin[]; roles: RoleOption[] };
 
 export default function Index({ admins, roles }: Props) {
@@ -37,7 +39,11 @@ export default function Index({ admins, roles }: Props) {
         <>
             <PageHeader
                 title="Admins"
-                description="People who can log in to this panel. Roles decide what each admin can do."
+                description={
+                    demo
+                        ? 'Try assigning roles to sample admins. These accounts cannot log in.'
+                        : 'People who can log in to this panel. Roles decide what each admin can do.'
+                }
                 actions={
                     manage && (
                         <AdminDialog
@@ -122,7 +128,11 @@ export default function Index({ admins, roles }: Props) {
                                                                 </Button>
                                                             }
                                                             title={`Delete ${admin.name}?`}
-                                                            description="This admin can no longer log in to the panel. The audit log keeps their past actions."
+                                                            description={
+                                                                demo
+                                                                    ? 'This removes the sample admin from this tab.'
+                                                                    : 'This admin can no longer log in to the panel. The audit log keeps their past actions.'
+                                                            }
                                                             confirmLabel="Delete admin"
                                                             onConfirm={() =>
                                                                 router.delete(`/admins/${admin.id}`, {
@@ -200,9 +210,11 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
             <DialogHeader>
                 <DialogTitle>{admin ? `Change ${admin.name}` : 'Add admin'}</DialogTitle>
                 <DialogDescription>
-                    {admin
-                        ? 'Change the details and roles of this admin.'
-                        : 'The new admin logs in with this username and password.'}
+                    {demo
+                        ? 'Use a made-up name and username. The demo does not create logins or use passwords.'
+                        : admin
+                          ? 'Change the details and roles of this admin.'
+                          : 'The new admin logs in with this username and password.'}
                 </DialogDescription>
             </DialogHeader>
 
@@ -230,7 +242,7 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                     />
                     <FieldError message={form.errors.username} />
                 </div>
-                {loginEditable && !isSelf && (
+                {!demo && loginEditable && !isSelf && (
                     <>
                         <div className="grid content-start gap-1.5">
                             <Label htmlFor="admin-password">Password</Label>
@@ -258,7 +270,7 @@ function AdminForm({ admin, roles, viewerIsSuperAdmin, onSaved }: FormProps) {
                         </div>
                     </>
                 )}
-                {admin && (
+                {!demo && admin && (
                     <p className="text-sm text-muted-foreground sm:col-span-2">
                         {isSelf ? (
                             <>

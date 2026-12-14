@@ -1,3 +1,4 @@
+import { DemoPreview } from '@/demo/preview';
 import { Link, router, useForm } from '@inertiajs/react';
 import { PencilIcon, SearchIcon, UploadIcon } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
@@ -97,7 +98,7 @@ export default function Index({
             <PageHeader
                 title="Clothing"
                 description="Choose which outfits players can wear. Restart the emulator and reload the client after making changes."
-                actions={manage && !problem && <Upload converter={converter} />}
+                actions={import.meta.env.MODE !== 'demo' && manage && !problem && <Upload converter={converter} />}
             />
             <div className="grid min-w-0 gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -244,14 +245,18 @@ export default function Index({
                             <ul className="divide-y rounded-xl border bg-card shadow-xs">
                                 {sets.map((set) => (
                                     <li key={`${set.kind}-${set.id}`} className="flex min-w-0 items-center gap-3 p-4">
-                                        <AssetPreview
-                                            name={set.libraries.join(', ') || `${set.kind}-${set.id}`}
-                                            fullSize={
-                                                set.libraries.length === 1
-                                                    ? `https://www.habboassets.com/imaging/clothing/${encodeURIComponent(set.libraries[0])}.png?set=${set.id}`
-                                                    : `https://www.habboassets.com/imaging/clothing/set/${set.id}.png`
-                                            }
-                                        />
+                                        {import.meta.env.MODE === 'demo' ? (
+                                            <DemoPreview name={set.libraries[0]} />
+                                        ) : (
+                                            <AssetPreview
+                                                name={set.libraries.join(', ') || `${set.kind}-${set.id}`}
+                                                fullSize={
+                                                    set.libraries.length === 1
+                                                        ? `https://www.habboassets.com/imaging/clothing/${encodeURIComponent(set.libraries[0])}.png?set=${set.id}`
+                                                        : `https://www.habboassets.com/imaging/clothing/set/${set.id}.png`
+                                                }
+                                            />
+                                        )}
                                         <div className="min-w-0 flex-1">
                                             <h2 className="text-sm font-medium wrap-anywhere">
                                                 {set.libraries.join(', ') || 'Unmapped set'}
@@ -621,12 +626,16 @@ function Sync({ libraries, manage }: { libraries: Library[]; manage: boolean }) 
                             key={id}
                             className="flex items-center gap-3 rounded-xl border bg-card p-3 font-normal shadow-xs has-checked:border-primary has-checked:bg-primary/5"
                         >
-                            <AssetPreview
-                                name={lib.name}
-                                thumbnail={lib.preview}
-                                fullSize={`https://www.habboassets.com/imaging/clothing/${encodeURIComponent(lib.name)}.png?revision=${encodeURIComponent(lib.revision)}`}
-                                className="size-16"
-                            />
+                            {import.meta.env.MODE === 'demo' ? (
+                                <DemoPreview name={lib.name} className="size-16" />
+                            ) : (
+                                <AssetPreview
+                                    name={lib.name}
+                                    thumbnail={lib.preview}
+                                    fullSize={`https://www.habboassets.com/imaging/clothing/${encodeURIComponent(lib.name)}.png?revision=${encodeURIComponent(lib.revision)}`}
+                                    className="size-16"
+                                />
+                            )}
                             <Label className="min-w-0 flex-1 gap-3 font-normal leading-normal">
                                 <span className="grid min-w-0 flex-1 gap-1.5">
                                     <span className="font-medium wrap-anywhere">{lib.name}</span>

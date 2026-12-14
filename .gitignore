@@ -12,6 +12,7 @@
 /.vscode
 /.zed
 /bootstrap/ssr
+/dist
 /node_modules
 /public/build
 /public/hot
@@ -19,3 +20,4 @@
 /target
 Thumbs.db
 /storage/app/*.sqlite*
+/.wrangler/

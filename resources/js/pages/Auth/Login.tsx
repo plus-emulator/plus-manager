@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 export default function Login() {
+    const demo = import.meta.env.MODE === 'demo';
     const { name } = usePage().props;
     const form = useForm({ username: '', password: '', remember: false });
 
@@ -35,43 +36,51 @@ export default function Login() {
                     <form onSubmit={submit} className="grid gap-3 rounded-xl border bg-card p-6 shadow-xs" noValidate>
                         <div className="grid gap-1 pb-2">
                             <h1 className="text-lg font-semibold tracking-tight">Log in</h1>
-                            <p className="text-sm text-muted-foreground">Use the admin account of your hotel.</p>
+                            <p className="text-sm text-muted-foreground">
+                                {demo
+                                    ? 'Continue as Demo owner. No password is needed.'
+                                    : 'Use the admin account of your hotel.'}
+                            </p>
                         </div>
-                        <div className="grid content-start gap-1.5">
-                            <Label htmlFor="username">Username</Label>
-                            <Input
-                                id="username"
-                                name="username"
-                                autoComplete="username"
-                                autoFocus
-                                required
-                                value={form.data.username}
-                                onChange={(event) => form.setData('username', event.target.value)}
-                                aria-invalid={form.errors.username ? true : undefined}
-                            />
-                            <FieldError message={form.errors.username} />
-                        </div>
-                        <div className="grid content-start gap-1.5">
-                            <Label htmlFor="password">Password</Label>
-                            <Input
-                                id="password"
-                                name="password"
-                                type="password"
-                                autoComplete="current-password"
-                                required
-                                value={form.data.password}
-                                onChange={(event) => form.setData('password', event.target.value)}
-                                aria-invalid={form.errors.password ? true : undefined}
-                            />
-                            <FieldError message={form.errors.password} />
-                        </div>
-                        <Label className="font-normal">
-                            <Checkbox
-                                checked={form.data.remember}
-                                onCheckedChange={(checked) => form.setData('remember', checked === true)}
-                            />
-                            Keep me logged in on this device
-                        </Label>
+                        {!demo && (
+                            <>
+                                <div className="grid content-start gap-1.5">
+                                    <Label htmlFor="username">Username</Label>
+                                    <Input
+                                        id="username"
+                                        name="username"
+                                        autoComplete="username"
+                                        autoFocus
+                                        required
+                                        value={form.data.username}
+                                        onChange={(event) => form.setData('username', event.target.value)}
+                                        aria-invalid={form.errors.username ? true : undefined}
+                                    />
+                                    <FieldError message={form.errors.username} />
+                                </div>
+                                <div className="grid content-start gap-1.5">
+                                    <Label htmlFor="password">Password</Label>
+                                    <Input
+                                        id="password"
+                                        name="password"
+                                        type="password"
+                                        autoComplete="current-password"
+                                        required
+                                        value={form.data.password}
+                                        onChange={(event) => form.setData('password', event.target.value)}
+                                        aria-invalid={form.errors.password ? true : undefined}
+                                    />
+                                    <FieldError message={form.errors.password} />
+                                </div>
+                                <Label className="font-normal">
+                                    <Checkbox
+                                        checked={form.data.remember}
+                                        onCheckedChange={(checked) => form.setData('remember', checked === true)}
+                                    />
+                                    Keep me logged in on this device
+                                </Label>
+                            </>
+                        )}
                         <Button type="submit" size="lg" disabled={form.processing}>
                             <PendingLabel pending={form.processing} idle="Log in" busy="Logging in..." />
                         </Button>

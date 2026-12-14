@@ -65,11 +65,14 @@ export default function Index({ database, problem }: { database: Database | null
     const can = useCan();
     const browse = can('database.browse') && database?.browser_enabled;
     const allowQuery = browse && can('database.query');
-    const writes = [
-        can('database.create') && 'INSERT',
-        can('database.edit') && 'UPDATE',
-        can('database.delete') && 'DELETE',
-    ].filter(Boolean);
+    const writes =
+        import.meta.env.MODE === 'demo'
+            ? []
+            : [
+                  can('database.create') && 'INSERT',
+                  can('database.edit') && 'UPDATE',
+                  can('database.delete') && 'DELETE',
+              ].filter(Boolean);
     const check = can('database.manage');
     const analyze = can('database.analyze');
     const allowRows = browse && (can('database.create') || can('database.delete'));

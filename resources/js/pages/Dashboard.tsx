@@ -19,9 +19,11 @@ export default function Dashboard({ emulator, resources }: Props) {
             <PageHeader
                 title="Dashboard"
                 description={
-                    firstName
-                        ? `Welcome back, ${firstName}. Here you control your hotel without a server shell.`
-                        : 'Here you control your hotel without a server shell.'
+                    import.meta.env.MODE === 'demo'
+                        ? 'Try a sample hotel. Imports and server controls are simulated. Refresh this tab to start again.'
+                        : firstName
+                          ? `Welcome back, ${firstName}. Here you control your hotel without a server shell.`
+                          : 'Here you control your hotel without a server shell.'
                 }
             />
             <div className="grid gap-8">
