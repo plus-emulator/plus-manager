@@ -1,5 +1,8 @@
-use std::fs::{self, File, Permissions};
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -184,11 +187,12 @@ struct Change {
 }
 
 impl Change {
-    fn new_file(path: PathBuf, bytes: &[u8], mode: u32) -> io::Result<Self> {
+    fn new_file(path: PathBuf, bytes: &[u8], _mode: u32) -> io::Result<Self> {
         let mut staged =
             NamedTempFile::new_in(path.parent().ok_or_else(|| io::Error::other("Missing figure folder"))?)?;
         staged.write_all(bytes)?;
-        staged.as_file().set_permissions(Permissions::from_mode(mode))?;
+        #[cfg(unix)]
+        staged.as_file().set_permissions(Permissions::from_mode(_mode))?;
         staged.as_file().sync_all()?;
         Ok(Self {
             path,

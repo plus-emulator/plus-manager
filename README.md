@@ -27,6 +27,12 @@ The demo has no upload endpoints. It needs no hotel, database, API key or Manage
 
 Maintainers can publish the built demo to `manager-demo.plusemu.dev` with `npx wrangler@4.151.2 deploy --config wrangler.demo.jsonc` after signing in to the PlusEMU Cloudflare account.
 
+## Windows Server
+
+On a Windows hotel set up with the [PlusEMU installer](https://github.com/plus-emulator/plusemu-installer), open PowerShell as Administrator and run `plusemu-update -InstallManager`. The Windows package includes the web interface and the x64 executable. The installer uses a separate Windows service and keeps the panel database outside the website.
+
+The Linux maintenance helper, systemd, nginx and UFW controls do not manage Windows services, IIS or Windows Firewall. Keep a separate backup of Manager's `.env` and `storage` folder.
+
 ## Connect your hotel
 
 - [Set up HabboAssets and import furniture](docs/habboassets.md). Connect the hotel database, get a free API token for archive searches, and put an item on sale.

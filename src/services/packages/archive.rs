@@ -1,6 +1,9 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
@@ -427,7 +430,11 @@ fn make_dir(path: &Path) -> Result<(), UnpackError> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
         Err(_) => {}
     }
-    DirBuilder::new().mode(0o755).create(path)?;
+    let mut dirs = DirBuilder::new();
+    #[cfg(unix)]
+    dirs.mode(0o755);
+    dirs.create(path)?;
+    #[cfg(unix)]
     fs::set_permissions(path, Permissions::from_mode(0o755))?;
 
     Ok(())
@@ -441,11 +448,11 @@ fn write_file(
     limits: Limits,
     total: &mut u64,
 ) -> Result<(), UnpackError> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(target)?;
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o644);
+    let mut file = options.write(true).create_new(true).open(target)?;
+    #[cfg(unix)]
     file.set_permissions(Permissions::from_mode(0o644))?;
 
     let mut buffer = vec![0; 64 * 1024];

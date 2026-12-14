@@ -1,17 +1,21 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[cfg(unix)]
 use rustix::fs::{Mode, OFlags, open, openat};
 use serde_json::Value;
 use std::fs::File;
 use std::io::Read;
-use std::os::fd::OwnedFd;
+#[cfg(unix)]
+use std::os::fd::OwnedFd as Directory;
 use std::path::Path;
+#[cfg(windows)]
+use std::path::PathBuf as Directory;
 
 use super::{HabboAssets, Result, blocking, valid_name};
 
 const CDN: &str = "https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni";
 const MAX_ICON: u64 = 32 * 1024;
 
-pub struct Icons(Option<OwnedFd>);
+pub struct Icons(Option<Directory>);
 
 pub async fn load<T: Send + 'static>(
     provider: &HabboAssets,
@@ -21,7 +25,8 @@ pub async fn load<T: Send + 'static>(
     blocking(move || Ok(apply(Icons(root.as_deref().and_then(directory))))).await
 }
 
-fn directory(root: &str) -> Option<OwnedFd> {
+#[cfg(unix)]
+fn directory(root: &str) -> Option<Directory> {
     let path = Path::new(root);
     if !path.is_absolute() {
         return None;
@@ -34,6 +39,12 @@ fn directory(root: &str) -> Option<OwnedFd> {
     Some(dir)
 }
 
+#[cfg(windows)]
+fn directory(root: &str) -> Option<Directory> {
+    let path = Path::new(root).join("c_images/hof_furni/icons");
+    path.is_absolute().then_some(path)
+}
+
 impl Icons {
     pub fn get(&self, class: &str, revision: i32) -> Option<String> {
         let name = class.replace('*', "_");
@@ -43,10 +54,28 @@ impl Icons {
         self.local(&name).or_else(|| cdn_icon(&name, revision))
     }
 
-    fn local(&self, name: &str) -> Option<String> {
+    #[cfg(windows)]
+    fn open_icon(&self, name: &str) -> Option<File> {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        let path = self.0.as_ref()?.join(format!("{name}_icon.png"));
+        for component in path.ancestors() {
+            if component.symlink_metadata().ok()?.file_attributes() & REPARSE_POINT != 0 {
+                return None;
+            }
+        }
+        File::open(path).ok()
+    }
+
+    #[cfg(unix)]
+    fn open_icon(&self, name: &str) -> Option<File> {
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let fd = openat(self.0.as_ref()?, format!("{name}_icon.png"), flags, Mode::empty()).ok()?;
-        let file = File::from(fd);
+        Some(File::from(fd))
+    }
+
+    fn local(&self, name: &str) -> Option<String> {
+        let file = self.open_icon(name)?;
         let info = file.metadata().ok()?;
         if !info.is_file() || info.len() > MAX_ICON {
             return None;

@@ -1,5 +1,6 @@
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -164,9 +165,10 @@ impl Assets {
         let folder = folder.to_owned();
 
         tokio::task::spawn_blocking(move || -> io::Result<()> {
-            let mut staged = tempfile::Builder::new()
-                .permissions(fs::Permissions::from_mode(0o644))
-                .tempfile_in(folder)?;
+            let mut builder = tempfile::Builder::new();
+            #[cfg(unix)]
+            builder.permissions(fs::Permissions::from_mode(0o644));
+            let mut staged = builder.tempfile_in(folder)?;
             io::copy(&mut fs::File::open(source)?, staged.as_file_mut())?;
             if overwrite {
                 staged.persist(target)?;

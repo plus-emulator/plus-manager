@@ -1,7 +1,10 @@
 use super::{HotelError, Result};
 use crate::services::habbo_assets::metadata;
-use std::fs::{File, Permissions};
+use std::fs::File;
+#[cfg(unix)]
+use std::fs::Permissions;
 use std::io::{Cursor, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
@@ -116,6 +119,7 @@ impl StagedFiles {
         }
         let mut temp = NamedTempFile::new_in(&dir)?;
         temp.write_all(bytes)?;
+        #[cfg(unix)]
         temp.as_file().set_permissions(Permissions::from_mode(0o644))?;
         temp.as_file().sync_all()?;
         self.0.push((temp, path));
@@ -140,11 +144,11 @@ impl Published {
 
 impl Drop for Published {
     fn drop(&mut self) {
-        use std::os::unix::fs::MetadataExt;
         for (file, path) in &self.0 {
-            if let (Ok(saved), Ok(current)) = (file.metadata(), path.symlink_metadata())
-                && saved.dev() == current.dev()
-                && saved.ino() == current.ino()
+            if path.symlink_metadata().is_ok_and(|m| m.is_file())
+                && let Ok(saved) = file.try_clone().and_then(same_file::Handle::from_file)
+                && let Ok(current) = same_file::Handle::from_path(path)
+                && saved == current
             {
                 let _ = std::fs::remove_file(path);
             }
