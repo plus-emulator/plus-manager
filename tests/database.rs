@@ -203,3 +203,17 @@ async fn database_editors_change_one_catalogue_product_by_both_keys(app: Applica
     }
     Ok(())
 }
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with column grants"]
+async fn database_catalogue_prices_can_change_without_editing_cascading_keys(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    app.post("/database/queries")
+        .acting_as(&owner)
+        .json(json!({"sql":"SELECT id, cost_credits FROM catalog_offers LIMIT 1","page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path("result.columns.0.editable", false)
+        .assert_json_path("result.columns.1.editable", true);
+    Ok(())
+}
