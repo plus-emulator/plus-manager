@@ -556,7 +556,7 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                                                                 <Trash2Icon />
                                                             </Button>
                                                         )}
-                                                        {!complete && !cells.size && (
+                                                        {!online.has(index) && !complete && !cells.size && (
                                                             <span className="text-xs text-muted-foreground">
                                                                 Incomplete row
                                                             </span>
