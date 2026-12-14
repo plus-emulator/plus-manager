@@ -21,6 +21,8 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
     const field = columns.find(({ name }) => name === filter);
     const choices = field ? choicesFor(field.schema) : [];
     const needsValue = operator !== 'IS NULL' && operator !== 'IS NOT NULL';
+    const kind = field?.schema.kind;
+    const numeric = kind === 'integer' || kind === 'decimal';
     const base = 'SELECT * FROM ' + table;
     let next = base;
     if (field) {
@@ -28,7 +30,18 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
         if (needsValue) next += " '" + value.replaceAll("'", "''") + "'";
     }
     if (sort) next += ' ORDER BY ' + sort + ' ' + direction;
-    const tooLong = new TextEncoder().encode(next).length > 4096;
+    let error = '';
+    if (new TextEncoder().encode(next).length > 4096) {
+        error = 'Shorten the filter to keep the query within 4096 bytes.';
+    } else if (needsValue && kind === 'integer' && !/^-?[0-9]+$/.test(value)) {
+        error = 'Enter a whole number, such as 12.';
+    } else if (
+        needsValue &&
+        kind === 'decimal' &&
+        (!/^-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(value) || !Number.isFinite(Number(value)))
+    ) {
+        error = 'Enter a number, such as 12.5.';
+    }
     const names = columns.map(({ name }) => <option key={name}>{name}</option>);
 
     return (
@@ -36,7 +49,7 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
             className="flex flex-wrap items-center gap-2 border-b px-4 py-3 max-sm:*:not-[p]:h-11"
             onSubmit={(event) => {
                 event.preventDefault();
-                if (sql !== next && !tooLong) onApply(next);
+                if (sql !== next && !error) onApply(next);
             }}
         >
             <NativeSelect
@@ -69,7 +82,7 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
                                 <option>&lt;=</option>
                                 <option>&gt;</option>
                                 <option>&gt;=</option>
-                                <option>LIKE</option>
+                                {!numeric && <option>LIKE</option>}
                             </>
                         )}
                         {field.schema.nullable && (
@@ -97,7 +110,9 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
                             <Input
                                 aria-label="Filter value"
                                 autoComplete="off"
-                                required={field.schema.kind === 'integer' || field.schema.kind === 'decimal'}
+                                required={numeric}
+                                aria-invalid={!!error}
+                                aria-describedby={error ? 'filter-status' : undefined}
                                 autoCapitalize="off"
                                 className="flex-1 basis-36"
                                 placeholder={operator === 'LIKE' ? '%text%' : 'Value'}
@@ -127,7 +142,7 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
                     <option value="DESC">Descending</option>
                 </NativeSelect>
             )}
-            <Button type="submit" disabled={next === sql || tooLong}>
+            <Button type="submit" disabled={next === sql || !!error}>
                 Apply
             </Button>
             {(next !== base || sql !== base) && (
@@ -143,10 +158,12 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
                 </Button>
             )}
             {next !== sql && (
-                <p className="flex basis-full items-center text-xs text-muted-foreground" role="status">
-                    {tooLong
-                        ? 'Shorten the filter to keep the query within 4096 bytes.'
-                        : 'Rows update when you choose Apply.'}
+                <p
+                    id="filter-status"
+                    className="flex basis-full items-center text-xs text-muted-foreground"
+                    role="status"
+                >
+                    {error ? <span className="text-destructive">{error}</span> : 'Rows update when you choose Apply.'}
                 </p>
             )}
         </form>

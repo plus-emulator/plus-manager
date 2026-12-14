@@ -39,8 +39,7 @@ export function fieldHint({ kind, min, max, limit }: FieldSchema): string {
 
 export function fieldError(schema: FieldSchema, value: string | null): string | null {
     if (value === null) return schema.allow_null ? null : 'Enter a value.';
-    if (schema.kind === 'enum') return schema.options.includes(value) ? null : 'Choose a listed value.';
-    if (!value) return 'Enter a value.';
+    if (!value && schema.kind !== 'enum') return 'Enter a value.';
     if (schema.limit !== null && Array.from(value).length > schema.limit) {
         return 'Use at most ' + schema.limit + ' characters.';
     }
@@ -48,6 +47,8 @@ export function fieldError(schema: FieldSchema, value: string | null): string | 
         return 'Remove angle brackets, control characters and spaces at either end.';
     }
     switch (schema.kind) {
+        case 'enum':
+            return schema.options.includes(value) ? null : 'Choose a listed value.';
         case 'integer': {
             if (!/^(0|-?[1-9][0-9]{0,19})$/.test(value)) return 'Enter a whole number without leading zeros.';
             const number = BigInt(value);

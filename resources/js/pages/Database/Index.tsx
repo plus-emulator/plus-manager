@@ -189,6 +189,11 @@ export default function Index({ database, problem }: { database: Database | null
                         !result && query.processing && <Notice>Loading rows...</Notice>
                     )}
                     {query.hasErrors && <Alert variant="destructive">{Object.values(query.errors).join(' ')}</Alert>}
+                    {query.hasErrors && !manual && allowQuery && (
+                        <Button variant="outline" className="justify-self-start max-sm:h-11" onClick={editBrowseSql}>
+                            <CodeIcon /> Edit SQL
+                        </Button>
+                    )}
                     {result && (
                         <Results
                             refreshing={query.processing}
