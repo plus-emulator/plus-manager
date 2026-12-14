@@ -280,3 +280,101 @@ async fn database_edits_respect_player_and_room_activity(app: Application) -> la
     .await;
     Ok(())
 }
+
+fn product_edit(changes: serde_json::Value) -> serde_json::Value {
+    json!({
+        "table":"catalog_offer_products","keys":r#"{"offer_id":"5","position":"0"}"#,
+        "changes":changes.to_string(),"confirmation":"catalog_offer_products","current_password":"password"
+    })
+}
+
+#[laravel::test]
+async fn saving_a_row_requires_edit_access_and_a_password(app: Application) -> laravel::Result<()> {
+    let path = "/database/rows";
+    app.put(path).await.assert_redirect_to("/login");
+    let reader = support::admin_with(&[
+        Permission::DatabaseView,
+        Permission::DatabaseBrowse,
+        Permission::DatabaseCreate,
+        Permission::DatabaseDelete,
+    ])
+    .await?;
+    app.put(path).acting_as(&reader).await.assert_forbidden();
+    let owner = User::factory().super_admin().create().await?;
+    let mut body = product_edit(json!([{"column":"amount","original":"1","value":"3"}]));
+    body["current_password"] = json!("wrong");
+    app.put(path)
+        .acting_as(&owner)
+        .json(body)
+        .await
+        .assert_invalid(&["current_password"]);
+    Ok(())
+}
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with column grants"]
+async fn saving_a_row_is_atomic_and_checks_every_field(app: Application) -> laravel::Result<()> {
+    let editor = support::admin_with(&[
+        Permission::DatabaseView,
+        Permission::DatabaseBrowse,
+        Permission::DatabaseEdit,
+    ])
+    .await?;
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let path = "/database/rows";
+    let amount = json!({"column":"amount","original":"1","value":"4"});
+    let furniture = json!({"column":"furniture_id","original":"1","value":"2"});
+    let read = || {
+        sqlx::query_as::<_,(u32,u32)>("SELECT amount, furniture_id FROM catalog_offer_products WHERE offer_id IN (5,6) AND position=0 ORDER BY offer_id").fetch_all(&pool)
+    };
+    for changes in [
+        json!([]),
+        json!([amount, amount]),
+        json!([amount,{"column":"position","original":"0","value":"1"}]),
+        json!([amount,{"column":"furniture_id","original":"9","value":"2"}]),
+        json!([furniture,{"column":"amount","original":"1","value":"1001"}]),
+        json!([amount,{"column":"furniture_id","original":"1","value":" 2"}]),
+        json!([amount,{"column":"product_type","original":"furni","value":"badge"}]),
+    ] {
+        app.put(path)
+            .acting_as(&editor)
+            .json(product_edit(changes))
+            .await
+            .assert_ok()
+            .assert_json_path_where("error", |message: String| !message.is_empty());
+        assert_eq!(read().await.unwrap(), vec![(1, 1), (1, 2)]);
+    }
+    let body = product_edit(json!([amount, furniture]));
+    for (field, invalid) in [("keys", r#"{"offer_id":"5"}"#), ("confirmation", "users")] {
+        let mut bad = body.clone();
+        bad[field] = json!(invalid);
+        app.put(path)
+            .acting_as(&editor)
+            .json(bad)
+            .await
+            .assert_ok()
+            .assert_json_path_where("error", |message: String| !message.is_empty());
+    }
+    app.put(path)
+        .acting_as(&editor)
+        .json(body)
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    assert_eq!(read().await.unwrap(), vec![(4, 2), (1, 2)]);
+    app.assert_database_has("audit_logs", json!({"action":"database.edit","user_id":editor.id}))
+        .await;
+    let revert = product_edit(
+        json!([{"column":"furniture_id","original":"2","value":"1"},{"column":"amount","original":"4","value":"1"}]),
+    );
+    app.put(path)
+        .acting_as(&editor)
+        .json(revert)
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    assert_eq!(read().await.unwrap(), vec![(1, 1), (1, 2)]);
+    Ok(())
+}
