@@ -117,7 +117,7 @@ impl Files {
                     import.library.name
                 ));
             }
-            pending.push(Change::bundle(path, &bundle).map_err(io_problem)?);
+            pending.push(Change::new_file(path, &bundle, 0o644).map_err(io_problem)?);
         }
         let changes = [
             (1, "FigureMap.json", self.map.as_str(), map),
@@ -137,7 +137,7 @@ impl Files {
             }
             let target = &self.paths[index];
             if index == 3 && self.pending.is_none() {
-                pending.push(Change::bundle(target.clone(), updated.as_bytes()).map_err(io_problem)?);
+                pending.push(Change::new_file(target.clone(), updated.as_bytes(), 0o600).map_err(io_problem)?);
                 continue;
             }
             if read(target)? != original {
@@ -184,11 +184,11 @@ struct Change {
 }
 
 impl Change {
-    fn bundle(path: PathBuf, bytes: &[u8]) -> io::Result<Self> {
-        let mut staged = tempfile::Builder::new()
-            .permissions(Permissions::from_mode(0o644))
-            .tempfile_in(path.parent().ok_or_else(|| io::Error::other("Missing figure folder"))?)?;
+    fn new_file(path: PathBuf, bytes: &[u8], mode: u32) -> io::Result<Self> {
+        let mut staged =
+            NamedTempFile::new_in(path.parent().ok_or_else(|| io::Error::other("Missing figure folder"))?)?;
         staged.write_all(bytes)?;
+        staged.as_file().set_permissions(Permissions::from_mode(mode))?;
         staged.as_file().sync_all()?;
         Ok(Self {
             path,
