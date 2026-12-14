@@ -86,6 +86,10 @@ pub async fn store(
     if rate_limit::attempt(&key, Limit::per_minute(5)).await?.is_err() {
         invalid!(code => "Too many attempts. Try again in a minute.");
     }
+    let daily = format!("two-factor-day:{}", user.id);
+    if rate_limit::attempt(&daily, Limit::per_day(20)).await?.is_err() {
+        invalid!(code => "You reached the daily limit for verification attempts. Try again tomorrow.");
+    }
     let ip = input.request().ip();
     let redirect = match Access::for_user(user.id, &session).await? {
         Access::Allowed => return Ok(Redirect::to("/")),
@@ -112,6 +116,7 @@ pub async fn store(
         }
     };
     inertia.clear_history();
+    rate_limit::clear(&daily).await?;
     rate_limit::clear(&key).await?;
     Ok(redirect)
 }

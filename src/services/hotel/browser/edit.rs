@@ -173,10 +173,11 @@ impl Browser {
             .map(|(key, id)| format!("{key}={id}"))
             .collect::<Vec<_>>()
             .join(", ");
-        Ok(PendingEdit {
-            target: format!("{}.{} ({row})", schema.name, field.name),
-            tx,
-        })
+        let mut target = format!("{}.{} ({row})", schema.name, field.name);
+        if field.integer {
+            target.push_str(&format!(" {original} -> {value}"));
+        }
+        Ok(PendingEdit { target, tx })
     }
 }
 

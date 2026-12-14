@@ -15,9 +15,9 @@ SELECT id, caption FROM catalog_pages WHERE caption LIKE 'Furni%' ORDER BY id LI
 
 Include the primary key in the result. Choose **Edit row** and select a field or use the pencil next to the value. Review the row key and both values, type the table and column name, and enter your current Manager password. Five failed confirmations block further attempts for 15 minutes.
 
-Only fields marked with `+` in [the column list](../database/browser-columns.txt) can change. Edits require a complete numeric primary key, the original value and a matching database grant. Nulls, truncated values, occupied rooms and online users are protected. Tables with update triggers, automatic timestamp updates or cascading updates on mutable keys are read-only. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
+Only fields marked with `+` in [the column list](../database/browser-columns.txt) can change. Edits require a complete numeric primary key, the original value and a matching database grant. Nulls, truncated values, occupied rooms and online users are protected. Wait until a player is offline and the room is empty before editing related records, including balances, items and bots. Tables with update triggers, automatic timestamp updates or cascading updates on mutable keys are read-only. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
 
-Manager checks the saved value before committing. A pending audit entry identifies the admin, field and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log leaves out passwords, query text and cell values. Keep backups for recovery. A running emulator may cache data until you reload it.
+Manager checks the saved value before committing. A pending audit entry identifies the admin, field and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log records the previous and new values for integer edits. It leaves out passwords, query text and text values. Keep backups for recovery. A running emulator may cache data until you reload it.
 
 ## Create or delete a row
 

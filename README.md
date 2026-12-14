@@ -17,7 +17,7 @@ After an upgrade, run `./plus-manager migrate --force` from the installation dir
 
 A super admin can open **Account > Panel security**, enable **Require two-factor authentication for all admins**, confirm their password and save. This setting starts off. It applies to the whole panel, including existing sessions and the super admin who enables it.
 
-Each admin scans a QR code with an authenticator app or enters the setup key. Enter the current password and the six-digit code. Save the eight single-use recovery codes somewhere private. Manager shows them once. At the next login, use a fresh authenticator code or an unused recovery code.
+Each admin scans a QR code with an authenticator app or enters the setup key. Enter the current password and the six-digit code. Save the eight single-use recovery codes somewhere private. Manager shows them once. At the next login, use a fresh authenticator code or an unused recovery code. Each account has a limit of five failed attempts per minute and 20 per day. A successful verification clears both counters.
 
 Turning off the requirement allows accounts without an authenticator to continue. Enrolled accounts still need their second factor.
 
