@@ -51,8 +51,8 @@ jobs:
             - name: Lint
               run: cargo clippy --all-targets -- -D warnings
 
-            - name: Check maintenance helper
-              run: python3 -B -m unittest discover -s tests -p 'test_maintenance*.py'
+            - name: Check server scripts
+              run: python3 -B -m unittest discover -s tests -p 'test_*.py'
 
             - name: Test
               run: cargo test --locked

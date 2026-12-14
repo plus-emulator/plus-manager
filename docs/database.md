@@ -43,15 +43,15 @@ Manager saves the changed fields together. If a changed field no longer matches 
 
 Manager follows the MariaDB grants of the browser account. You can edit a column when the account has `UPDATE` on it. Only two kinds of column are read-only in the form. MariaDB computes generated columns itself. Manager cannot write `bit`, `vector` and geometry types.
 
-Text can contain any characters, including HTML, line breaks and spaces at either end. Manager stores the text exactly as you enter it. MariaDB still applies its own rules. These include unique indexes, foreign keys, triggers and automatic timestamps.
+Text can contain any characters, including HTML, line breaks and spaces at either end. Manager stores the text exactly as you enter it. Each line keeps the line ending it had before your edit. MariaDB still applies its own rules. These include unique indexes, foreign keys, triggers and automatic timestamps.
 
 Edits need the complete primary key and the original value. A key can be a number, text, a date or binary data. Manager matches key values exactly, so `1` and `001` are different rows. You can change a key value. Check the tables that refer to it first, because Manager does not update them. The form loads values of up to 65,535 characters. Change longer values with a database client.
 
 For `users`, staff with `database.edit` can change offline players' usernames, ranks, password hashes and every other field. This includes changing a player's staff access. Give this permission only to trusted staff. Online rows show **Online** instead of **Edit row**. Manager checks the player's status again when saving. If the player logs in, wait for them to log out and refresh the table.
 
-Occupied rooms and online users are protected. Wait until a player is offline and the room is empty before editing related records, including balances, items and bots. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
+Occupied rooms and online users are protected, because the emulator keeps their data in memory. Manager refuses a change to a row while the player in its `user_id` column is online or the room in its `room_id` column has players in it. The same rule applies when you move a row to another player or room. It also covers rows that belong to an item or a bot, such as wired settings, presents and bot speech. Other tables have no such check. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
 
-Manager checks all saved values before committing. A pending audit entry identifies the admin, fields and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log records the previous and new values for integer edits. It leaves out passwords, query text and text values. Keep backups for recovery. A running emulator may cache data until you reload it.
+Manager checks all saved values before committing. A pending audit entry identifies the admin, fields and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log records the previous and new values for integer edits. It leaves out passwords, query text and text values. It names the row by its key. A text key is cut to its first 16 characters. Keep backups for recovery. A running emulator may cache data until you reload it.
 
 ## Create or delete a row
 
@@ -127,7 +127,7 @@ mariadb plus -NBe 'SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS
 less rows.sql
 ```
 
-Check the output before applying it. This grants the browser account permission to insert and delete rows on the listed tables. Remove the entire grant line for any table you want to exclude. Database grants cover the whole account, while Manager checks each admin's role.
+Check the output before applying it. This grants the browser account permission to insert and delete rows on the listed tables. It does not change which columns the account can read or update. Remove the entire grant line for any table you want to exclude. Database grants cover the whole account, while Manager checks each admin's role.
 
 ```sh
 mariadb < rows.sql

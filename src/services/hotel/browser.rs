@@ -17,6 +17,7 @@ use super::{HotelError, Result, connection_pool};
 pub use edit::{Change, PendingEdit};
 
 const LIST_VALUE_CHARS: usize = 512;
+const AUDIT_KEY_CHARS: usize = 16;
 const QUERY_INTERRUPTED: &str = "70100";
 
 pub struct Browser {
@@ -281,6 +282,13 @@ impl Column {
             self.text()
         } else {
             self.quoted()
+        }
+    }
+
+    pub(super) fn audit_label(&self, value: &str) -> String {
+        match value.char_indices().nth(AUDIT_KEY_CHARS) {
+            Some((end, _)) if !self.integer => format!("{}…", &value[..end]),
+            _ => value.to_owned(),
         }
     }
 

@@ -98,8 +98,10 @@ function hasLineBreak(text: string | null | undefined) {
     return !!text && /[\r\n]/.test(text);
 }
 
-function lineEnding(text: string | null | undefined) {
-    return text?.includes('\r\n') ? '\r\n' : text?.includes('\r') ? '\r' : '\n';
+function withLineEndings(text: string, original: string | null | undefined) {
+    const endings = original?.match(/\r\n|\r|\n/g) ?? [];
+    let line = 0;
+    return text.replace(/\n/g, () => endings[line++] ?? endings[0] ?? '\n');
 }
 
 export function Field({ name, schema, value, original, primary, readOnly, onChange, inputRef }: Props) {
@@ -178,7 +180,7 @@ export function Field({ name, schema, value, original, primary, readOnly, onChan
                             {...text}
                             rows={3}
                             value={(value ?? '').replace(/\r\n?/g, '\n')}
-                            onChange={(event) => onChange(event.target.value.replace(/\n/g, lineEnding(original)))}
+                            onChange={(event) => onChange(withLineEndings(event.target.value, original))}
                             className="min-h-20 w-full min-w-0 resize-y rounded-lg border border-input bg-transparent px-2.5 py-2 font-mono text-base outline-none read-only:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm dark:bg-input/30"
                         />
                     ) : (

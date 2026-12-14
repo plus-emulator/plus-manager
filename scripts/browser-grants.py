@@ -14,6 +14,9 @@ def identifier(value):
 def grants(database, account):
     pattern = identifier(database).replace("_", r"\_")
     yield f"GRANT SELECT, UPDATE ON {pattern}.* TO {account};"
+
+
+def guard(database, account):
     yield "CREATE DATABASE IF NOT EXISTS plus_manager_guard;"
     yield f"""CREATE SQL SECURITY DEFINER VIEW IF NOT EXISTS plus_manager_guard.row_tables AS
 SELECT t.TABLE_SCHEMA AS db_name, t.TABLE_NAME AS table_name
@@ -42,7 +45,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Print the MariaDB grants for the Plus Manager browser account.")
     parser.add_argument("database")
     parser.add_argument("--host", choices=["localhost", "127.0.0.1", "%"], default="localhost")
-    parser.add_argument("--row-actions", action="store_true", help="Also allow creating and deleting rows in the reviewed tables")
+    parser.add_argument("--row-actions", action="store_true", help="Print the grants for creating and deleting rows in the reviewed tables instead")
     args = parser.parse_args()
     inventory = {}
     for line in sys.stdin:
@@ -52,7 +55,5 @@ if __name__ == "__main__":
         parser.error("Expected the PlusEMU column inventory on stdin")
     identifier(args.database)
     account = f"'plus_browser'@'{args.host}'"
-    statements = list(grants(args.database, account))
-    if args.row_actions:
-        statements += row_grants(args.database, account, inventory)
-    print("\n".join(statements))
+    access = row_grants(args.database, account, inventory) if args.row_actions else grants(args.database, account)
+    print("\n".join([*guard(args.database, account), *access]))

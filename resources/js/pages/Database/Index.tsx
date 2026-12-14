@@ -14,7 +14,7 @@ import {
     RefreshCwIcon,
     Trash2Icon,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Notice } from '@/components/hotel-editor';
@@ -64,6 +64,7 @@ export default function Index({ database, problem }: { database: Database | null
     const [search, setSearch] = useState('');
     const [rowActionsOnly, setRowActionsOnly] = useState(false);
     const [view, setView] = useState<'tables' | 'editor' | 'results'>('tables');
+    const [shown, setShown] = useState<Result | null>(null);
     const [manual, setManual] = useState(false);
     const [draft, setDraft] = useState('');
     const query = useHttp<Query, Response>({ sql: '', page: 1, sort: null, descending: false });
@@ -88,7 +89,7 @@ export default function Index({ database, problem }: { database: Database | null
                 row.name.toLowerCase().includes(search.toLowerCase()),
         ) ?? [];
     const browsing = browse && view !== 'tables';
-    const result = view === 'results' ? query.response?.result : null;
+    const result = view === 'results' ? shown : null;
     const sort = query.data.sort ? { column: query.data.sort, descending: query.data.descending } : null;
 
     function queryFailed(message: string) {
@@ -125,18 +126,26 @@ export default function Index({ database, problem }: { database: Database | null
             tableScroll.current = window.scrollY;
             window.scrollTo(0, 0);
         }
+        const previous = result && !result.preview ? query.data : null;
         query.setData({ sql, page, sort: order?.column ?? null, descending: order?.descending ?? false });
         query.clearErrors();
+        let failure: string;
         try {
             const response = await query.post('/database/queries');
-            if (response?.result) setView('results');
-            else {
-                setView('editor');
-                if (response !== undefined) query.setError('sql', response?.error ?? 'Could not load the rows.');
+            if (response?.result) {
+                setShown(response.result);
+                setView('results');
+                return;
             }
+            if (response === undefined) return setView('editor');
+            failure = response.error ?? 'Could not load the rows.';
         } catch {
-            queryFailed('Could not run the query. Refresh the page and check your access.');
+            failure = 'Could not run the query. Refresh the page and check your access.';
         }
+        if (previous) {
+            query.setData(previous);
+            toast.error(failure);
+        } else queryFailed(failure);
     }
 
     return (
@@ -395,6 +404,17 @@ function Results({ browse, refreshing, result, page, onPage, onSort, onSaved, on
     const allowEdit = rows.some(({ edits }) => edits);
     const showActions = allowEdit || allowDelete || (canEdit && online.size > 0);
 
+    const section = useRef<HTMLElement>(null);
+    const sorting = useRef<string | null>(null);
+    useEffect(() => {
+        const column = sorting.current;
+        if (refreshing || !column) return;
+        sorting.current = null;
+        if (document.activeElement === document.body) {
+            section.current?.querySelector<HTMLElement>('[data-column="' + CSS.escape(column) + '"]')?.focus();
+        }
+    }, [refreshing]);
+
     function saved(message: string, nextPage = page) {
         setAction(null);
         onSaved(message, nextPage);
@@ -423,6 +443,7 @@ function Results({ browse, refreshing, result, page, onPage, onSort, onSaved, on
 
     return (
         <section
+            ref={section}
             inert={refreshing}
             aria-busy={refreshing}
             className="min-w-0 rounded-xl border bg-card text-sm shadow-xs"
@@ -539,7 +560,10 @@ function Results({ browse, refreshing, result, page, onPage, onSort, onSaved, on
                                             key={column.name}
                                             column={column}
                                             order={result.order?.column === column.name ? result.order : null}
-                                            onSort={onSort}
+                                            onSort={(order) => {
+                                                sorting.current = order.column;
+                                                onSort(order);
+                                            }}
                                         />
                                     ))}
                                 </TableRow>
@@ -674,6 +698,7 @@ function SortHead({ column, order, onSort }: { column: Column; order: Order | nu
             <button
                 type="button"
                 title={'Sort ' + column.name + ' ' + next}
+                data-column={column.name}
                 data-sorted={!!order}
                 className="group/sort flex h-9 w-full items-center gap-1 rounded-md px-2 text-left outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[sorted=true]:text-foreground max-sm:h-11"
                 onClick={() => onSort({ column: column.name, descending: next === 'descending' })}

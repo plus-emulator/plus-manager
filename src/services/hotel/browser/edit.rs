@@ -50,7 +50,25 @@ pub(super) fn online_player() -> HotelError {
     HotelError::Content("This player is online. Wait for them to log out, then refresh the row.".into())
 }
 
-pub(super) fn activity_guard(table: &str) -> Option<String> {
+const ONLINE_PLAYER: (&str, &str) = (
+    "NOT EXISTS (SELECT 1 FROM users u WHERE u.id=",
+    " AND NOT (u.online <=> 0))",
+);
+const OCCUPIED_ROOM: (&str, &str) = (
+    "NOT EXISTS (SELECT 1 FROM rooms r WHERE r.id=",
+    " AND NOT (r.users_now <=> 0))",
+);
+
+fn reference(column: &str) -> Option<(&'static str, &'static str)> {
+    match column {
+        "user_id" => Some(ONLINE_PLAYER),
+        "room_id" => Some(OCCUPIED_ROOM),
+        _ => None,
+    }
+}
+
+pub(super) fn activity_guard(schema: &Table) -> Option<String> {
+    let table = schema.name.as_str();
     let offline = |owner: &str| format!("EXISTS (SELECT 1 FROM users u WHERE u.id={owner} AND u.online=0)");
     let empty =
         |room: &str| format!("({room}=0 OR EXISTS (SELECT 1 FROM rooms r WHERE r.id={room} AND r.users_now=0))");
@@ -72,10 +90,25 @@ pub(super) fn activity_guard(table: &str) -> Option<String> {
         "rooms" => "users_now=0".into(),
         "user_statistics" => offline("user_statistics.id"),
         "user_achievements" => offline("user_achievements.userid"),
-        "user_presents" | "room_items_moodlight" | "room_music_players" | "wired_labels" | "wired_link_endpoints" => {
-            child("items", "item_id")
-        }
-        "room_items_toner" => child("items", "id"),
+        "user_presents"
+        | "room_items_moodlight"
+        | "room_music_players"
+        | "items_builders_club"
+        | "wired_chests"
+        | "wired_contracts"
+        | "wired_item_configurations"
+        | "wired_labels"
+        | "wired_link_endpoints"
+        | "wired_reward_state"
+        | "wired_web_api_keys" => child("items", "item_id"),
+        "room_items_toner" | "items_groups" => child("items", "id"),
+        "room_items_tele_links" => format!(
+            "{} AND {}",
+            child("items", "tele_one_id"),
+            child("items", "tele_two_id")
+        ),
+        "wired_shared_variable_addons" => child("items", "reference_item_id"),
+        "wired_variable_values" => child("items", "definition_id"),
         "room_music_playlist" => child("items", "player_id"),
         "bots_monsterplants" => child("bots", "pet_id"),
         "bots_petdata" => child("bots", "id"),
@@ -87,9 +120,20 @@ pub(super) fn activity_guard(table: &str) -> Option<String> {
             empty("p.room_id")
         ),
         "wired_link_networks" => offline("wired_link_networks.owner_id"),
-        "camera_quota" | "snowwar_game_tokens" | "snowwar_scores" => offline(&format!("`{table}`.user_id")),
-        _ if table.starts_with("user_") || table.starts_with("users_") => offline(&format!("`{table}`.user_id")),
-        _ => return None,
+        _ => {
+            let rules = schema
+                .columns
+                .iter()
+                .filter_map(|column| {
+                    let (before, after) = reference(&column.name)?;
+                    Some(format!("{before}`{table}`.{}{after}", column.quoted()))
+                })
+                .collect::<Vec<_>>();
+            if rules.is_empty() {
+                return None;
+            }
+            rules.join(" AND ")
+        }
     })
 }
 
@@ -189,8 +233,17 @@ impl Browser {
             field.push_value(&mut query, &change.value);
         }
         query.push(" WHERE ");
-        if let Some(condition) = activity_guard(&schema.name) {
+        if let Some(condition) = activity_guard(&schema) {
             query.push(condition).push(" AND ");
+        }
+        for (field, change) in &fields {
+            if let Some((before, after)) = reference(&field.name)
+                && change.value.is_some()
+            {
+                query.push(before);
+                field.push_value(&mut query, &change.value);
+                query.push(after).push(" AND ");
+            }
         }
         for (key, original, _) in &ids {
             query.push(format!("{}=", key.quoted()));
@@ -258,7 +311,7 @@ impl Browser {
         }
         let row = ids
             .iter()
-            .map(|(key, id, _)| format!("{}={}", key.name, id.as_deref().unwrap_or_default()))
+            .map(|(key, id, _)| format!("{}={}", key.name, key.audit_label(id.as_deref().unwrap_or_default())))
             .collect::<Vec<_>>()
             .join(", ");
         let target = fields

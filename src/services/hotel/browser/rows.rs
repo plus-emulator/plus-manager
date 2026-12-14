@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, Row};
 
-use super::schema::{self, Schema};
+use super::schema::{self, Schema, VALUE_CHARS};
 use super::{Browser, Column, HotelError, MySql, PendingEdit, QueryBuilder, Result, Table, unavailable};
 
 type Values = BTreeMap<String, Option<String>>;
@@ -318,7 +318,7 @@ async fn delete(conn: &mut MySqlConnection, table: &Table, values: &Values) -> R
     let mut terms = query.separated(" AND ");
     for column in &table.columns {
         let value = values.get(&column.name).ok_or_else(unavailable)?.as_deref();
-        if value.is_some_and(|s| s.chars().count() > 512 || s.ends_with('…')) {
+        if value.is_some_and(|s| s.chars().count() > VALUE_CHARS) {
             return Err(unavailable());
         }
         if column.primary {
