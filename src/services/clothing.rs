@@ -138,6 +138,10 @@ impl Clothing {
     }
 }
 
+fn library_base(name: &str, revision: &str) -> String {
+    format!("{PROVIDER}/{name}/{}/", revision.replace('%', "%25"))
+}
+
 async fn previews(
     provider: &HabboAssets,
     installed: HashSet<String>,
@@ -164,7 +168,7 @@ async fn previews(
         .filter_map(|row| {
             let name = row["name"].as_str().filter(|v| valid_name(v))?;
             let revision = row["revision"].as_str().filter(|v| valid_revision(v))?;
-            let prefix = format!("{PROVIDER}/{name}/{revision}/");
+            let prefix = library_base(name, revision);
             let preview = row["preview"]
                 .as_str()
                 .filter(|v| v.starts_with(&prefix) && v.ends_with(".png") && !v.contains(".."))
@@ -174,7 +178,7 @@ async fn previews(
                 revision: revision.into(),
                 preview,
                 installed: installed.contains(&name.to_ascii_lowercase()),
-                wearable: row["wearable"] == true,
+                wearable: revision != metadata::UNVERSIONED && row["wearable"] == true,
                 downloadable: row["nitro"] == format!("{prefix}{name}.nitro"),
                 pending: pending.iter().any(|item| item.name.eq_ignore_ascii_case(name)),
             })
@@ -262,7 +266,7 @@ impl Import {
                     return Err(format!("{name} changed. Refresh the list before importing."));
                 }
                 let nitro = provider
-                    .download(&format!("{PROVIDER}/{name}/{revision}/{name}.nitro"))
+                    .download(&format!("{}{name}.nitro", library_base(name, revision)))
                     .await?;
                 let bundle = provider.convert(name, &nitro).await?;
                 total += bundle.len();

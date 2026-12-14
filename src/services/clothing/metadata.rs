@@ -32,14 +32,19 @@ pub fn valid_name(name: &str) -> bool {
     name.len() <= 64 && crate::services::habbo_assets::valid_name(name)
 }
 
+pub const UNVERSIONED: &str = "%%REVISION%%";
+
 pub fn valid_revision(revision: &str) -> bool {
-    (1..=12).contains(&revision.len()) && revision.bytes().all(|c| c.is_ascii_digit())
+    revision == UNVERSIONED || (1..=12).contains(&revision.len()) && revision.bytes().all(|c| c.is_ascii_digit())
 }
 
 impl Library {
     pub fn parse(info: &Value, keep_pending: bool) -> Result<Self, String> {
         let name = info["library"].as_str().filter(|v| valid_name(v)).ok_or(INVALID)?;
         let revision = info["latest"].as_str().filter(|v| valid_revision(v)).ok_or(INVALID)?;
+        if revision == UNVERSIONED && !(keep_pending && info["figuremap"].is_null()) {
+            return Err(INVALID.into());
+        }
         let parts = if keep_pending && info["figuremap"].is_null() {
             Vec::new()
         } else {
