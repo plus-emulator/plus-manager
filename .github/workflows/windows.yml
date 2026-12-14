@@ -1,0 +1,61 @@
+name: Windows package
+
+on:
+    pull_request:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    windows:
+        runs-on: windows-2025
+        env:
+            CARGO_INCREMENTAL: 0
+            CARGO_PROFILE_TEST_DEBUG: 0
+            CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - run: cargo test --locked --test install
+            - run: cargo build --locked --release
+            - name: Start the packaged Manager and check login
+              shell: pwsh
+              run: |
+                  $ErrorActionPreference = 'Stop'
+                  $PSNativeCommandUseErrorActionPreference = $true
+                  New-Item -ItemType Directory -Path package, package/resources, package/storage, package/storage/app, package/storage/logs
+                  Copy-Item target/release/plus-manager.exe, .env.example package
+                  Copy-Item public package -Recurse
+                  Copy-Item resources/views package/resources -Recurse
+                  Compress-Archive -Path package/* -DestinationPath plus-manager-windows-x86_64.zip
+                  Expand-Archive plus-manager-windows-x86_64.zip smoke
+                  Set-Location smoke
+                  New-Item -ItemType Directory -Force storage/app, storage/logs
+                  Copy-Item .env.example .env
+                  ./plus-manager.exe key:generate
+                  ./plus-manager.exe migrate --force
+                  $admin = ./plus-manager.exe manager:install
+                  if (-not ($admin -match 'Password:')) { throw 'No first login' }
+                  $process = Start-Process ./plus-manager.exe -ArgumentList 'serve --host 127.0.0.1 --port 8000' -PassThru
+                  try {
+                      Start-Sleep 3
+                      $response = Invoke-WebRequest http://127.0.0.1:8000/login
+                      if ($response.Content -notmatch 'Plus Manager') { throw 'Missing login page' }
+                  } finally {
+                      if (!$process.HasExited) { $process.Kill() }
+                  }
+            - uses: actions/upload-artifact@v6
+              with:
+                  name: windows
+                  path: plus-manager-windows-x86_64.zip
+                  if-no-files-found: error
