@@ -703,18 +703,24 @@ async fn catalogue_icons_only_serve_supported_artwork(app: Application) -> larav
     let icons = roots.furniture().join("icons");
     fs::create_dir(&icons)?;
     fs::write(icons.join("chair_icon.png"), GIF)?;
+    let previews = roots.furniture().join("previews");
+    fs::create_dir(&previews)?;
+    fs::write(previews.join("block_2_icon.png"), GIF)?;
+    std::os::unix::fs::symlink(icons.join("chair_icon.png"), previews.join("link_icon.png"))?;
     fs::write(roots.badges().join("icon_5.png"), GIF)?;
     std::os::unix::fs::symlink(roots.badges().join("notes.txt"), icons.join("secret_icon.png"))?;
     app.swap(Assets::new(AssetsConfig {
         roots: format!(
-            "Catalogue images={},Furniture={}",
+            "Catalogue images={},Catalogue icons={},Furniture={}",
             text(&roots.badges()),
+            text(&previews),
             text(&roots.furniture())
         ),
         max_upload_mb: 64,
     }));
     for (query, kind) in [
         ("kind=furni&name=chair", "image/png"),
+        ("kind=furni&name=block*2", "image/png"),
         ("kind=page&name=5", "image/png"),
         ("kind=header&name=ADM", "image/gif"),
     ] {
@@ -728,6 +734,7 @@ async fn catalogue_icons_only_serve_supported_artwork(app: Application) -> larav
     }
     for query in [
         "kind=furni&name=secret",
+        "kind=furni&name=link",
         "kind=page&name=vip",
         "kind=header&name=..%2Fnotes",
         "kind=other&name=chair",
