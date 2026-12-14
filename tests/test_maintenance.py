@@ -216,6 +216,13 @@ class MaintenanceTests(unittest.TestCase):
                     jobs.run_job("backup", scope)
         self.calls.assert_not_called()
 
+    def test_missing_installer_disables_selection_without_breaking_status(self):
+        with patch.object(jobs, "BACKUP", str(self.root / "missing")):
+            self.assertFalse(jobs.selective_backups())
+            with self.assertRaises(ValueError):
+                jobs.run_job("backup", "files")
+        self.calls.assert_not_called()
+
     def test_failed_upload_is_distinct_from_failed_local_backup(self):
         self.install_assets()
         self.calls.side_effect = subprocess.CalledProcessError(74, [jobs.BACKUP])
