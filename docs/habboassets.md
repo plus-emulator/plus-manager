@@ -19,7 +19,10 @@ Back up the hotel database and asset folders together before importing. Only use
    | Feature | MariaDB permissions |
    | --- | --- |
    | Furniture | `SELECT` on `furniture` to browse, `INSERT` to import and `UPDATE` to edit |
-   | Catalogue | `SELECT` on `furniture`, `catalog_pages`, `catalog_offers`, `catalog_page_offers` and `catalog_offer_products`. To create pages and offers, add `INSERT` on the four catalogue tables. To edit them, add `UPDATE` on `catalog_pages` and `catalog_offers`. |
+   | Browse the catalogue | `SELECT` on `furniture`, `catalog_pages`, `catalog_page_images`, `catalog_page_texts`, `catalog_offers`, `catalog_page_offers` and `catalog_offer_products` |
+   | Create catalogue pages, offers and bundles | `INSERT` on `catalog_pages`, `catalog_offers`, `catalog_page_offers` and `catalog_offer_products` |
+   | Edit or move pages and offers | `UPDATE` on `catalog_pages` and `catalog_offers`, plus `UPDATE` on the `page_id` and `position` columns of `catalog_page_offers` |
+   | Remove offers from a page or delete empty pages | `DELETE` on `catalog_page_offers` and `catalog_pages` |
    | Hotel settings | `SELECT` on `server_settings` to read and `UPDATE` to edit |
    | Database checks | `SELECT` for `CHECK TABLE QUICK`. Add `INSERT` for `ANALYZE TABLE`. These checks cover `catalog_pages`, `catalog_offers`, `furniture` and `server_settings`. |
 

@@ -1,11 +1,21 @@
+mod placements;
+mod tree;
+
 use super::{Hotel, HotelError, Result};
+pub use placements::{Bundle, MoveOffers, OfferPrices, Removal};
 use serde::Serialize;
-use sqlx::FromRow;
+use sqlx::{FromRow, MySql, MySqlConnection, QueryBuilder};
+pub use tree::MovePage;
 
 #[derive(Serialize, FromRow)]
 struct Page {
     id: i32,
     caption: String,
+    icon: i32,
+    layout: String,
+    header: Option<String>,
+    offer_count: i64,
+    can_delete: bool,
     position: i32,
     visible: bool,
     enabled: bool,
@@ -21,6 +31,28 @@ struct Offer {
     points_type: u32,
     enabled: bool,
     placements: i64,
+    position: i32,
+    #[sqlx(skip)]
+    products: Vec<Product>,
+}
+
+#[derive(Serialize, FromRow)]
+struct Product {
+    #[serde(skip)]
+    offer_id: i32,
+    kind: String,
+    furniture_id: Option<u32>,
+    item_name: Option<String>,
+    public_name: Option<String>,
+    amount: u32,
+    extra_param: String,
+}
+
+#[derive(Serialize, FromRow)]
+pub struct FurnitureChoice {
+    id: u32,
+    item_name: String,
+    public_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -29,6 +61,7 @@ pub struct Catalogue {
     selected: Option<i32>,
     offers: Vec<Offer>,
     more: bool,
+    next_offer_id: Option<i32>,
 }
 
 #[laravel::input]
@@ -61,38 +94,126 @@ fn missing_page() -> HotelError {
     HotelError::Content("Choose an existing catalogue page. Refresh the list and try again.".into())
 }
 
+async fn lock_page(conn: &mut MySqlConnection, id: i32) -> Result<()> {
+    sqlx::query("SELECT id FROM catalog_pages WHERE id=? AND catalog_mode='NORMAL' FOR UPDATE")
+        .bind(id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(missing_page)?;
+    Ok(())
+}
+
+async fn append_offer(conn: &mut MySqlConnection, page_id: i32, offer_id: u64) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO catalog_page_offers (page_id, offer_id, position)
+         SELECT ?, ?, COALESCE(MAX(position), -1) + 1 FROM catalog_page_offers WHERE page_id=?",
+    )
+    .bind(page_id)
+    .bind(offer_id)
+    .bind(page_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 impl Hotel {
-    pub async fn catalogue(&self, selected: Option<i32>, offset: u32) -> Result<Catalogue> {
-        let pool = self.pool()?;
+    pub async fn catalogue(&self, selected: Option<i32>, offset: u32, search: &str) -> Result<Catalogue> {
+        let mut tx = self.pool()?.begin_with("START TRANSACTION READ ONLY").await?;
         let pages = sqlx::query_as::<_, Page>(
-            "SELECT id, caption, position, visible, enabled, parent_id
-             FROM catalog_pages WHERE catalog_mode='NORMAL' ORDER BY caption, id",
+            "SELECT p.id, p.caption, p.icon, p.layout, p.position, p.visible, p.enabled, p.parent_id,
+                    NULLIF(i.image,'') AS header,
+                    (SELECT COUNT(*) FROM catalog_page_offers a WHERE a.page_id=p.id) AS offer_count,
+                    NOT EXISTS(SELECT 1 FROM catalog_pages child WHERE child.parent_id=p.id)
+                     AND NOT EXISTS(SELECT 1 FROM catalog_page_images img WHERE img.page_id=p.id)
+                     AND NOT EXISTS(SELECT 1 FROM catalog_page_texts t WHERE t.page_id=p.id)
+                     AND NOT EXISTS(SELECT 1 FROM catalog_page_offers o WHERE o.page_id=p.id) AS can_delete
+             FROM catalog_pages p
+             LEFT JOIN catalog_page_images i ON i.page_id=p.id AND i.slot=0
+             WHERE p.catalog_mode='NORMAL' ORDER BY p.position,p.id",
         )
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?;
-        let selected = selected.or_else(|| pages.first().map(|p| p.id));
+        let selected = selected
+            .filter(|id| pages.iter().any(|page| page.id == *id))
+            .or_else(|| {
+                pages
+                    .iter()
+                    .find(|p| p.parent_id.is_none())
+                    .or(pages.first())
+                    .map(|p| p.id)
+            });
+        let term = search.trim();
         let mut offers = sqlx::query_as::<_, Offer>(
             "SELECT o.id, o.localization_key AS name, o.cost_credits AS credits,
-                    o.cost_points AS points, o.points_type, o.enabled,
+                    o.cost_points AS points, o.points_type, o.enabled, p.position,
                     (SELECT COUNT(*) FROM catalog_page_offers a WHERE a.offer_id=o.id) AS placements
              FROM catalog_page_offers p
              JOIN catalog_offers o ON o.id=p.offer_id
-             JOIN catalog_pages c ON c.id=p.page_id
-             WHERE p.page_id=? AND c.catalog_mode='NORMAL'
+             WHERE p.page_id=? AND (?='' OR o.id=? OR LOCATE(?,o.localization_key)>0 OR EXISTS (
+                SELECT 1 FROM catalog_offer_products prod JOIN furniture f ON f.id=prod.furniture_id
+                WHERE prod.offer_id=o.id AND (LOCATE(?,f.item_name)>0 OR LOCATE(?,f.public_name)>0)
+             ))
              ORDER BY p.position, o.id LIMIT 41 OFFSET ?",
         )
         .bind(selected)
+        .bind(term)
+        .bind(term.parse::<i32>().ok())
+        .bind(term)
+        .bind(term)
+        .bind(term)
         .bind(offset)
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?;
-        let more = offers.len() > 40;
+        let next_offer_id = offers.get(40).map(|offer| offer.id);
         offers.truncate(40);
+        if !offers.is_empty() {
+            let mut query = QueryBuilder::<MySql>::new(
+                "SELECT p.offer_id,p.product_type AS kind,p.furniture_id,p.amount,p.extra_param,
+                        f.item_name,f.public_name
+                 FROM catalog_offer_products p LEFT JOIN furniture f ON f.id=p.furniture_id
+                 WHERE p.offer_id IN (",
+            );
+            let mut ids = query.separated(",");
+            for offer in &offers {
+                ids.push_bind(offer.id);
+            }
+            query.push(") ORDER BY p.offer_id,p.position");
+            for product in query
+                .build_query_as::<Product>()
+                .persistent(false)
+                .fetch_all(&mut *tx)
+                .await?
+            {
+                if let Some(offer) = offers.iter_mut().find(|o| o.id == product.offer_id) {
+                    offer.products.push(product);
+                }
+            }
+        }
+        tx.commit().await?;
         Ok(Catalogue {
             pages,
             selected,
             offers,
-            more,
+            more: next_offer_id.is_some(),
+            next_offer_id,
         })
+    }
+
+    pub async fn catalogue_furniture(&self, search: &str) -> Result<Vec<FurnitureChoice>> {
+        let term = search.trim();
+        let id = term.parse::<u32>().ok();
+        Ok(sqlx::query_as(
+            "SELECT id, item_name, public_name FROM furniture WHERE type IN ('s','i')
+             AND (?='' OR id=? OR LOCATE(?,item_name)>0 OR LOCATE(?,public_name)>0)
+             ORDER BY id=? DESC, id LIMIT 30",
+        )
+        .bind(term)
+        .bind(id)
+        .bind(term)
+        .bind(term)
+        .bind(id)
+        .fetch_all(self.pool()?)
+        .await?)
     }
 
     pub async fn create_page(&self, details: &PageDetails) -> Result<String> {
@@ -131,11 +252,7 @@ impl Hotel {
 
     pub async fn create_offer(&self, price: &Pricing, page: i32, furniture: u32) -> Result<String> {
         let mut tx = self.pool()?.begin().await?;
-        sqlx::query("SELECT id FROM catalog_pages WHERE id=? AND catalog_mode='NORMAL' FOR UPDATE")
-            .bind(page)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(missing_page)?;
+        lock_page(&mut tx, page).await?;
         let key: String = sqlx::query_scalar("SELECT item_name FROM furniture WHERE id=? AND type IN ('s','i')")
             .bind(furniture)
             .fetch_optional(&mut *tx)
@@ -162,15 +279,7 @@ impl Hotel {
         .bind(price.amount.unwrap_or(1))
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
-            "INSERT INTO catalog_page_offers (page_id, offer_id, position)
-             SELECT ?, ?, COALESCE(MAX(position), -1) + 1 FROM catalog_page_offers WHERE page_id=?",
-        )
-        .bind(page)
-        .bind(offer)
-        .bind(page)
-        .execute(&mut *tx)
-        .await?;
+        append_offer(&mut tx, page, offer).await?;
         tx.commit().await?;
         Ok(offer.to_string())
     }

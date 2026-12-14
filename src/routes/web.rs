@@ -227,11 +227,21 @@ fn hotel_routes(route: &mut Router) {
         .post("/database/checks", database::store)
         .middleware(hotel::database::maintenance);
     route
+        .get("/catalogue/icons", hotel::catalogue_icons::show)
+        .middleware(require_permission(Permission::CatalogueView));
+    route
         .get("/catalogue", catalogue::index)
         .middleware(require_permission(Permission::CatalogueView));
     route
         .middleware(require_permission(Permission::CatalogueManage))
         .group(|route| {
+            route.get("/catalogue/furniture", catalogue::furniture::index);
+            route.post("/catalogue/page-moves", catalogue::page_moves::store);
+            route.post("/catalogue/moves", catalogue::moves::store);
+            route.post("/catalogue/removals", catalogue::removals::store);
+            route.post("/catalogue/prices", catalogue::prices::store);
+            route.post("/catalogue/bundles", catalogue::bundles::store);
+            route.delete("/catalogue/pages/{id}", catalogue::pages::destroy);
             route.post("/catalogue/pages", catalogue::pages::store);
             route.put("/catalogue/pages/{id}", catalogue::pages::update);
             route.post("/catalogue/offers", catalogue::offers::store);
