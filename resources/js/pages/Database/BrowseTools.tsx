@@ -42,6 +42,7 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
     ) {
         error = 'Enter a number, such as 12.5.';
     }
+    const invalid = !!error && value !== '';
     const names = columns.map(({ name }) => <option key={name}>{name}</option>);
 
     return (
@@ -111,7 +112,7 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
                                 aria-label="Filter value"
                                 autoComplete="off"
                                 required={numeric}
-                                aria-invalid={!!error}
+                                aria-invalid={invalid}
                                 aria-describedby={error ? 'filter-status' : undefined}
                                 autoCapitalize="off"
                                 className="flex-1 basis-36"
@@ -163,7 +164,9 @@ export function BrowseTools({ table, columns, sql, onApply }: Props) {
                     className="flex basis-full items-center text-xs text-muted-foreground"
                     role="status"
                 >
-                    {error ? <span className="text-destructive">{error}</span> : 'Rows update when you choose Apply.'}
+                    <span className={invalid ? 'text-destructive' : undefined}>
+                        {error || 'Rows update when you choose Apply.'}
+                    </span>
                 </p>
             )}
         </form>
