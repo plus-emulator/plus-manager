@@ -647,3 +647,106 @@ async fn visual_catalogue_protects_pages_with_only_text_or_images(app: Applicati
     }
     Ok(())
 }
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn page_artwork_can_be_picked_changed_and_cleared_independently(app: Application) -> laravel::Result<()> {
+    use app::{config::server::AssetsConfig, services::assets::Assets};
+    let owner = User::factory().super_admin().create().await?;
+    let viewer = support::admin_with(&[app::support::permissions::Permission::CatalogueView]).await?;
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir()?;
+    let extra = dir.path().join("extra");
+    std::fs::create_dir(&extra)?;
+    for name in [
+        "icon_47.png",
+        "top_banner.gif",
+        "teaser.gif",
+        "other.png",
+        "extra/icon_12.png",
+        "extra/banner.gif",
+        "extra/teaser.gif",
+    ] {
+        std::fs::write(dir.path().join(name), b"image")?;
+    }
+    std::os::unix::fs::symlink(dir.path().join("other.png"), dir.path().join("icon_13.png"))?;
+    app.swap(Assets::new(AssetsConfig {
+        roots: format!(
+            "Catalogue images={},Catalogue icons={}",
+            dir.path().display(),
+            extra.display()
+        ),
+        max_upload_mb: 64,
+    }));
+    app.get("/catalogue/artwork")
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
+    app.get("/catalogue/artwork")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_json_path("icons", json!([12, 47]))
+        .assert_json_path("images", json!(["banner", "teaser", "top_banner"]));
+    let caption = format!("Art {}", std::process::id());
+    app.post("/catalogue/pages").acting_as(&owner).json(json!({"caption":caption,"position":1,"visible":false,"icon":47,"enabled":false,"image_changes":r#"{"0":"banner","1":"teaser"}"#}))
+       .await.assert_redirect().assert_session_missing("error");
+    let (id, icon, enabled): (i32, i32, bool) =
+        sqlx::query_as("SELECT id,icon,enabled FROM catalog_pages WHERE caption=? ORDER BY id DESC LIMIT 1")
+            .bind(&caption)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((icon, enabled), (47, false));
+    let path = format!("/catalogue/pages/{id}");
+    let images = || {
+        sqlx::query_as::<_, (u8, String)>("SELECT slot,image FROM catalog_page_images WHERE page_id=? ORDER BY slot")
+            .bind(id)
+            .fetch_all(&pool)
+    };
+    assert_eq!(
+        images().await.unwrap(),
+        vec![(0, "banner".into()), (1, "teaser".into())]
+    );
+    for invalid in ["../banner", "missing", "https://example.com/banner"] {
+        app.put(&path).acting_as(&owner).json(json!({"caption":"Broken","position":2,"visible":true,"icon":12,"image_changes":json!({"0":invalid}).to_string()})).await;
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT caption FROM catalog_pages WHERE id=?")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            caption
+        );
+    }
+    app.put(&path).acting_as(&owner).json(json!({"caption":caption,"position":1,"visible":false,"icon":12,"enabled":true,"image_changes":r#"{"0":"top_banner","2":"banner"}"#})).await.assert_session_missing("error");
+    assert_eq!(
+        images().await.unwrap(),
+        vec![(0, "top_banner".into()), (1, "teaser".into()), (2, "banner".into())]
+    );
+    app.put(&path)
+        .acting_as(&owner)
+        .json(json!({"caption":caption,"position":1,"visible":false,"image_changes":r#"{"0":""}"#}))
+        .await
+        .assert_session_missing("error");
+    assert_eq!(
+        images().await.unwrap(),
+        vec![(1, "teaser".into()), (2, "banner".into())]
+    );
+    assert_eq!(
+        sqlx::query_as::<_, (i32, bool)>("SELECT icon,enabled FROM catalog_pages WHERE id=?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        (12, true)
+    );
+    sqlx::query("DELETE FROM catalog_pages WHERE id=?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    Ok(())
+}
