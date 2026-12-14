@@ -392,3 +392,91 @@ async fn row_editor_distinguishes_integer_fields_from_text(app: Application) -> 
         .assert_json_path("result.columns.2.integer", true);
     Ok(())
 }
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with column grants"]
+async fn schema_matches_live_columns_and_preserves_hotel_limits(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let query = |sql: &str| {
+        app.post("/database/queries")
+            .acting_as(&owner)
+            .json(json!({"sql":sql,"page":1}))
+    };
+    query("SELECT id, caption, catalog_mode, icon FROM catalog_pages LIMIT 1")
+        .await
+        .assert_ok()
+        .assert_json_path("result.columns.1.schema.sql_type", "varchar(128)")
+        .assert_json_path("result.columns.1.schema.limit", 128)
+        .assert_json_path("result.columns.1.schema.allow_null", false)
+        .assert_json_path("result.columns.2.schema.options", json!(["NORMAL", "BUILDERS_CLUB"]))
+        .assert_json_path("result.columns.3.schema.max", "2147483647");
+    query("SELECT id, category, stack_height FROM furniture LIMIT 1")
+        .await
+        .assert_ok()
+        .assert_json_path("result.columns.0.schema.max", "4294967295")
+        .assert_json_path("result.columns.1.schema.allow_null", true)
+        .assert_json_path("result.columns.1.schema.max_chars", 64)
+        .assert_json_path("result.columns.2.schema.kind", "decimal");
+    query("SELECT * FROM items_youtube LIMIT 1")
+        .await
+        .assert_ok()
+        .assert_json_path("result.create_fields.0.schema.kind", "video")
+        .assert_json_path("result.create_fields.1.schema.limit", 50)
+        .assert_json_path("result.create_fields.3.schema.kind", "flag");
+    query("SELECT amount, furniture_id FROM catalog_offer_products LIMIT 1")
+        .await
+        .assert_ok()
+        .assert_json_path("result.columns.0.schema.min", "1")
+        .assert_json_path("result.columns.0.schema.max", "1000")
+        .assert_json_path("result.columns.1.schema.allow_null", false);
+    Ok(())
+}
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with column grants"]
+async fn schema_null_is_explicit_and_checks_the_previous_value(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let read = || sqlx::query_scalar::<_, Option<String>>("SELECT category FROM furniture WHERE id=1").fetch_one(&pool);
+    let original = read().await.unwrap().unwrap();
+    let save = |change: serde_json::Value| {
+        app.put("/database/rows").acting_as(&owner).json(json!({
+        "table":"furniture","keys":r#"{"id":"1"}"#,"current_password":"password","confirmation":"furniture","changes":json!([change]).to_string()
+    }))
+    };
+    for change in [
+        json!({"column":"category","original":original}),
+        json!({"column":"category","original":original,"value":"a".repeat(65)}),
+        json!({"column":"stack_height","original":"0","value":null}),
+    ] {
+        save(change)
+            .await
+            .assert_ok()
+            .assert_json_path_where("error", |message: String| !message.is_empty());
+    }
+    assert_eq!(read().await.unwrap().as_ref(), Some(&original));
+    save(json!({"column":"category","original":original,"value":null}))
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    assert_eq!(read().await.unwrap(), None);
+    for change in [
+        json!({"column":"category","value":"oops"}),
+        json!({"column":"category","original":original,"value":"oops"}),
+        json!({"column":"category","original":"","value":"oops"}),
+    ] {
+        save(change)
+            .await
+            .assert_ok()
+            .assert_json_path_where("error", |message: String| !message.is_empty());
+    }
+    assert_eq!(read().await.unwrap(), None);
+    save(json!({"column":"category","original":null,"value":original}))
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    assert_eq!(read().await.unwrap(), Some(original));
+    Ok(())
+}
