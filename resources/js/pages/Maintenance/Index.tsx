@@ -19,6 +19,9 @@ import { Label } from '@/components/ui/label';
 import { useCan } from '@/hooks/use-can';
 import { formatBytes, formatUnixTime } from '@/lib/format';
 
+const actionSize = 'max-sm:min-h-11 pointer-coarse:min-h-11';
+const actionGroup = 'grid gap-2 max-sm:w-full min-[400px]:auto-cols-fr min-[400px]:grid-flow-col sm:w-fit';
+
 const labels = {
     check: 'Check for updates',
     update: 'Install updates',
@@ -88,7 +91,9 @@ function ConfirmJob({
                 setOpen(next);
             }}
         >
-            <DialogTrigger render={<Button disabled={disabled} variant="outline" />}>{labels[action]}</DialogTrigger>
+            <DialogTrigger render={<Button className={actionSize} disabled={disabled} variant="outline" />}>
+                {labels[action]}
+            </DialogTrigger>
             <DialogContent>
                 <DialogHeader>
                     <DialogTitle>{labels[action]}?</DialogTitle>
@@ -108,8 +113,9 @@ function ConfirmJob({
                     />
                 </div>
                 <DialogFooter>
-                    <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+                    <DialogClose render={<Button className={actionSize} variant="outline" />}>Cancel</DialogClose>
                     <Button
+                        className={actionSize}
                         disabled={disabled || value !== word}
                         variant="destructive"
                         onClick={() => {
@@ -175,7 +181,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
     }
 
     return (
-        <div className="grid gap-6 max-sm:**:data-[slot=button]:min-h-11 pointer-coarse:**:data-[slot=button]:min-h-11">
+        <div className="grid gap-6">
             {error && (
                 <p role="alert" className="text-sm text-destructive">
                     {error}
@@ -193,8 +199,8 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                     </p>
                 </div>
                 {can('updates.manage') && (
-                    <div className="flex flex-wrap gap-2">
-                        <Button disabled={disabled} onClick={() => submit({ action: 'check' })}>
+                    <div className={actionGroup}>
+                        <Button className={actionSize} disabled={disabled} onClick={() => submit({ action: 'check' })}>
                             <RefreshCwIcon />
                             {labels.check}
                         </Button>
@@ -218,7 +224,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                         </p>
                     </div>
                     {can('backups.create') && (
-                        <Button disabled={disabled} onClick={() => submit({ action: 'backup' })}>
+                        <Button className={actionSize} disabled={disabled} onClick={() => submit({ action: 'backup' })}>
                             <ArchiveIcon />
                             {labels.backup}
                         </Button>
@@ -237,7 +243,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                                     </span>
                                 </div>
                                 {can('backups.restore') && (
-                                    <div className="flex flex-wrap gap-2">
+                                    <div className={actionGroup}>
                                         <ConfirmJob
                                             action="restore"
                                             target={entry.id}
@@ -279,7 +285,11 @@ export default function Index({ configured, maintenance }: Props) {
                 description="Update the hotel, make backups and recover earlier data."
                 actions={
                     configured && (
-                        <Button variant="outline" onClick={() => router.reload({ only: ['maintenance'] })}>
+                        <Button
+                            className={actionSize}
+                            variant="outline"
+                            onClick={() => router.reload({ only: ['maintenance'] })}
+                        >
                             <RefreshCwIcon /> Refresh
                         </Button>
                     )
