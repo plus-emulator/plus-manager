@@ -88,18 +88,21 @@ function Recovery({ backup, bucket, nightly }: { backup: Backup; bucket: string;
 export default function Index({ configured, backups, bucket, nightly }: Props) {
     const can = useCan();
     const [busy, setBusy] = useState(false);
-
-    const loading = configured && backups === undefined;
     const [refreshing, setRefreshing] = useState(false);
+    const loading = configured && backups === undefined;
 
     function refresh() {
         setRefreshing(true);
-        router.reload({ only: ['backups'], onFinish: () => setRefreshing(false) });
+        router.reload({ only: ['backups', 'status', 'error'], onFinish: () => setRefreshing(false) });
     }
 
     function remove(id: string) {
         setBusy(true);
-        router.delete(`/backups/${id}`, { preserveScroll: true, onFinish: () => setBusy(false) });
+        router.delete(`/backups/${id}`, {
+            only: ['backups', 'status', 'error'],
+            preserveScroll: true,
+            onFinish: () => setBusy(false),
+        });
     }
 
     return (
@@ -109,9 +112,9 @@ export default function Index({ configured, backups, bucket, nightly }: Props) {
                 description="Manager protects each backup for seven days after upload. Deleting a backup here leaves the local copy on the server."
                 actions={
                     configured && (
-                        <Button variant="outline" disabled={busy || refreshing || loading} onClick={refresh}>
-                            <RefreshCwIcon className={refreshing || loading ? 'motion-safe:animate-spin' : undefined} />
-                            {loading ? 'Loading' : refreshing ? 'Refreshing' : 'Refresh'}
+                        <Button variant="outline" disabled={busy || refreshing} onClick={refresh}>
+                            <RefreshCwIcon className={refreshing ? 'motion-safe:animate-spin' : undefined} />
+                            {refreshing ? 'Refreshing' : 'Refresh'}
                         </Button>
                     )
                 }

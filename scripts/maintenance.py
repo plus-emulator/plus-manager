@@ -78,8 +78,11 @@ def trusted_file(path):
 
 def selective_backups():
     script = Path(BACKUP)
-    trusted_file(script)
-    return b"--manager-scope" in script.read_bytes()
+    try:
+        trusted_file(script)
+        return b"--manager-scope" in script.read_bytes()
+    except OSError:
+        return False
 
 
 def snapshots(directory):

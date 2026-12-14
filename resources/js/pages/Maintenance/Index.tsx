@@ -153,17 +153,19 @@ function CreateBackup({
                         Update the installer and maintenance helper to back up files or the database separately.
                     </p>
                 )}
-                <div className="flex items-start gap-3 px-1">
-                    <Destination className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-                    <div>
-                        <p className="font-medium">{r2 ? 'This server and Cloudflare R2' : 'This server'}</p>
-                        {r2 && (
-                            <p className="text-muted-foreground">
-                                Uploads immediately. R2 backups are protected for 7 days.
-                            </p>
-                        )}
+                {r2 !== undefined && (
+                    <div className="flex items-start gap-3 px-1">
+                        <Destination className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+                        <div>
+                            <p className="font-medium">{r2 ? 'This server and Cloudflare R2' : 'This server'}</p>
+                            {r2 && (
+                                <p className="text-muted-foreground">
+                                    Uploads immediately. R2 backups are protected for 7 days.
+                                </p>
+                            )}
+                        </div>
                     </div>
-                </div>
+                )}
                 <DialogFooter>
                     <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
                     <Button
@@ -249,14 +251,11 @@ function ConfirmJob({
 
 function JobStatus({ job }: { job: Job }) {
     const running = job.state === 'running';
-    const name =
-        job.action === 'backup'
-            ? job.scope === 'files'
-                ? 'File backup'
-                : job.scope === 'database'
-                  ? 'Database backup'
-                  : 'Full backup'
-            : labels[job.action];
+    const name = job.action === 'backup' ? backupOptions[job.scope ?? 'all'].job : labels[job.action];
+    const message =
+        job.state === 'upload_failed' && job.action !== 'backup'
+            ? 'Stopped before applying changes. The safety backup was saved locally, but its R2 upload failed.'
+            : states[job.state];
     const failed = job.state === 'upload_failed' || job.state === 'failed' || job.state === 'interrupted';
     const Icon = running ? LoaderCircleIcon : failed ? CircleAlertIcon : CheckCircle2Icon;
 
@@ -273,7 +272,7 @@ function JobStatus({ job }: { job: Job }) {
             />
             <div className="grid gap-1">
                 <p className="font-medium">
-                    {name} · {states[job.state]}
+                    {name} · {message}
                 </p>
                 <p className="text-muted-foreground">Started {formatUnixTime(job.started)}</p>
             </div>
