@@ -11,7 +11,7 @@ bots_pet_commands id
 bots_pet_responses pet_id
 bots_petdata id +type +race +color +energy +experience +nutrition +respect createstamp +have_saddle +hairdye +pethair +anyone_ride +allow_breeding
 bots_responses id +bot_ai +response_mode +response_beverage
-bots_speech id +bot_id +text
+bots_speech id bot_id +text
 cache expiration
 cache_locks expiration
 camera_accounts user_id last_publish_at
@@ -121,7 +121,7 @@ roles id slug name description weight security_level badge_code is_staff is_hidd
 room_bans user_id room_id expire
 room_chat_styles id +name required_permission +requires_hc +enabled requires_ownership
 room_filter word room_id
-room_items_moodlight id +item_id +enabled +current_preset
+room_items_moodlight id item_id +enabled +current_preset
 room_items_tele_links tele_one_id tele_two_id
 room_items_toner id +enabled
 room_models id door_x door_y door_z door_dir required_club_level required_permission custom wall_height half_scale camera_x camera_y camera_z
@@ -129,7 +129,7 @@ room_music_disc_definitions base_item +song_id
 room_music_players item_id +start_index +version started_at
 room_music_playlist player_id disc_id position +song_id
 room_music_songs id code +name +creator +length_ms
-room_poll_questions id +poll_id +parent_id +sort_order +type +text +category +answer_type
+room_poll_questions id poll_id +parent_id +sort_order +type +text +category +answer_type
 room_poll_responses poll_id user_id completed_at
 room_polls id room_id +enabled +type +title +summary +end_message +nps
 room_promotions room_id +title +description timestamp_start timestamp_expire +category_id

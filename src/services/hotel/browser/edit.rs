@@ -31,6 +31,17 @@ impl Column {
                 .ok()
                 .filter(|n| n.to_string() == value)
                 .ok_or_else(|| HotelError::Content("Enter a whole number without leading zeros.".into()))?;
+            if number < 0
+                && (matches!(
+                    (table, self.name.as_str()),
+                    ("users", "credits") | ("user_currencies", "amount")
+                ) || matches!(
+                    self.name.as_str(),
+                    "price" | "cost_credits" | "cost_points" | "price_credits" | "price_points"
+                ))
+            {
+                return Err(HotelError::Content("Prices and balances cannot be negative.".into()));
+            }
             if table == "catalog_offer_products" && self.name == "amount" && !(1..=1000).contains(&number) {
                 return Err(HotelError::Content("Enter a product quantity from 1 to 1000.".into()));
             }
@@ -43,6 +54,50 @@ impl Column {
         }
         Ok(())
     }
+}
+
+fn activity_guard(schema: &Table) -> Option<String> {
+    let table = schema.name.as_str();
+    let offline = |owner: &str| format!("EXISTS (SELECT 1 FROM users u WHERE u.id={owner} AND u.online=0)");
+    let empty =
+        |room: &str| format!("({room}=0 OR EXISTS (SELECT 1 FROM rooms r WHERE r.id={room} AND r.users_now=0))");
+    let inactive = |source: &str| {
+        format!(
+            "({source}.user_id=0 OR {}) AND {}",
+            offline(&format!("{source}.user_id")),
+            empty(&format!("{source}.room_id"))
+        )
+    };
+    let child = |source: &str, key: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM {source} parent WHERE parent.id=`{table}`.`{key}` AND {})",
+            inactive("parent")
+        )
+    };
+    Some(match table {
+        "users" => "online=0".into(),
+        "rooms" => "users_now=0".into(),
+        "user_statistics" => offline("user_statistics.id"),
+        "user_achievements" => offline("user_achievements.userid"),
+        "user_presents" | "room_items_moodlight" | "room_music_players" | "wired_labels" | "wired_link_endpoints" => {
+            child("items", "item_id")
+        }
+        "room_items_toner" => child("items", "id"),
+        "room_music_playlist" => child("items", "player_id"),
+        "bots_monsterplants" => child("bots", "pet_id"),
+        "bots_petdata" => child("bots", "id"),
+        "bots_speech" => child("bots", "bot_id"),
+        "items" | "bots" => inactive(table),
+        "groups" | "room_polls" | "room_promotions" | "room_wired_settings" => empty(&format!("`{table}`.room_id")),
+        "room_poll_questions" => format!(
+            "EXISTS (SELECT 1 FROM room_polls p WHERE p.id=room_poll_questions.poll_id AND {})",
+            empty("p.room_id")
+        ),
+        "wired_link_networks" => offline("wired_link_networks.owner_id"),
+        "camera_quota" | "snowwar_game_tokens" | "snowwar_scores" => offline(&format!("`{table}`.user_id")),
+        _ if table.starts_with("user_") || table.starts_with("users_") => offline(&format!("`{table}`.user_id")),
+        _ => return None,
+    })
 }
 
 impl Browser {
@@ -92,14 +147,8 @@ impl Browser {
         let mut query = QueryBuilder::<MySql>::new(format!("UPDATE `{}` SET `{}`=", schema.name, field.name));
         query.push_bind(value).push(" WHERE ");
         identify(&mut query);
-        match schema.name.as_str() {
-            "users" => {
-                query.push("`online`='0' AND ");
-            }
-            "rooms" => {
-                query.push("`users_now`=0 AND ");
-            }
-            _ => {}
+        if let Some(condition) = activity_guard(&schema) {
+            query.push(condition).push(" AND ");
         }
         query.push(&matches_value).push_bind(original).push(" LIMIT 1");
         if query.build().persistent(false).execute(&mut *tx).await?.rows_affected() != 1 {
