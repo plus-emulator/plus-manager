@@ -14,6 +14,8 @@ Back up the hotel database and asset folders together before importing. Only use
    HAB_CONVERTER=/usr/local/bin/hab-converter
    ```
 
+   For catalogue previews, set `Catalogue images` and `Furniture` in `ASSET_ROOTS`. Manager reads page icons and headers from the first folder and furniture icons from the `icons` subfolder of the second. You can add `Catalogue icons=/srv/manager/catalogue-icons` for missing files. Keep the extra PNG icons and GIF headers directly in that folder.
+
 2. Use a dedicated account for the PlusEMU database. Encode special characters in the connection URL. For a remote server, use a hostname that matches its trusted TLS certificate. Grant only the permissions you need.
 
    | Feature | MariaDB permissions |

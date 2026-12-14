@@ -35,7 +35,7 @@ export function PageIcon({ icon }: { icon: number }) {
 }
 
 export function FurniIcon({ name, className }: { name: string | null; className?: string }) {
-    return <Artwork name={name?.replaceAll('*', '_') ?? null} kind="furni" className={className ?? 'size-10'} />;
+    return <Artwork name={name} kind="furni" className={className ?? 'size-10'} />;
 }
 
 export function PageBanner({ name }: { name: string }) {
