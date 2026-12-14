@@ -1,7 +1,6 @@
 import { useForm, useHttp } from '@inertiajs/react';
 import {
     ArrowLeftIcon,
-    ChevronDownIcon,
     ChevronLeftIcon,
     ChevronRightIcon,
     CodeIcon,
@@ -20,19 +19,13 @@ import { PendingLabel } from '@/components/pending-label';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useCan } from '@/hooks/use-can';
 import { formatBytes } from '@/lib/format';
 
 import { ChangeRow, type CreateField, type RowAction } from './ChangeRow';
-import { EditCell, type Cell } from './EditCell';
+import { EditRow, type EditAction, type EditableField } from './EditRow';
 
 type TableInfo = {
     name: string;
@@ -47,7 +40,7 @@ type Database = { version: string; name: string; tables: TableInfo[]; browser_en
 type Query = { sql: string; page: number };
 type Result = {
     table: string;
-    columns: { name: string; editable: boolean; primary: boolean }[];
+    columns: { name: string; editable: boolean; primary: boolean; integer: boolean }[];
     rows: (string | null)[][];
     more: boolean;
     create_fields: CreateField[];
@@ -81,15 +74,21 @@ export default function Index({ database, problem }: { database: Database | null
         query.clearErrors();
     }
 
-    async function run(sql: string, page = 1) {
+    async function run(sql: string, page = 1, refresh = false) {
         if (query.processing) return;
-        showEditor(sql, page);
-        window.scrollTo(0, 0);
+        if (!refresh) {
+            showEditor(sql, page);
+            window.scrollTo(0, 0);
+        }
         try {
             const response = await query.post('/database/queries');
             if (response?.result) setView('results');
-            else if (response !== undefined) query.setError('sql', response?.error ?? 'Could not load the rows.');
+            else if (response !== undefined) {
+                setView('editor');
+                query.setError('sql', response?.error ?? 'Could not load the rows.');
+            }
         } catch {
+            setView('editor');
             query.setError('sql', 'Could not load the rows. Refresh the page and check your access.');
         }
     }
@@ -169,12 +168,13 @@ export default function Index({ database, problem }: { database: Database | null
                     {query.hasErrors && <Alert variant="destructive">{Object.values(query.errors).join(' ')}</Alert>}
                     {result && (
                         <Results
+                            refreshing={query.processing}
                             result={result}
                             page={query.data.page}
                             onPage={(page) => run(query.data.sql, page)}
                             onSaved={(message, page) => {
                                 toast.success(message);
-                                void run(query.data.sql, page);
+                                void run(query.data.sql, page, page === query.data.page);
                             }}
                             onFailure={(message) => {
                                 setView('editor');
@@ -280,40 +280,8 @@ function rowKeys(columns: Result['columns'], row: Result['rows'][number]) {
     return keys.length ? Object.fromEntries(keys) : null;
 }
 
-function EditRow({ cells, number, onEdit }: { cells: Cell[]; number: number; onEdit: (cell: Cell) => void }) {
-    const label = 'Edit row ' + number;
-    if (cells.length === 1) {
-        return (
-            <Button variant="outline" aria-label={label} className="max-sm:h-11" onClick={() => onEdit(cells[0])}>
-                Edit row
-            </Button>
-        );
-    }
-
-    return (
-        <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" aria-label={label} className="max-sm:h-11" />}>
-                Edit row <ChevronDownIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-60 max-w-[85vw]" aria-label="Choose a field to edit">
-                {cells.map((cell) => (
-                    <DropdownMenuItem
-                        key={cell.column}
-                        className="grid gap-0.5 max-sm:min-h-11"
-                        onClick={() => onEdit(cell)}
-                    >
-                        <span className="font-medium wrap-anywhere">{cell.column}</span>
-                        <span className="truncate font-mono text-xs text-muted-foreground">
-                            {cell.original || 'Empty'}
-                        </span>
-                    </DropdownMenuItem>
-                ))}
-            </DropdownMenuContent>
-        </DropdownMenu>
-    );
-}
-
 type ResultsProps = {
+    refreshing: boolean;
     result: Result;
     page: number;
     onPage: (page: number) => void;
@@ -321,30 +289,29 @@ type ResultsProps = {
     onFailure: (message: string) => void;
 };
 
-function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
-    const [action, setAction] = useState<RowAction | { kind: 'edit'; cell: Cell } | null>(null);
+function Results({ refreshing, result, page, onPage, onSaved, onFailure }: ResultsProps) {
+    const [action, setAction] = useState<RowAction | EditAction | null>(null);
     const can = useCan();
     const allowCreate = can('database.create') && result.create_fields.length > 0;
     const allowDelete = can('database.delete') && result.deletable;
     const canEdit = can('database.edit');
     const rows = result.rows.map((row) => {
         const keys = canEdit || allowDelete ? rowKeys(result.columns, row) : null;
-        const cells = new Map<number, Cell>();
+        const cells = new Map<number, EditableField>();
         if (canEdit && keys) {
-            result.columns.forEach(({ name, editable }, index) => {
+            result.columns.forEach(({ name, editable, integer }, index) => {
                 const original = row[index];
                 if (editable && isComplete(original)) {
-                    cells.set(index, { table: result.table, column: name, keys, original });
+                    cells.set(index, { column: name, original, integer });
                 }
             });
         }
-        return { row, keys, cells };
+        function edit(focus?: string) {
+            if (keys && cells.size) setAction({ kind: 'edit', keys, fields: Array.from(cells.values()), focus });
+        }
+        return { row, keys, cells, edit };
     });
     const allowEdit = rows.some(({ cells }) => cells.size > 0);
-
-    function edit(cell: Cell) {
-        setAction({ kind: 'edit', cell });
-    }
 
     function saved(message: string, nextPage = page) {
         setAction(null);
@@ -352,13 +319,17 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
     }
 
     return (
-        <section className="min-w-0 rounded-xl border bg-card text-sm shadow-xs">
+        <section
+            inert={refreshing}
+            aria-busy={refreshing}
+            className="min-w-0 rounded-xl border bg-card text-sm shadow-xs"
+        >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
                 <div className="grid min-w-0 gap-1">
                     <h2 className="font-semibold wrap-anywhere">{result.table}</h2>
                     <p role="status" className="text-xs text-muted-foreground tabular-nums">
                         {result.rows.length === 1 ? '1 row' : result.rows.length + ' rows'}
-                        {allowEdit && ' · Choose Edit row or a pencil to change one value.'}
+                        {allowEdit && ' · Choose Edit row to change several fields at once.'}
                         {!allowEdit && !allowCreate && !allowDelete && ' · Read only'}
                     </p>
                     {!allowEdit && rows.length > 0 && (
@@ -423,7 +394,7 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
                         </TableRow>
                     </TableHeader>
                     <TableBody>
-                        {rows.map(({ row, keys, cells }, index) => {
+                        {rows.map(({ row, keys, cells, edit }, index) => {
                             const complete =
                                 allowDelete && keys && row.every((value) => value === null || isComplete(value));
                             return (
@@ -432,11 +403,14 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
                                         <TableCell className="w-px bg-card sm:sticky sm:left-0">
                                             <div className="flex items-center gap-2">
                                                 {cells.size > 0 && (
-                                                    <EditRow
-                                                        cells={Array.from(cells.values())}
-                                                        number={index + 1}
-                                                        onEdit={edit}
-                                                    />
+                                                    <Button
+                                                        variant="outline"
+                                                        aria-label={'Edit row ' + (index + 1)}
+                                                        className="max-sm:h-11"
+                                                        onClick={() => edit()}
+                                                    >
+                                                        Edit row
+                                                    </Button>
                                                 )}
                                                 {complete && (
                                                     <Button
@@ -486,7 +460,7 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
                                                             variant="ghost"
                                                             className="text-muted-foreground max-sm:size-11"
                                                             aria-label={'Edit ' + name + ' in row ' + (index + 1)}
-                                                            onClick={() => edit(cell)}
+                                                            onClick={() => edit(name)}
                                                         >
                                                             <PencilIcon />
                                                         </Button>
@@ -503,10 +477,11 @@ function Results({ result, page, onPage, onSaved, onFailure }: ResultsProps) {
             </div>
             {!result.rows.length && <p className="p-4 text-muted-foreground">No matching rows.</p>}
             {action?.kind === 'edit' && allowEdit && (
-                <EditCell
-                    cell={action.cell}
+                <EditRow
+                    table={result.table}
+                    action={action}
                     onClose={() => setAction(null)}
-                    onSaved={() => saved('Saved the change.')}
+                    onSaved={() => saved('Saved the row.')}
                     onFailure={onFailure}
                 />
             )}

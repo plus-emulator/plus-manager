@@ -13,11 +13,17 @@ SELECT id, caption FROM catalog_pages WHERE caption LIKE 'Furni%' ORDER BY id LI
 
 ## Edit a row
 
-Include the primary key in the result. Choose **Edit row** and select a field or use the pencil next to the value. Review the row key and both values, type the table and column name, and enter your current Manager password. Five failed confirmations block further attempts for 15 minutes.
+1. Choose **Browse** for all approved columns, or include the full primary key in your query.
+2. Choose **Edit row**. A pencil opens the same form at that field. Use **Find a field** on wide tables. Changing the search keeps your edits.
+3. Edit the values. Use the undo arrow to reset one field.
+4. Choose **Review changes**. Check the row key and each before and after value. Choose **Back** to make corrections.
+5. Enter your current Manager password once and choose **Save row**. Five failed password confirmations block further attempts for 15 minutes.
+
+Manager saves the changed fields together. If a changed field no longer matches the original value or any new value fails validation, Manager saves none of the changes. Reload the row before retrying a conflict. Fields you left alone keep their latest values.
 
 Only fields marked with `+` in [the column list](../database/browser-columns.txt) can change. Edits require a complete numeric primary key, the original value and a matching database grant. Nulls, truncated values, occupied rooms and online users are protected. Wait until a player is offline and the room is empty before editing related records, including balances, items and bots. Tables with update triggers, automatic timestamp updates or cascading updates on mutable keys are read-only. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
 
-Manager checks the saved value before committing. A pending audit entry identifies the admin, field and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log records the previous and new values for integer edits. It leaves out passwords, query text and text values. Keep backups for recovery. A running emulator may cache data until you reload it.
+Manager checks all saved values before committing. A pending audit entry identifies the admin, fields and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log records the previous and new values for integer edits. It leaves out passwords, query text and text values. Keep backups for recovery. A running emulator may cache data until you reload it.
 
 ## Create or delete a row
 
@@ -44,7 +50,7 @@ Start with `database.view`. Add only the actions each person needs. Super admins
 | `database.browse` | Browse approved rows | View |
 | `database.query` | Use the read-only SQL editor | View and browse |
 | `database.create` | Add one approved row | View and browse |
-| `database.edit` | Change one approved field, including prices and balances | View and browse |
+| `database.edit` | Change approved fields in one row, including prices and balances | View and browse |
 | `database.delete` | Permanently delete one approved row | View and browse |
 | `database.manage` | Check supported tables | View |
 | `database.analyze` | Refresh statistics | View |
