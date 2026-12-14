@@ -80,6 +80,7 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "updates.manage", "group": "Maintenance", "label": "Check for and install updates", "grantable": false },
                 { "key": "backups.create", "group": "Maintenance", "label": "Create backups", "grantable": false },
                 { "key": "backups.restore", "group": "Maintenance", "label": "Restore the hotel database or assets", "grantable": false },
+                { "key": "backups.delete", "group": "Maintenance", "label": "Delete R2 backups", "grantable": false },
             ]),
         );
 

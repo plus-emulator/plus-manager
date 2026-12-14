@@ -523,6 +523,7 @@ fn all_keys() -> Vec<String> {
         "updates.manage",
         "backups.create",
         "backups.restore",
+        "backups.delete",
     ]
     .map(String::from)
     .to_vec()

@@ -73,6 +73,7 @@ permissions! {
     UpdatesManage, "updates.manage", "Maintenance", "Check for and install updates";
     BackupsCreate, "backups.create", "Maintenance", "Create backups";
     BackupsRestore, "backups.restore", "Maintenance", "Restore the hotel database or assets";
+    BackupsDelete, "backups.delete", "Maintenance", "Delete R2 backups";
 }
 
 impl Permission {

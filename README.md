@@ -38,7 +38,8 @@ The Linux maintenance helper, systemd, nginx and UFW controls do not manage Wind
 - [Set up HabboAssets and import furniture](docs/habboassets.md). Connect the hotel database, get a free API token for archive searches, and put an item on sale.
 - [Set up the database browser](docs/database.md). Browse hotel tables, run SELECT queries and review single-row changes from SQL or a form.
 - [Manage clothing](docs/clothing.md). Import libraries and choose who can wear each set.
-- [Set up updates, backups and recovery](docs/maintenance.md). These actions require the Linux installer helper. Maintenance is off by default.
+- [Connect Cloudflare R2](docs/maintenance.md#connect-cloudflare-r2) to list and delete backups from Linux or Windows hotels.
+- [Set up local updates, backups and recovery](docs/maintenance.md). These actions require the Linux installer helper. Maintenance is off by default.
 
 After you connect the hotel database, open **Settings** to change one gameplay setting at a time. Open **Database** to check supported tables or refresh MariaDB statistics. Use **Roles** to grant staff only the pages and actions they need. Check **Audit log** for saved changes.
 

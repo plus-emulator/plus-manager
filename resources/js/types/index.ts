@@ -39,7 +39,8 @@ export type Permission =
     | 'maintenance.view'
     | 'updates.manage'
     | 'backups.create'
-    | 'backups.restore';
+    | 'backups.restore'
+    | 'backups.delete';
 
 export type AuthUser = { id: number; name: string; username: string; is_super_admin: boolean };
 

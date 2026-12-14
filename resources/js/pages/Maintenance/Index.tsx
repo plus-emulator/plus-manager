@@ -228,7 +228,7 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                         <p className="max-w-prose text-sm text-muted-foreground">
                             {retention
                                 ? `Manager keeps the latest ${retention} manual backups. Scheduled backups are listed separately by time.`
-                                : 'The installer keeps the latest seven backups on this server. Manager backups also include clothing and furniture files.'}
+                                : 'Scheduled backups stay on this server for at least seven days. Manager backups also include clothing and furniture files.'}
                             {!supports('restore') && ' Restore backups from the server.'}
                         </p>
                     </div>

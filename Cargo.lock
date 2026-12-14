@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "plus-manager"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",

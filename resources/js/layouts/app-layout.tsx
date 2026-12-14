@@ -1,6 +1,7 @@
 import { cn } from 'cn';
 import { Link, router, usePage } from '@inertiajs/react';
 import {
+    CloudIcon,
     BookOpenIcon,
     DatabaseIcon,
     SofaIcon,
@@ -84,6 +85,7 @@ const navigation: { label: string; items: NavItem[] }[] = [
             { title: 'Web server', href: '/web-server', icon: GlobeIcon, permission: 'webserver.view' },
             { title: 'Firewall', href: '/firewall', icon: BrickWallIcon, permission: 'firewall.view' },
             { title: 'Maintenance', href: '/maintenance', icon: WrenchIcon, permission: 'maintenance.view' },
+            { title: 'R2 backups', href: '/backups', icon: CloudIcon, permission: 'maintenance.view' },
         ],
     },
     {

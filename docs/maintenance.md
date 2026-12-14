@@ -1,4 +1,32 @@
-# Enable hotel maintenance
+# Hotel maintenance and backups
+
+## Connect Cloudflare R2
+
+Open **Server > R2 backups** to see archives uploaded by Linux or Windows hotels. Manager 0.9.0 and later can use the private bucket key from installer 2.13.0 on the same server. This page works even if local maintenance is off. Choose **Recovery steps** to copy a backup to the hotel server. You need the `backups.restore` permission. Retrieving the files does not replace the live database.
+
+### Connect a separate Manager host
+
+1. If your hotel already uploads to R2, use the bucket named in the installer's output or the first line of its private `r2.conf` file. Otherwise run `sudo plusemu-update --setup-backups` on Linux or `plusemu-update -SetupBackups` in Administrator PowerShell. Choose **yes** and paste the temporary Cloudflare setup token. The installer creates the bucket and locks backups for seven days.
+2. Keep the installer’s bucket token active. For a manually configured bucket, [set a seven-day bucket lock](https://developers.cloudflare.com/r2/buckets/bucket-locks/) on `plusemu/` to protect objects outside Manager too.
+3. On the Manager host, install [rclone](https://developers.cloudflare.com/r2/examples/rclone/) on the service's search path. Create separate keys for the same bucket. Use **Object Read only** for listing or **Object Read & Write** to allow deletion. Give only the Manager account access to its configuration file. Keep the installer's keys private.
+4. Save the following in `/etc/plus-manager/r2.conf` with mode `0600`. Replace the three placeholders.
+
+   ```ini
+   [r2]
+   type = s3
+   provider = Cloudflare
+   endpoint = https://ACCOUNT_ID.r2.cloudflarestorage.com
+   region = auto
+   no_check_bucket = true
+   access_key_id = ACCESS_KEY_ID
+   secret_access_key = SECRET_ACCESS_KEY
+   ```
+
+5. Set `R2_CONFIG=/etc/plus-manager/r2.conf` and `R2_BUCKET=your-bucket-name` in Manager's environment. Restart Manager. Grant `maintenance.view` to list backups and `backups.delete` to trusted staff who may also delete them.
+
+Manager lists timestamped installer archives under `plusemu/`. It checks the upload time from storage again before deleting a backup. A backup must be at least 168 hours old. Deletion affects only the R2 copy and appears in the audit log. Use the command shown in Manager on the original installer host. On a custom server, use your own rclone paths. Set `R2_RCLONE` if rclone is outside the service search path. Set `R2_NIGHTLY=true` only for older hosts that also store three separate files in each `nightly/<time>/` folder and provide the `plusemu-recover` command. These older folders are read only.
+
+## Enable local maintenance
 
 Use **Server > Maintenance** on a dedicated Linux hotel installed with the PlusEMU installer. The helper needs systemd, Python 3.9 or newer, sudo, MariaDB, and the installer's standard paths. It runs one job at a time. The job continues after you leave the page or restart Manager.
 
@@ -45,7 +73,7 @@ Before an update, backup, or restore, the helper waits up to three seconds for e
 
 ## Make a backup
 
-Choose **Back up now**. Wait for **Completed** and check that the new entry says **Database and assets**. The installer stores the latest seven backups under `/var/backups/plusemu/nightly`. Manual and automatic backups share this limit. Copy important backups off the server.
+Choose **Back up now**. Wait for **Completed** and check that the new entry says **Database and assets**. The installer runs every six hours and keeps at least seven days of backups under `/var/backups/plusemu/nightly`. It always keeps the latest seven copies. Manual and automatic backups share this policy.
 
 Manager runs `plusemu-backup` and adds `manager-assets.zip` to that backup. The archive includes these files under `/var/www/hotel`.
 
@@ -54,7 +82,7 @@ Manager runs `plusemu-backup` and adds `manager-assets.zip` to that backup. The 
 - `FigureData.json`, `FigureMap.json`, and `FurnitureData.json` in `hotel-files/gamedata`
 - `emulator/Config/figuredata.xml`
 
-Scheduled backups keep the installer's usual contents. Back up the Manager database and application key separately.
+R2 archives contain the installer's database, hotel files and settings. Manager adds `manager-assets.zip` to the local copy after upload. Back up the Manager database and application key separately.
 
 ## Update the hotel
 

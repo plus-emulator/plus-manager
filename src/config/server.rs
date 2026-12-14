@@ -61,3 +61,15 @@ pub struct MaintenanceConfig {
     #[env("MAINTENANCE_ENABLED", default = false)]
     pub enabled: bool,
 }
+
+#[derive(Debug, Clone, Section)]
+pub struct R2Config {
+    #[env("R2_CONFIG", default = "")]
+    pub config: String,
+    #[env("R2_BUCKET", default = "")]
+    pub bucket: String,
+    #[env("R2_RCLONE", default = "rclone")]
+    pub rclone: String,
+    #[env("R2_NIGHTLY", default = false)]
+    pub nightly: bool,
+}

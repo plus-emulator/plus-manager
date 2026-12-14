@@ -57,11 +57,7 @@ impl Action {
 }
 
 fn is_backup_id(id: &str) -> bool {
-    id.len() == 25
-        && id.bytes().enumerate().all(|(i, b)| match i {
-            8 | 15 => b == b'-',
-            _ => b.is_ascii_digit(),
-        })
+    id.len() == 25 && super::backups::is_backup_id(id)
 }
 
 #[derive(Serialize, Deserialize)]
