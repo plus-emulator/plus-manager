@@ -128,7 +128,7 @@ function Gallery({ slot, selected, onPick }: { slot: Slot; selected: string; onP
                         setLimit(48);
                     }}
                 />
-                <span className="text-xs text-muted-foreground tabular-nums" role="status">
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums" role="status">
                     {options ? matches.length : '…'}
                 </span>
             </div>
