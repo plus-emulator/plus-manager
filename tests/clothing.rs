@@ -397,3 +397,20 @@ async fn clothing_preserves_authored_companion_layers_within_a_mapped_part_group
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn clothing_publishes_client_readable_bundles_and_a_private_pending_list(
+    app: Application,
+) -> laravel::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let owner = User::factory().super_admin().create().await?;
+    let dir = wardrobe(&app);
+    let mut info = metadata();
+    info["figuredata"] = json!([]);
+    stage_clothing(&app, &owner, info).await.assert_redirect_to("/clothing");
+    let mode = |path| fs::metadata(dir.path().join(path)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode("assets/figure/hat_night.hab"), 0o644);
+    assert_eq!(mode("gamedata/ClothingPending.json"), 0o600);
+    Ok(())
+}
