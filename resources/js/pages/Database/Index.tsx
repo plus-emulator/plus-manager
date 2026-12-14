@@ -48,6 +48,7 @@ type Result = {
     table: string;
     columns: Column[];
     rows: (string | null)[][];
+    online_rows: number[];
     more: boolean;
     create_fields: CreateField[];
     deletable: boolean;
@@ -361,10 +362,11 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
     const allowCreate = can('database.create') && result.create_fields.length > 0;
     const allowDelete = can('database.delete') && result.deletable;
     const canEdit = can('database.edit');
-    const rows = result.rows.map((row) => {
+    const online = new Set(result.online_rows);
+    const rows = result.rows.map((row, rowIndex) => {
         const keys = canEdit || allowDelete ? rowKeys(result.columns, row) : null;
         const cells = new Map<number, EditableField>();
-        if (canEdit && keys) {
+        if (canEdit && keys && !online.has(rowIndex)) {
             result.columns.forEach(({ name, editable, schema }, index) => {
                 const original = row[index];
                 if (editable && (original === null ? schema.allow_null : isComplete(original))) {
@@ -378,6 +380,7 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
         return { row, keys, cells, edit };
     });
     const allowEdit = rows.some(({ cells }) => cells.size > 0);
+    const showActions = allowEdit || allowDelete || (canEdit && online.size > 0);
 
     function saved(message: string, nextPage = page) {
         setAction(null);
@@ -402,7 +405,12 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                             !(canEdit && result.columns.some(({ editable }) => editable)) &&
                             ' · Read only'}
                     </p>
-                    {!allowEdit && rows.length > 0 && (
+                    {canEdit && online.size > 0 && (
+                        <p className="text-sm text-muted-foreground">
+                            Wait for online players to log out, then refresh to edit their rows.
+                        </p>
+                    )}
+                    {!allowEdit && rows.length > online.size && (
                         <p className="max-w-prose text-sm text-muted-foreground">
                             {canEdit
                                 ? 'Editing needs the full primary key and a complete, editable value. Check Structure for column access.'
@@ -482,7 +490,7 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                         <Table aria-label={result.table}>
                             <TableHeader className="sticky top-0 z-10 bg-muted">
                                 <TableRow>
-                                    {(allowEdit || allowDelete) && (
+                                    {showActions && (
                                         <TableHead className="bg-muted sm:sticky sm:left-0" scope="col">
                                             Actions
                                         </TableHead>
@@ -508,9 +516,14 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                                         row.every((value) => value === null || isComplete(value));
                                     return (
                                         <TableRow key={index}>
-                                            {(allowEdit || allowDelete) && (
+                                            {showActions && (
                                                 <TableCell className="w-px bg-card sm:sticky sm:left-0">
                                                     <div className="flex items-center gap-2">
+                                                        {online.has(index) && (
+                                                            <span className="text-xs font-medium text-muted-foreground">
+                                                                Online
+                                                            </span>
+                                                        )}
                                                         {cells.size > 0 && (
                                                             <Button
                                                                 variant="outline"
@@ -543,7 +556,7 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                                                                 <Trash2Icon />
                                                             </Button>
                                                         )}
-                                                        {!complete && !cells.size && (
+                                                        {!online.has(index) && !complete && !cells.size && (
                                                             <span className="text-xs text-muted-foreground">
                                                                 Incomplete row
                                                             </span>

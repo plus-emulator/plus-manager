@@ -48,6 +48,7 @@ pub struct Page {
     pub table: String,
     columns: Vec<Column>,
     rows: Vec<Vec<Option<String>>>,
+    online_rows: Vec<usize>,
     more: bool,
     create_fields: Vec<rows::CreateField>,
     deletable: bool,
@@ -128,6 +129,10 @@ impl Browser {
                 column.name
             ));
         }
+        let players = table.name == "users";
+        if players {
+            query.push(", CAST(NOT (online <=> 0) AS SIGNED)");
+        }
         query.push(format!(" FROM `{}`", table.name));
         for (i, filter) in select.filters.iter().enumerate() {
             let column = table.column(&filter.column)?;
@@ -167,7 +172,14 @@ impl Browser {
         let more = data.len() > select.limit as usize;
         data.truncate(select.limit as usize);
         let mut rows = Vec::with_capacity(data.len());
+        let mut online_rows = Vec::new();
         for row in data {
+            if players && row.try_get::<i64, _>(projection.len())? != 0 {
+                if select.preview.is_some() {
+                    return Err(edit::online_player());
+                }
+                online_rows.push(rows.len());
+            }
             let mut cells = Vec::with_capacity(projection.len());
             for i in 0..projection.len() {
                 let mut value: Option<String> = row.try_get(i)?;
@@ -200,6 +212,7 @@ impl Browser {
             table: table.name,
             columns: table.columns,
             rows,
+            online_rows,
             more,
             create_fields,
             deletable,
@@ -234,9 +247,9 @@ impl Table {
                 FIND_IN_SET('select', c.PRIVILEGES)>0 AND c.IS_GENERATED='NEVER'
                   AND c.DATA_TYPE NOT IN ('blob','tinyblob','mediumblob','longblob','binary','varbinary','bit') AS readable,
                 FIND_IN_SET('update', c.PRIVILEGES)>0 AND c.EXTRA=''
-                  AND (c.COLUMN_KEY IN ('','MUL') OR (BINARY c.TABLE_NAME='catalog_offer_products'
+                  AND (c.COLUMN_KEY <> 'PRI' OR (BINARY c.TABLE_NAME='catalog_offer_products'
                     AND c.COLUMN_KEY='PRI' AND c.COLUMN_NAME IN ('offer_id','position')))
-                  AND (c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint','decimal','float','double')
+                  AND (c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint','decimal','float','double','date','datetime','timestamp','time')
                     OR (c.DATA_TYPE IN ('char','varchar','tinytext','text','mediumtext','longtext','enum')
                       AND c.CHARACTER_SET_NAME IN ('utf8mb4','utf8mb3','utf8'))) AS editable,
                 CAST(c.CHARACTER_MAXIMUM_LENGTH AS SIGNED) AS max_chars
@@ -252,13 +265,7 @@ impl Table {
         .await?;
         let column_count = columns.len();
         let key_count = columns.iter().filter(|c| c.primary).count();
-        columns.retain_mut(|column| {
-            let Some(field) = fields.clone().find(|f| f.trim_start_matches('+') == column.name) else {
-                return false;
-            };
-            column.editable &= field.starts_with('+');
-            column.readable
-        });
+        columns.retain(|column| column.readable && fields.clone().any(|f| f.trim_start_matches('+') == column.name));
         if columns.is_empty() {
             return Err(unavailable());
         }

@@ -192,7 +192,7 @@ user_statistics id +RoomVisits +OnlineTime +Respect +RespectGiven +DailyRespectP
 user_talent_rewards user_id type level
 user_vouchers user_id
 user_wardrobe id user_id +slot_id +look +gender
-users id username rank +credits +look +gender +motto online time_muted bubble_id account_created last_change account_level website_balance team_id
+users id +username +rank +credits +look +gender +motto online +time_muted +bubble_id +account_created +last_change +account_level +website_balance +team_id
 users_habbicons user_id habbicon_id +state +unseen last_used
 users_reward_track_prizes user_id track_id prize_id claimed_at
 users_reward_track_tasks user_id track_id task_id +progress_count

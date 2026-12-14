@@ -186,12 +186,14 @@ function select(sql: string, page: number, can: (permission: Permission) => bool
         .filter((row) => filters.every(({ field, filter }) => matches(field, filter, row[field.name])))
         .sort(order);
     const end = page * query.limit;
+    const visible = rows.slice(end - query.limit, end);
     return {
         table: table.name,
         columns: projection.map((field) =>
             editable ? field : { ...field, editable: false, schema: { ...field.schema, allow_null: false } },
         ),
-        rows: rows.slice(end - query.limit, end).map((row) => projection.map(({ name }) => cell(row[name]))),
+        online_rows: visible.flatMap((row, i) => (table.name === 'users' && row.online !== '0' ? [i] : [])),
+        rows: visible.map((row) => projection.map(({ name }) => cell(row[name]))),
         more: rows.length > end,
         create_fields: can('database.create') ? table.create_fields : [],
         deletable: can('database.delete') && table.deletable && projection.length === table.columns.length,
