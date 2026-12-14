@@ -1,7 +1,7 @@
 use crate::models::{AuditAction, User};
 use crate::services::hotel::{
     Hotel, Result as HotelResult,
-    catalogue::{Bundle, MoveOffers, MovePage, OfferPrices, PageDetails, Pricing, Removal},
+    catalogue::{Bundle, MoveOffers, MovePage, OfferPrices, PageDetails, Pricing, Removal, SortPages},
 };
 use crate::services::rcon::{Rcon, Reload};
 use laravel::inertia::{self, Page, props};
@@ -116,6 +116,30 @@ pub mod furniture {
                 .await,
         );
         Json(json!({"items":items.unwrap_or_default(),"error":error}))
+    }
+}
+
+pub mod roles {
+    use super::*;
+    use serde_json::{Value, json};
+
+    pub async fn index(hotel: Inject<Hotel>) -> Json<Value> {
+        let (roles, error) = super::super::page_data(hotel.catalogue_roles().await);
+        Json(json!({"roles":roles.unwrap_or_default(),"error":error}))
+    }
+}
+
+pub mod page_sorts {
+    use super::*;
+
+    pub async fn store(
+        Authenticated(user): Authenticated<User>,
+        hotel: Inject<Hotel>,
+        rcon: Inject<Rcon>,
+        input: ValidRequest<SortPages>,
+    ) -> laravel::Result<Redirect> {
+        let result = hotel.sort_pages(&input).await;
+        publish(&user, input.request(), AuditAction::PageSort, result, &rcon).await
     }
 }
 

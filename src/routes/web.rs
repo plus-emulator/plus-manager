@@ -237,6 +237,8 @@ fn hotel_routes(route: &mut Router) {
         .group(|route| {
             route.get("/catalogue/artwork", hotel::catalogue_icons::index);
             route.get("/catalogue/furniture", catalogue::furniture::index);
+            route.get("/catalogue/roles", catalogue::roles::index);
+            route.post("/catalogue/page-sorts", catalogue::page_sorts::store);
             route.post("/catalogue/page-moves", catalogue::page_moves::store);
             route.post("/catalogue/moves", catalogue::moves::store);
             route.post("/catalogue/removals", catalogue::removals::store);

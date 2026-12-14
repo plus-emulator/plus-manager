@@ -1,15 +1,17 @@
+mod access;
 mod artwork;
 mod placements;
 mod tree;
 
 use super::{Hotel, HotelError, Result};
 use crate::services::assets::Assets;
+pub use access::CatalogueRole;
 use artwork::ImageChanges;
 pub use artwork::PageArtwork;
 pub use placements::{Bundle, MoveOffers, OfferPrices, Removal};
 use serde::Serialize;
 use sqlx::{FromRow, MySql, MySqlConnection, QueryBuilder};
-pub use tree::MovePage;
+pub use tree::{MovePage, SortPages};
 
 #[derive(Serialize, FromRow)]
 struct Page {
@@ -17,6 +19,7 @@ struct Page {
     caption: String,
     icon: i32,
     layout: String,
+    required_permission: Option<String>,
     header: Option<String>,
     teaser: Option<String>,
     secondary: Option<String>,
@@ -82,6 +85,8 @@ pub struct PageDetails {
     enabled: Option<bool>,
     #[validate(max_length(2000))]
     image_changes: Option<String>,
+    #[validate(max_length(191))]
+    minimum_role: Option<String>,
 }
 
 #[laravel::input]
@@ -104,13 +109,12 @@ fn missing_page() -> HotelError {
     HotelError::Content("Choose an existing catalogue page. Refresh the list and try again.".into())
 }
 
-async fn lock_page(conn: &mut MySqlConnection, id: i32) -> Result<()> {
-    sqlx::query("SELECT id FROM catalog_pages WHERE id=? AND catalog_mode='NORMAL' FOR UPDATE")
+async fn lock_page(conn: &mut MySqlConnection, id: i32) -> Result<Option<String>> {
+    sqlx::query_scalar("SELECT required_permission FROM catalog_pages WHERE id=? AND catalog_mode='NORMAL' FOR UPDATE")
         .bind(id)
         .fetch_optional(conn)
         .await?
-        .ok_or_else(missing_page)?;
-    Ok(())
+        .ok_or_else(missing_page)
 }
 
 async fn append_offer(conn: &mut MySqlConnection, page_id: i32, offer_id: u64) -> Result<()> {
@@ -130,7 +134,7 @@ impl Hotel {
     pub async fn catalogue(&self, selected: Option<i32>, offset: u32, search: &str) -> Result<Catalogue> {
         let mut tx = self.pool()?.begin_with("START TRANSACTION READ ONLY").await?;
         let pages = sqlx::query_as::<_, Page>(
-            "SELECT p.id, p.caption, p.icon, p.layout, p.position, p.visible, p.enabled, p.parent_id,
+            "SELECT p.id, p.caption, p.icon, p.layout, p.position, p.visible, p.enabled, p.parent_id, p.required_permission,
                     NULLIF(i.image,'') AS header, NULLIF(t.image,'') AS teaser, NULLIF(s.image,'') AS secondary,
                     (SELECT COUNT(*) FROM catalog_page_offers a WHERE a.page_id=p.id) AS offer_count,
                     NOT EXISTS(SELECT 1 FROM catalog_pages child WHERE child.parent_id=p.id)
@@ -231,11 +235,13 @@ impl Hotel {
     pub async fn create_page(&self, details: &PageDetails, assets: &Assets) -> Result<String> {
         let changes = ImageChanges::validate(details, assets).await?;
         let mut tx = self.pool()?.begin().await?;
-        if let Some(id) = details.parent_id {
-            lock_page(&mut tx, id).await?;
-        }
+        let parent_permission = match details.parent_id {
+            Some(id) => lock_page(&mut tx, id).await?,
+            None => None,
+        };
+        let permission = details.permission(&mut tx, parent_permission).await?;
         let result = sqlx::query(
-            "INSERT INTO catalog_pages (caption,parent_id,position,visible,icon,enabled) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO catalog_pages (caption,parent_id,position,visible,icon,enabled,required_permission) VALUES (?,?,?,?,?,?,?)",
         )
         .bind(&details.caption)
         .bind(details.parent_id)
@@ -243,6 +249,7 @@ impl Hotel {
         .bind(details.visible)
         .bind(details.icon.unwrap_or_default())
         .bind(details.enabled.unwrap_or(true))
+        .bind(permission)
         .execute(&mut *tx)
         .await?;
         let id = i32::try_from(result.last_insert_id()).map_err(|_| HotelError::Conflict)?;
@@ -254,9 +261,10 @@ impl Hotel {
     pub async fn edit_page(&self, id: i32, details: &PageDetails, assets: &Assets) -> Result<String> {
         let changes = ImageChanges::validate(details, assets).await?;
         let mut tx = self.pool()?.begin().await?;
-        lock_page(&mut tx, id).await?;
+        let current = lock_page(&mut tx, id).await?;
+        let permission = details.permission(&mut tx, current).await?;
         sqlx::query(
-            "UPDATE catalog_pages SET caption=?,position=?,visible=?,icon=COALESCE(?,icon),enabled=COALESCE(?,enabled)
+            "UPDATE catalog_pages SET caption=?,position=?,visible=?,icon=COALESCE(?,icon),enabled=COALESCE(?,enabled),required_permission=?
               WHERE id=? AND catalog_mode='NORMAL'",
         )
         .bind(&details.caption)
@@ -264,6 +272,7 @@ impl Hotel {
         .bind(details.visible)
         .bind(details.icon)
         .bind(details.enabled)
+        .bind(permission)
         .bind(id)
         .execute(&mut *tx)
         .await?;

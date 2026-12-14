@@ -12,6 +12,12 @@ pub struct MovePage {
     before_id: Option<i32>,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SortPages {
+    page_id: i32,
+}
+
 #[derive(sqlx::FromRow)]
 struct Branch {
     id: i32,
@@ -53,6 +59,32 @@ pub(super) fn insert_positions(target: &[(i32, i32)], moved: &[i32], before: Opt
 }
 
 impl Hotel {
+    pub async fn sort_pages(&self, input: &SortPages) -> Result<String> {
+        let mut tx = self.pool()?.begin().await?;
+        lock_page(&mut tx, input.page_id).await?;
+        let children = sqlx::query_as::<_, (i32, i32)>(
+            "SELECT id,position FROM catalog_pages WHERE parent_id=? AND catalog_mode='NORMAL'
+             ORDER BY caption,id FOR UPDATE",
+        )
+        .bind(input.page_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (index, (id, position)) in children.iter().enumerate() {
+            let next = i32::try_from(index).map_err(|_| HotelError::Conflict)?;
+            if *position == next {
+                continue;
+            }
+            sqlx::query("UPDATE catalog_pages SET position=? WHERE id=? AND parent_id=? AND catalog_mode='NORMAL'")
+                .bind(next)
+                .bind(id)
+                .bind(input.page_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(format!("page {}, {} children", input.page_id, children.len()))
+    }
+
     pub async fn move_page(&self, input: &MovePage) -> Result<String> {
         let mut tx = self.pool()?.begin().await?;
         let tree = sqlx::query_as::<_, Branch>(
