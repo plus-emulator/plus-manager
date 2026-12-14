@@ -206,20 +206,22 @@ def installer_lock():
 
 
 def create_backup():
-    previous = {entry["id"] for entry in inventory()["backups"]}
-    command([BACKUP])
-    with installer_lock():
-        created = [entry for entry in inventory()["backups"] if entry["id"] not in previous]
-        if len(created) != 1:
-            raise ValueError("Could not identify the new backup")
-        folder = BACKUPS / "nightly" / created[0]["id"]
-        temporary = folder / f"{ASSETS}.partial"
-        try:
-            save_assets(temporary)
-            temporary.replace(folder / ASSETS)
-        finally:
-            temporary.unlink(missing_ok=True)
-        return folder
+    BACKUPS.mkdir(mode=0o700, exist_ok=True)
+    private(BACKUPS)
+    with tempfile.TemporaryDirectory(dir=BACKUPS, prefix="manager-") as directory:
+        archive = Path(directory) / ASSETS
+        with installer_lock():
+            save_assets(archive)
+            previous = {entry["id"] for entry in inventory()["backups"]}
+        command([BACKUP, "--manager-assets", archive.parent.name])
+        with installer_lock():
+            created = [entry for entry in inventory()["backups"] if entry["id"] not in previous]
+            if len(created) != 1:
+                raise ValueError("Could not identify the new backup")
+            folder = BACKUPS / "nightly" / created[0]["id"]
+            if archive.exists():
+                archive.replace(folder / ASSETS)
+            return folder
 
 
 INSTALLER_TRIGGER = re.compile(

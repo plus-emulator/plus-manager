@@ -75,14 +75,18 @@ Before an update, backup, or restore, the helper waits up to three seconds for e
 
 Choose **Back up now**. Wait for **Completed** and check that the new entry says **Database and assets**. The installer runs every six hours and keeps at least seven days of backups under `/var/backups/plusemu/nightly`. It always keeps the latest seven copies. Manual and automatic backups share this policy.
 
-Manager runs `plusemu-backup` and adds `manager-assets.zip` to that backup. The archive includes these files under `/var/www/hotel`.
+With R2 enabled, **Back up now** uploads the database, hotel files, settings and `manager-assets.zip` together before reporting success. If the upload fails, the job reports a failure and keeps the local copy. Scheduled backups omit the ZIP.
+
+On an existing Linux installation, refresh both commands. Run `sudo bash install.sh --setup-backups` from the updated installer directory and choose **keep** for your existing bucket. From the updated Manager directory, run `sudo install -o root -g root -m 0700 scripts/maintenance.py /usr/local/sbin/plus-manager-maintenance`. Older commands keep the ZIP only on the server.
+
+The ZIP includes these files under `/var/www/hotel`.
 
 - Clothing and furniture bundles with the `.hab` extension in `hotel-files/assets/figure` and `hotel-files/assets/furniture`
 - Furniture icons with the `.png` extension in `hotel-files/c_images/hof_furni/icons` if the folder exists
 - `FigureData.json`, `FigureMap.json`, and `FurnitureData.json` in `hotel-files/gamedata`
 - `emulator/Config/figuredata.xml`
 
-R2 archives contain the installer's database, hotel files and settings. Manager adds `manager-assets.zip` to the local copy after upload. Back up the Manager database and application key separately.
+Back up the Manager database and application key separately.
 
 ## Update the hotel
 
