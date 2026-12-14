@@ -706,6 +706,8 @@ async fn catalogue_icons_only_serve_supported_artwork(app: Application) -> larav
     let previews = roots.furniture().join("previews");
     fs::create_dir(&previews)?;
     fs::write(previews.join("block_2_icon.png"), GIF)?;
+    fs::write(previews.join("icon_11.png"), GIF)?;
+    fs::write(previews.join("banner.gif"), GIF)?;
     std::os::unix::fs::symlink(icons.join("chair_icon.png"), previews.join("link_icon.png"))?;
     fs::write(roots.badges().join("icon_5.png"), GIF)?;
     std::os::unix::fs::symlink(roots.badges().join("notes.txt"), icons.join("secret_icon.png"))?;
@@ -721,6 +723,8 @@ async fn catalogue_icons_only_serve_supported_artwork(app: Application) -> larav
     for (query, kind) in [
         ("kind=furni&name=chair", "image/png"),
         ("kind=furni&name=block*2", "image/png"),
+        ("kind=page&name=11", "image/png"),
+        ("kind=header&name=banner", "image/gif"),
         ("kind=page&name=5", "image/png"),
         ("kind=header&name=ADM", "image/gif"),
     ] {
