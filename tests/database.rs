@@ -480,3 +480,30 @@ async fn schema_null_is_explicit_and_checks_the_previous_value(app: Application)
     assert_eq!(read().await.unwrap(), Some(original));
     Ok(())
 }
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with column grants"]
+async fn schema_flags_follow_the_catalogue_and_furniture_editors(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    for (table, fields) in [
+        ("catalog_pages", "visible, enabled"),
+        ("catalog_offers", "enabled"),
+        ("furniture", "allow_trade, allow_gift, tradeable"),
+    ] {
+        let response = app
+            .post("/database/queries")
+            .acting_as(&owner)
+            .json(json!({"sql":format!("SELECT id, {fields} FROM {table} LIMIT 1"),"page":1}))
+            .await
+            .assert_ok()
+            .json();
+        let columns = response["result"]["columns"].as_array().unwrap();
+        assert_eq!(columns[0]["schema"]["kind"], "integer");
+        for column in &columns[1..] {
+            assert_eq!(column["schema"]["kind"], "flag", "{table}.{}", column["name"]);
+            assert_eq!(column["schema"]["min"], "0");
+            assert_eq!(column["schema"]["max"], "1");
+        }
+    }
+    Ok(())
+}
