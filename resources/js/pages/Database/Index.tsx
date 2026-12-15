@@ -1,18 +1,20 @@
 import { Tabs } from '@base-ui/react/tabs';
 import { useForm, useHttp } from '@inertiajs/react';
 import {
+    ArrowDownIcon,
     ArrowLeftIcon,
+    ArrowUpDownIcon,
+    ArrowUpIcon,
     ChevronLeftIcon,
     ChevronRightIcon,
     CodeIcon,
     KeyRoundIcon,
-    PencilIcon,
     PlayIcon,
     PlusIcon,
     RefreshCwIcon,
     Trash2Icon,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Notice } from '@/components/hotel-editor';
@@ -28,7 +30,7 @@ import { formatBytes } from '@/lib/format';
 
 import { BrowseTools } from './BrowseTools';
 import { ChangeRow, type CreateField, type RowAction } from './ChangeRow';
-import { EditRow, type EditAction, type EditableField } from './EditRow';
+import { EditRow, rowFields, type EditAction } from './EditRow';
 import { SqlPreview, type Preview } from './SqlPreview';
 import { Structure, type Column } from './Structure';
 
@@ -42,7 +44,8 @@ type TableInfo = {
     row_actions: boolean;
 };
 type Database = { version: string; name: string; tables: TableInfo[]; browser_enabled: boolean };
-type Query = { sql: string; page: number };
+type Order = { column: string; descending: boolean };
+type Query = { sql: string; page: number; sort: string | null; descending: boolean };
 type Result = {
     preview: Preview | null;
     table: string;
@@ -50,6 +53,7 @@ type Result = {
     rows: (string | null)[][];
     online_rows: number[];
     more: boolean;
+    order: Order | null;
     create_fields: CreateField[];
     deletable: boolean;
 };
@@ -60,9 +64,10 @@ export default function Index({ database, problem }: { database: Database | null
     const [search, setSearch] = useState('');
     const [rowActionsOnly, setRowActionsOnly] = useState(false);
     const [view, setView] = useState<'tables' | 'editor' | 'results'>('tables');
+    const [shown, setShown] = useState<Result | null>(null);
     const [manual, setManual] = useState(false);
     const [draft, setDraft] = useState('');
-    const query = useHttp<Query, Response>({ sql: '', page: 1 });
+    const query = useHttp<Query, Response>({ sql: '', page: 1, sort: null, descending: false });
     const can = useCan();
     const browse = can('database.browse') && database?.browser_enabled;
     const allowQuery = browse && can('database.query');
@@ -84,7 +89,8 @@ export default function Index({ database, problem }: { database: Database | null
                 row.name.toLowerCase().includes(search.toLowerCase()),
         ) ?? [];
     const browsing = browse && view !== 'tables';
-    const result = view === 'results' ? query.response?.result : null;
+    const result = view === 'results' ? shown : null;
+    const sort = query.data.sort ? { column: query.data.sort, descending: query.data.descending } : null;
 
     function queryFailed(message: string) {
         setView('editor');
@@ -97,8 +103,11 @@ export default function Index({ database, problem }: { database: Database | null
     }
 
     function editBrowseSql() {
-        if (draft && draft !== query.data.sql && !window.confirm('Replace your SQL draft with this query?')) return;
-        showEditor(query.data.sql);
+        const sql = sort
+            ? query.data.sql + ' ORDER BY ' + sort.column + (sort.descending ? ' DESC' : '')
+            : query.data.sql;
+        if (draft && draft !== sql && !window.confirm('Replace your SQL draft with this query?')) return;
+        showEditor(sql);
     }
 
     function showEditor(sql: string) {
@@ -109,7 +118,7 @@ export default function Index({ database, problem }: { database: Database | null
         query.clearErrors();
     }
 
-    async function run(sql: string, page = 1) {
+    async function run(sql: string, page = 1, order: Order | null = null) {
         if (query.processing) return;
         if (view === 'tables') {
             setView('editor');
@@ -117,18 +126,26 @@ export default function Index({ database, problem }: { database: Database | null
             tableScroll.current = window.scrollY;
             window.scrollTo(0, 0);
         }
-        query.setData({ sql, page });
+        const previous = result && !result.preview ? query.data : null;
+        query.setData({ sql, page, sort: order?.column ?? null, descending: order?.descending ?? false });
         query.clearErrors();
+        let failure: string;
         try {
             const response = await query.post('/database/queries');
-            if (response?.result) setView('results');
-            else {
-                setView('editor');
-                if (response !== undefined) query.setError('sql', response?.error ?? 'Could not load the rows.');
+            if (response?.result) {
+                setShown(response.result);
+                setView('results');
+                return;
             }
+            if (response === undefined) return setView('editor');
+            failure = response.error ?? 'Could not load the rows.';
         } catch {
-            queryFailed('Could not run the query. Refresh the page and check your access.');
+            failure = 'Could not run the query. Refresh the page and check your access.';
         }
+        if (previous) {
+            query.setData(previous);
+            toast.error(failure);
+        } else queryFailed(failure);
     }
 
     return (
@@ -141,8 +158,8 @@ export default function Index({ database, problem }: { database: Database | null
                         : manual && allowQuery
                           ? writes.length
                               ? 'Run SELECT or review one row with ' + writes.join(', ') + '.'
-                              : 'Run a read-only SELECT on one table. Sensitive columns are hidden.'
-                          : 'Browse approved columns. Up to 50 rows per page.'
+                              : 'Run a read-only SELECT on one table.'
+                          : 'Browse every column. Up to 50 rows per page. Choose a column name to sort.'
                 }
                 actions={
                     database &&
@@ -236,13 +253,20 @@ export default function Index({ database, problem }: { database: Database | null
                                 page={query.data.page}
                                 browse={
                                     !manual && allowQuery
-                                        ? { sql: query.data.sql, onApply: run, onSql: editBrowseSql }
+                                        ? {
+                                              sql: query.data.sql,
+                                              sorted: !!sort,
+                                              onApply: (sql) => run(sql, 1, sort),
+                                              onReset: () => run('SELECT * FROM ' + result.table),
+                                              onSql: editBrowseSql,
+                                          }
                                         : undefined
                                 }
-                                onPage={(page) => run(query.data.sql, page)}
+                                onPage={(page) => run(query.data.sql, page, sort)}
+                                onSort={(order) => run(query.data.sql, 1, order)}
                                 onSaved={(message, page) => {
                                     toast.success(message);
-                                    void run(query.data.sql, page);
+                                    void run(query.data.sql, page, sort);
                                 }}
                                 onFailure={queryFailed}
                             />
@@ -268,9 +292,7 @@ export default function Index({ database, problem }: { database: Database | null
                         </div>
                     </div>
                     {!database.browser_enabled && can('database.browse') && (
-                        <Notice>
-                            Set up BROWSER_DATABASE_URL to list every hotel table and browse approved columns.
-                        </Notice>
+                        <Notice>Set up BROWSER_DATABASE_URL to browse and edit the rows of every hotel table.</Notice>
                     )}
                     <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
                         <Input
@@ -309,7 +331,9 @@ export default function Index({ database, problem }: { database: Database | null
                                             <Actions table={table.name} check={check} analyze={analyze} />
                                         )}
                                         {browse && !table.browsable && (
-                                            <span className="self-center text-xs text-muted-foreground">Protected</span>
+                                            <span className="self-center text-xs text-muted-foreground">
+                                                Not readable
+                                            </span>
                                         )}
                                         {browse && table.browsable && (
                                             <Button
@@ -347,48 +371,79 @@ function rowKeys(columns: Result['columns'], row: Result['rows'][number]) {
 }
 
 type ResultsProps = {
-    browse?: { sql: string; onApply: (sql: string) => void; onSql: () => void };
+    browse?: {
+        sql: string;
+        sorted: boolean;
+        onApply: (sql: string) => void;
+        onReset: () => void;
+        onSql: () => void;
+    };
     refreshing: boolean;
     result: Result;
     page: number;
     onPage: (page: number) => void;
+    onSort: (order: Order) => void;
     onSaved: (message: string, page: number) => void;
     onFailure: (message: string) => void;
 };
 
-function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure }: ResultsProps) {
+function Results({ browse, refreshing, result, page, onPage, onSort, onSaved, onFailure }: ResultsProps) {
     const [action, setAction] = useState<RowAction | EditAction | null>(null);
+    const [opening, setOpening] = useState<number | null>(null);
+    const whole = useHttp<{ table: string; keys: string }, Response>({ table: result.table, keys: '' });
     const can = useCan();
     const allowCreate = can('database.create') && result.create_fields.length > 0;
     const allowDelete = can('database.delete') && result.deletable;
     const canEdit = can('database.edit');
+    const editable = canEdit && result.columns.some((column) => column.editable);
     const online = new Set(result.online_rows);
-    const rows = result.rows.map((row, rowIndex) => {
-        const keys = canEdit || allowDelete ? rowKeys(result.columns, row) : null;
-        const cells = new Map<number, EditableField>();
-        if (canEdit && keys && !online.has(rowIndex)) {
-            result.columns.forEach(({ name, editable, schema }, index) => {
-                const original = row[index];
-                if (editable && (original === null ? schema.allow_null : isComplete(original))) {
-                    cells.set(index, { column: name, original, schema });
-                }
-            });
-        }
-        function edit(focus?: string) {
-            if (keys && cells.size) setAction({ kind: 'edit', keys, fields: Array.from(cells.values()), focus });
-        }
-        return { row, keys, cells, edit };
+    const rows = result.rows.map((row, index) => {
+        const keys = editable || allowDelete ? rowKeys(result.columns, row) : null;
+        return { row, keys, edits: editable && !online.has(index) ? keys : null };
     });
-    const allowEdit = rows.some(({ cells }) => cells.size > 0);
+    const allowEdit = rows.some(({ edits }) => edits);
     const showActions = allowEdit || allowDelete || (canEdit && online.size > 0);
+
+    const section = useRef<HTMLElement>(null);
+    const sorting = useRef<string | null>(null);
+    useEffect(() => {
+        const column = sorting.current;
+        if (refreshing || !column) return;
+        sorting.current = null;
+        if (document.activeElement === document.body) {
+            section.current?.querySelector<HTMLElement>('[data-column="' + CSS.escape(column) + '"]')?.focus();
+        }
+    }, [refreshing]);
 
     function saved(message: string, nextPage = page) {
         setAction(null);
         onSaved(message, nextPage);
     }
 
+    async function edit(index: number, keys: Record<string, string>, focus?: string) {
+        if (opening !== null) return;
+        setOpening(index);
+        whole.setData({ table: result.table, keys: JSON.stringify(keys) });
+        try {
+            const response = await whole.get('/database/rows');
+            const loaded = response?.result;
+            if (!loaded || loaded.rows.length !== 1) {
+                toast.error(response?.error ?? 'Could not load this row. Refresh the rows and try again.');
+            } else if (loaded.online_rows.length) {
+                toast.error('This player is online. Wait for the player to log out, then try again.');
+            } else {
+                setAction({ kind: 'edit', keys, fields: rowFields(loaded.columns, loaded.rows[0]), focus });
+            }
+        } catch {
+            toast.error('Could not load this row. Refresh the page and check your access.');
+        } finally {
+            setOpening(null);
+        }
+    }
+
     return (
         <section
+            ref={section}
             inert={refreshing}
             aria-busy={refreshing}
             className="min-w-0 rounded-xl border bg-card text-sm shadow-xs"
@@ -400,22 +455,25 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                         {result.rows.length === 1 ? '1 row' : result.rows.length + ' rows'}
                         {' · '}
                         {result.columns.length === 1 ? '1 column' : result.columns.length + ' columns'}
-                        {!allowCreate &&
-                            !allowDelete &&
-                            !(canEdit && result.columns.some(({ editable }) => editable)) &&
-                            ' · Read only'}
+                        {!allowCreate && !allowDelete && !editable && ' · Read only'}
                     </p>
                     {canEdit && online.size > 0 && (
                         <p className="text-sm text-muted-foreground">
                             Wait for online players to log out, then refresh to edit their rows.
                         </p>
                     )}
-                    {!allowEdit && rows.length > online.size && (
-                        <p className="max-w-prose text-sm text-muted-foreground">
-                            {canEdit
-                                ? 'Editing needs the full primary key and a complete, editable value. Check Structure for column access.'
-                                : 'Your account does not have permission to edit values.'}
+                    {allowEdit ? (
+                        <p className="max-w-prose text-sm text-muted-foreground pointer-coarse:hidden">
+                            Double-click a value to edit its row.
                         </p>
+                    ) : (
+                        rows.length > online.size && (
+                            <p className="max-w-prose text-sm text-muted-foreground">
+                                {canEdit
+                                    ? 'To edit rows, include every primary key column in the query.'
+                                    : 'Your account does not have permission to edit values.'}
+                            </p>
+                        )
                     )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -483,7 +541,9 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                             table={result.table}
                             columns={result.columns}
                             sql={browse.sql}
+                            sorted={browse.sorted}
                             onApply={browse.onApply}
+                            onReset={browse.onReset}
                         />
                     )}
                     <div className="overflow-hidden rounded-b-xl [&>[data-slot=table-container]]:max-h-[55dvh]">
@@ -496,20 +556,20 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                                         </TableHead>
                                     )}
                                     {result.columns.map((column) => (
-                                        <TableHead key={column.name} scope="col">
-                                            {column.primary && (
-                                                <KeyRoundIcon
-                                                    className="mr-1 inline size-3 text-primary"
-                                                    aria-label="Primary key"
-                                                />
-                                            )}
-                                            {column.name}
-                                        </TableHead>
+                                        <SortHead
+                                            key={column.name}
+                                            column={column}
+                                            order={result.order?.column === column.name ? result.order : null}
+                                            onSort={(order) => {
+                                                sorting.current = order.column;
+                                                onSort(order);
+                                            }}
+                                        />
                                     ))}
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {rows.map(({ row, keys, cells, edit }, index) => {
+                                {rows.map(({ row, keys, edits }, index) => {
                                     const complete =
                                         allowDelete &&
                                         keys &&
@@ -524,14 +584,19 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                                                                 Online
                                                             </span>
                                                         )}
-                                                        {cells.size > 0 && (
+                                                        {edits && (
                                                             <Button
                                                                 variant="outline"
                                                                 aria-label={'Edit row ' + (index + 1)}
                                                                 className="max-sm:h-11"
-                                                                onClick={() => edit()}
+                                                                disabled={opening !== null}
+                                                                onClick={() => edit(index, edits)}
                                                             >
-                                                                Edit row
+                                                                <PendingLabel
+                                                                    pending={opening === index}
+                                                                    idle="Edit row"
+                                                                    busy="Loading..."
+                                                                />
                                                             </Button>
                                                         )}
                                                         {complete && (
@@ -556,7 +621,7 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                                                                 <Trash2Icon />
                                                             </Button>
                                                         )}
-                                                        {!online.has(index) && !complete && !cells.size && (
+                                                        {!online.has(index) && !complete && !edits && (
                                                             <span className="text-xs text-muted-foreground">
                                                                 Incomplete row
                                                             </span>
@@ -566,33 +631,23 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                                             )}
                                             {result.columns.map(({ name }, i) => {
                                                 const value = row[i];
-                                                const cell = cells.get(i);
                                                 return (
-                                                    <TableCell key={name}>
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="w-max max-w-72 font-mono text-xs whitespace-pre-wrap wrap-anywhere">
-                                                                {value === null || value === '' ? (
-                                                                    <em className="text-muted-foreground">
-                                                                        {value === null ? 'NULL' : 'Empty'}
-                                                                    </em>
-                                                                ) : (
-                                                                    value
-                                                                )}
-                                                            </span>
-                                                            {cell && (
-                                                                <Button
-                                                                    size="icon-sm"
-                                                                    variant="ghost"
-                                                                    className="text-muted-foreground max-sm:size-11"
-                                                                    aria-label={
-                                                                        'Edit ' + name + ' in row ' + (index + 1)
-                                                                    }
-                                                                    onClick={() => edit(name)}
-                                                                >
-                                                                    <PencilIcon />
-                                                                </Button>
+                                                    <TableCell
+                                                        key={name}
+                                                        title={edits ? 'Double-click to edit' : undefined}
+                                                        onDoubleClick={
+                                                            edits ? () => edit(index, edits, name) : undefined
+                                                        }
+                                                    >
+                                                        <span className="block w-max max-w-72 font-mono text-xs whitespace-pre-wrap wrap-anywhere">
+                                                            {value === null || value === '' ? (
+                                                                <em className="text-muted-foreground">
+                                                                    {value === null ? 'NULL' : 'Empty'}
+                                                                </em>
+                                                            ) : (
+                                                                value
                                                             )}
-                                                        </div>
+                                                        </span>
                                                     </TableCell>
                                                 );
                                             })}
@@ -628,6 +683,34 @@ function Results({ browse, refreshing, result, page, onPage, onSaved, onFailure 
                 />
             )}
         </section>
+    );
+}
+
+function SortHead({ column, order, onSort }: { column: Column; order: Order | null; onSort: (order: Order) => void }) {
+    const next = order && !order.descending ? 'descending' : 'ascending';
+    const Arrow = !order ? ArrowUpDownIcon : order.descending ? ArrowDownIcon : ArrowUpIcon;
+    return (
+        <TableHead
+            scope="col"
+            className="px-0 first:pl-2 last:pr-2"
+            aria-sort={order ? (order.descending ? 'descending' : 'ascending') : undefined}
+        >
+            <button
+                type="button"
+                title={'Sort ' + column.name + ' ' + next}
+                data-column={column.name}
+                data-sorted={!!order}
+                className="group/sort flex h-9 w-full items-center gap-1 rounded-md px-2 text-left outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[sorted=true]:text-foreground max-sm:h-11"
+                onClick={() => onSort({ column: column.name, descending: next === 'descending' })}
+            >
+                {column.primary && <KeyRoundIcon className="size-3 text-primary" aria-label="Primary key" />}
+                {column.name}
+                <Arrow
+                    aria-hidden
+                    className="size-3 opacity-40 group-hover/sort:opacity-100 group-data-[sorted=true]/sort:opacity-100"
+                />
+            </button>
+        </TableHead>
     );
 }
 

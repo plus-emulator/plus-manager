@@ -27,7 +27,8 @@ function column(
     return {
         name,
         primary,
-        editable: editable && !primary,
+        editable,
+        generated: false,
         integer: kind === 'integer' || kind === 'flag',
         schema: {
             sql_type,
@@ -59,6 +60,7 @@ function integer(name: string, editable = true, min = 0, max = 4294967295, prima
 }
 
 const id = integer('id', false, 0, 4294967295, true);
+const rowId = integer('id', true, 0, 4294967295, true);
 const flag = (name: string, editable = true) => column(name, 'flag', 'tinyint(1)', { min: '0', max: '1' }, editable);
 const text = (name: string, limit: number, editable = true, nullable = false) =>
     column(
@@ -171,13 +173,13 @@ shared('server_settings', databaseContent.settings, [
 add(
     'users',
     [
-        id,
+        rowId,
         text('username', 125),
         integer('rank'),
         integer('credits'),
         choice('gender', ['M', 'F']),
         text('motto', 127),
-        flag('online', false),
+        flag('online'),
     ],
     Array.from({ length: 64 }, (_, i) => ({
         id: String(i + 1),
@@ -192,11 +194,11 @@ add(
 add(
     'rooms',
     [
-        id,
+        rowId,
         text('caption', 100),
-        integer('owner', false),
+        integer('owner'),
         choice('state', ['open', 'locked', 'password']),
-        integer('users_now', false),
+        integer('users_now'),
         integer('users_max', true, 1, 255),
     ],
     [
@@ -221,10 +223,10 @@ add(
 add(
     'items',
     [
-        id,
-        integer('user_id', false),
-        integer('room_id', false),
-        integer('base_item', false),
+        rowId,
+        integer('user_id'),
+        integer('room_id'),
+        integer('base_item'),
         integer('x'),
         integer('y'),
         column('z', 'decimal', 'double'),
@@ -267,13 +269,13 @@ for (const [name, fields] of Object.entries(rules)) {
     const create: CreateField[] = [];
     const columns = fields.map((field) => {
         const key = field.name;
-        if (field.kind === 'auto') return id;
+        if (field.kind === 'auto') return rowId;
         if (field.kind === 'timestamp') return column(key, 'other', 'timestamp', {}, false);
         const max = field.max ?? 0;
         const primary = 'primary' in field && field.primary;
         let item: Column;
         if (field.kind === 'flag') item = flag(key);
-        else if (field.kind === 'number') item = integer(key, key !== 'bot_id', key === 'slot' ? 0 : 1, max, primary);
+        else if (field.kind === 'number') item = integer(key, true, key === 'slot' ? 0 : 1, max, primary);
         else if (field.kind === 'text' || field.kind === 'image' || field.kind === 'video')
             item = column(key, field.kind, 'varchar(' + max + ')', { limit: max, max_chars: max });
         else throw new Error('Unsupported database field.');

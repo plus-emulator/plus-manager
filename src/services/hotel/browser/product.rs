@@ -109,7 +109,7 @@ pub(super) fn save_error(error: sqlx::Error) -> HotelError {
     } else if db.is_check_violation() {
         "Set the field that matches the product type and clear the other references."
     } else {
-        return error.into();
+        return super::edit::rejected(error);
     };
     HotelError::Content(message.into())
 }

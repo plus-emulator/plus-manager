@@ -74,7 +74,7 @@ async fn database_create_and_delete_check_entire_composite_row(app: Application)
     let creator = support::admin_with(&[DatabaseView, DatabaseBrowse, DatabaseCreate]).await?;
     let remover = support::admin_with(&[DatabaseView, DatabaseBrowse, DatabaseDelete]).await?;
     let table = "catalog_page_texts";
-    let values = json!({"page_id":"2123950","slot":"249","text":"Panel's test"});
+    let values = json!({"page_id":"2123950","slot":"249","text":"<b>Panel's</b> test"});
     let confirm = "DELETE catalog_page_texts page_id=2123950, slot=249";
     let read = "SELECT * FROM catalog_page_texts";
     app.post("/database/queries")
@@ -87,7 +87,7 @@ async fn database_create_and_delete_check_entire_composite_row(app: Application)
         payload(table, values.clone(), "wrong"),
         payload(
             table,
-            json!({"page_id":"2123950","slot":"249","text":"<script>"}),
+            json!({"page_id":"2123950","slot":"249","text":"a".repeat(513)}),
             "CREATE catalog_page_texts",
         ),
         payload("users", json!({"username":"fake"}), "CREATE users"),
@@ -117,12 +117,12 @@ async fn database_create_and_delete_check_entire_composite_row(app: Application)
         payload(table, json!({"page_id":"2123950","slot":"249"}), confirm),
         payload(
             table,
-            json!({"page_id":"2123950","slot":"249","text":"panel's test"}),
+            json!({"page_id":"2123950","slot":"249","text":"<b>panel's</b> test"}),
             confirm,
         ),
         payload(
             table,
-            json!({"page_id":"2123950","slot":"249","text":"Panel's test","ignored":"1"}),
+            json!({"page_id":"2123950","slot":"249","text":"<b>Panel's</b> test","ignored":"1"}),
             confirm,
         ),
         payload("users", json!({"id":"1"}), "DELETE users id=1"),
@@ -136,7 +136,7 @@ async fn database_create_and_delete_check_entire_composite_row(app: Application)
     }
     assert_eq!(
         sqlx::query_scalar::<_, String>(lookup).fetch_one(&pool).await.unwrap(),
-        "Panel's test"
+        "<b>Panel's</b> test"
     );
     app.delete(ROWS)
         .acting_as(&remover)
@@ -197,6 +197,28 @@ async fn database_generated_ids_and_partial_projections_are_protected(app: Appli
         .acting_as(&owner)
         .json(payload(table, values, &format!("DELETE items_youtube id={id}")))
         .await
+        .assert_json_path("error", json!(null));
+    Ok(())
+}
+
+#[laravel::test(app=with_browser)]
+#[ignore = "Requires disposable hotel database with row grants"]
+async fn rows_with_long_values_can_be_deleted(app: Application) -> laravel::Result<()> {
+    let remover = support::admin_with(&[DatabaseView, DatabaseBrowse, DatabaseQuery, DatabaseDelete]).await?;
+    let values = json!({"page_id":"2123951","slot":"248","text":"long ".repeat(120)});
+    let confirm = "DELETE catalog_page_texts page_id=2123951, slot=248";
+    app.post("/database/queries")
+        .acting_as(&remover)
+        .json(json!({"sql":"DELETE FROM catalog_page_texts WHERE page_id=2123951 AND slot=248","page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null))
+        .assert_json_path("result.rows.0.2", "long ".repeat(120));
+    app.delete(ROWS)
+        .acting_as(&remover)
+        .json(payload("catalog_page_texts", values, confirm))
+        .await
+        .assert_ok()
         .assert_json_path("error", json!(null));
     Ok(())
 }

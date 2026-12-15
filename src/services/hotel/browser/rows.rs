@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, Row};
 
-use super::schema::{self, Schema};
+use super::schema::{self, Schema, VALUE_CHARS};
 use super::{Browser, Column, HotelError, MySql, PendingEdit, QueryBuilder, Result, Table, unavailable};
 
 type Values = BTreeMap<String, Option<String>>;
@@ -83,7 +83,7 @@ impl Field {
                         .bytes()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
             }
-            Kind::Text => super::edit::plain_text(value) && value.chars().count() <= self.max as usize,
+            Kind::Text => !value.is_empty() && value.chars().count() <= self.max as usize,
             _ => false,
         };
         if !valid {
@@ -121,11 +121,13 @@ pub(super) fn apply_policy(table: &str, name: &str, schema: &mut Schema) {
 }
 
 pub(super) fn validate_edit(table: &str, column: &str, value: &str) -> Result<()> {
-    if let Some(fields) = RULES.get(table) {
-        let field = fields.iter().find(|f| f.name == column).ok_or_else(unavailable)?;
-        field.validate(value)?;
+    let rule = RULES
+        .get(table)
+        .and_then(|fields| fields.iter().find(|field| field.name == column));
+    match rule {
+        Some(field) if field.supplied() && field.kind != Kind::Text => field.validate(value),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 pub(in crate::services::hotel) fn reviewed(name: &str) -> bool {
@@ -316,7 +318,7 @@ async fn delete(conn: &mut MySqlConnection, table: &Table, values: &Values) -> R
     let mut terms = query.separated(" AND ");
     for column in &table.columns {
         let value = values.get(&column.name).ok_or_else(unavailable)?.as_deref();
-        if value.is_some_and(|s| s.chars().count() > 512 || s.ends_with('…')) {
+        if value.is_some_and(|s| s.chars().count() > VALUE_CHARS) {
             return Err(unavailable());
         }
         if column.primary {

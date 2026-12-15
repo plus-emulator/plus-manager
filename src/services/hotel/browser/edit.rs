@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use super::schema::VALUE_CHARS;
 use super::{Browser, HotelError, MySql, QueryBuilder, Result, Table, product, unavailable};
 
 pub struct Change<'a> {
@@ -35,11 +36,39 @@ impl PendingEdit {
     }
 }
 
+pub(super) fn rejected(error: sqlx::Error) -> HotelError {
+    match error.as_database_error() {
+        Some(database) => HotelError::Content(format!(
+            "MariaDB did not accept the change: {}. Nothing was saved.",
+            database.message().trim_end_matches('.')
+        )),
+        None => error.into(),
+    }
+}
+
 pub(super) fn online_player() -> HotelError {
     HotelError::Content("This player is online. Wait for them to log out, then refresh the row.".into())
 }
 
-pub(super) fn activity_guard(table: &str) -> Option<String> {
+const ONLINE_PLAYER: (&str, &str) = (
+    "NOT EXISTS (SELECT 1 FROM users u WHERE u.id=",
+    " AND NOT (u.online <=> 0))",
+);
+const OCCUPIED_ROOM: (&str, &str) = (
+    "NOT EXISTS (SELECT 1 FROM rooms r WHERE r.id=",
+    " AND NOT (r.users_now <=> 0))",
+);
+
+fn reference(column: &str) -> Option<(&'static str, &'static str)> {
+    match column {
+        "user_id" => Some(ONLINE_PLAYER),
+        "room_id" => Some(OCCUPIED_ROOM),
+        _ => None,
+    }
+}
+
+pub(super) fn activity_guard(schema: &Table) -> Option<String> {
+    let table = schema.name.as_str();
     let offline = |owner: &str| format!("EXISTS (SELECT 1 FROM users u WHERE u.id={owner} AND u.online=0)");
     let empty =
         |room: &str| format!("({room}=0 OR EXISTS (SELECT 1 FROM rooms r WHERE r.id={room} AND r.users_now=0))");
@@ -61,10 +90,25 @@ pub(super) fn activity_guard(table: &str) -> Option<String> {
         "rooms" => "users_now=0".into(),
         "user_statistics" => offline("user_statistics.id"),
         "user_achievements" => offline("user_achievements.userid"),
-        "user_presents" | "room_items_moodlight" | "room_music_players" | "wired_labels" | "wired_link_endpoints" => {
-            child("items", "item_id")
-        }
-        "room_items_toner" => child("items", "id"),
+        "user_presents"
+        | "room_items_moodlight"
+        | "room_music_players"
+        | "items_builders_club"
+        | "wired_chests"
+        | "wired_contracts"
+        | "wired_item_configurations"
+        | "wired_labels"
+        | "wired_link_endpoints"
+        | "wired_reward_state"
+        | "wired_web_api_keys" => child("items", "item_id"),
+        "room_items_toner" | "items_groups" => child("items", "id"),
+        "room_items_tele_links" => format!(
+            "{} AND {}",
+            child("items", "tele_one_id"),
+            child("items", "tele_two_id")
+        ),
+        "wired_shared_variable_addons" => child("items", "reference_item_id"),
+        "wired_variable_values" => child("items", "definition_id"),
         "room_music_playlist" => child("items", "player_id"),
         "bots_monsterplants" => child("bots", "pet_id"),
         "bots_petdata" => child("bots", "id"),
@@ -76,9 +120,20 @@ pub(super) fn activity_guard(table: &str) -> Option<String> {
             empty("p.room_id")
         ),
         "wired_link_networks" => offline("wired_link_networks.owner_id"),
-        "camera_quota" | "snowwar_game_tokens" | "snowwar_scores" => offline(&format!("`{table}`.user_id")),
-        _ if table.starts_with("user_") || table.starts_with("users_") => offline(&format!("`{table}`.user_id")),
-        _ => return None,
+        _ => {
+            let rules = schema
+                .columns
+                .iter()
+                .filter_map(|column| {
+                    let (before, after) = reference(&column.name)?;
+                    Some(format!("{before}`{table}`.{}{after}", column.quoted()))
+                })
+                .collect::<Vec<_>>();
+            if rules.is_empty() {
+                return None;
+            }
+            rules.join(" AND ")
+        }
     })
 }
 
@@ -125,20 +180,22 @@ impl Browser {
             if !field.editable || changes[..index].iter().any(|other| other.column == change.column) {
                 return Err(unavailable());
             }
-            if (change.value.is_none() || change.original.is_none()) && !field.schema.allow_null {
-                return Err(unavailable());
+            if change.value.is_none() && !field.schema.allow_null {
+                return Err(HotelError::Content(format!("{} cannot be NULL.", field.name)));
             }
-            if change.value == change.original
-                || change
-                    .original
-                    .as_deref()
-                    .is_some_and(|s| s.ends_with('…') || s.chars().count() > 512)
-                || change.value.as_deref().is_some_and(|s| {
-                    !plain_text(s) && !(s.is_empty() && (field.data_type == "enum" || field.schema.allow_empty))
-                })
+            if change.value == change.original {
+                return Err(HotelError::Content(format!(
+                    "Enter a different value for {}.",
+                    field.name
+                )));
+            }
+            if change
+                .original
+                .as_deref()
+                .is_some_and(|original| original.chars().count() > VALUE_CHARS)
             {
                 return Err(HotelError::Content(format!(
-                    "Enter a different, nonempty plain text value of up to 512 characters for {}.",
+                    "{} is longer than {VALUE_CHARS} characters. Change it with a database client.",
                     field.name
                 )));
             }
@@ -150,12 +207,12 @@ impl Browser {
         }
         let mut ids = Vec::new();
         for key in schema.keys() {
-            let id = keys.get(&key.name).ok_or_else(unavailable)?;
-            let number = id.parse::<u64>().map_err(|_| unavailable())?;
-            if number.to_string() != *id {
-                return Err(unavailable());
-            }
-            ids.push((&key.name, number));
+            let original = keys.get(&key.name).ok_or_else(unavailable)?;
+            let saved = match changes.iter().find(|change| change.column == key.name) {
+                Some(change) => change.value.clone(),
+                None => Some(original.clone()),
+            };
+            ids.push((key, Some(original.clone()), saved));
         }
         let offers = if table == product::TABLE {
             let destination = changes
@@ -167,38 +224,40 @@ impl Browser {
         } else {
             None
         };
-        let identify = |query: &mut QueryBuilder<MySql>, original: bool| {
-            for (name, id) in &ids {
-                if !original && changes.iter().any(|c| c.column == **name) {
-                    continue;
-                }
-                query.push(format!("`{name}`=")).push_bind(*id).push(" AND ");
-            }
-            for (index, (field, change)) in fields.iter().enumerate() {
-                if index > 0 {
-                    query.push(" AND ");
-                }
-                let expected = if original { &change.original } else { &change.value };
-                query
-                    .push(format!(
-                        "BINARY CAST(`{}` AS CHAR CHARACTER SET utf8mb4) <=> BINARY ",
-                        field.name
-                    ))
-                    .push_bind(expected);
-            }
-        };
         let mut query = QueryBuilder::<MySql>::new(format!("UPDATE `{}` SET ", schema.name));
         for (index, (field, change)) in fields.iter().enumerate() {
             if index > 0 {
                 query.push(", ");
             }
-            query.push(format!("`{}`=", field.name)).push_bind(&change.value);
+            query.push(format!("{}=", field.quoted()));
+            field.push_value(&mut query, &change.value);
         }
         query.push(" WHERE ");
-        if let Some(condition) = activity_guard(&schema.name) {
+        if let Some(condition) = activity_guard(&schema) {
             query.push(condition).push(" AND ");
         }
-        identify(&mut query, true);
+        for (field, change) in &fields {
+            if let Some((before, after)) = reference(&field.name)
+                && change.value.is_some()
+            {
+                query.push(before);
+                field.push_value(&mut query, &change.value);
+                query.push(after).push(" AND ");
+            }
+        }
+        for (key, original, _) in &ids {
+            query.push(format!("{}=", key.quoted()));
+            key.push_value(&mut query, original);
+            query.push(" AND ");
+            key.push_exact_match(&mut query, original);
+            query.push(" AND ");
+        }
+        for (index, (field, change)) in fields.iter().enumerate() {
+            if index > 0 {
+                query.push(" AND ");
+            }
+            field.push_exact_match(&mut query, &change.original);
+        }
         query.push(" LIMIT 1");
         let result = query
             .build()
@@ -206,19 +265,17 @@ impl Browser {
             .execute(&mut *tx)
             .await
             .map_err(|error| {
-                if table == "users" && error.as_database_error().is_some_and(|e| e.is_unique_violation()) {
-                    HotelError::Content("That username is already taken. Nothing was saved.".into())
-                } else if offers.is_some() {
+                if offers.is_some() {
                     product::save_error(error)
                 } else {
-                    error.into()
+                    rejected(error)
                 }
             })?;
         if result.rows_affected() != 1 {
             if table == "users"
-                && let [(_, id)] = ids.as_slice()
+                && let [(_, id, _)] = ids.as_slice()
                 && sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND NOT (online <=> 0))")
-                    .bind(*id)
+                    .bind(id)
                     .fetch_one(&mut *tx)
                     .await?
             {
@@ -231,7 +288,17 @@ impl Browser {
         }
 
         let mut verify = QueryBuilder::<MySql>::new(format!("SELECT COUNT(*) FROM `{}` WHERE ", schema.name));
-        identify(&mut verify, false);
+        for (key, _, saved) in &ids {
+            verify.push(format!("{}=", key.quoted()));
+            key.push_value(&mut verify, saved);
+            verify.push(" AND ");
+        }
+        for (index, (field, change)) in fields.iter().enumerate() {
+            if index > 0 {
+                verify.push(" AND ");
+            }
+            field.push_exact_match(&mut verify, &change.value);
+        }
         let matches = verify
             .build_query_scalar::<i64>()
             .persistent(false)
@@ -244,7 +311,7 @@ impl Browser {
         }
         let row = ids
             .iter()
-            .map(|(key, id)| format!("{key}={id}"))
+            .map(|(key, id, _)| format!("{}={}", key.name, key.audit_label(id.as_deref().unwrap_or_default())))
             .collect::<Vec<_>>()
             .join(", ");
         let target = fields
@@ -262,15 +329,4 @@ impl Browser {
             .join(", ");
         Ok(PendingEdit { target, tx })
     }
-}
-
-pub(super) fn plain_text(value: &str) -> bool {
-    !value.is_empty()
-        && value.trim() == value
-        && value.chars().count() <= 512
-        && !value.contains(['<', '>'])
-        && !value.chars().any(|c| {
-            c.is_control()
-                || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
-        })
 }

@@ -60,10 +60,11 @@ impl Hotel {
         )
         .fetch_all(pool)
         .await?;
+        let readable = browser.readable_tables().await?;
         for table in &mut tables {
             table.row_actions = browser.pool.is_some() && super::browser::rows::reviewed(&table.name);
             table.maintainable = supported(&table.name);
-            table.browsable = table.engine == "InnoDB" && browser.supports(&table.name);
+            table.browsable = table.engine == "InnoDB" && readable.contains(&table.name);
         }
         Ok(Database {
             version,

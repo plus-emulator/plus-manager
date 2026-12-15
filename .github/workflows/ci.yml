@@ -51,8 +51,8 @@ jobs:
             - name: Lint
               run: cargo clippy --all-targets -- -D warnings
 
-            - name: Check maintenance helper
-              run: python3 -B -m unittest discover -s tests -p 'test_maintenance*.py'
+            - name: Check server scripts
+              run: python3 -B -m unittest discover -s tests -p 'test_*.py'
 
             - name: Test
               run: cargo test --locked
@@ -68,7 +68,7 @@ jobs:
                   docker exec -i "$HOTEL_CONTAINER" mariadb -umanager -plocal_ci_only hotel < hotel.sql
                   cargo test --locked --test hotel -- --ignored
 
-            - name: Check database browser with restricted column grants
+            - name: Check database browser with the browser account grants
               env:
                   HOTEL_CONTAINER: ${{ job.services.hotel.id }}
                   TEST_HOTEL_DATABASE_URL: mysql://plus_browser:browser_ci_only@127.0.0.1:${{ job.services.hotel.ports[3306] }}/hotel

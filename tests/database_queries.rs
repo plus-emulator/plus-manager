@@ -119,7 +119,6 @@ async fn sql_writes_reject_broad_targets_unsafe_values_and_multiple_statements(
         "UPDATE catalog_pages SET caption='Home' WHERE id=2123950 OR id=2123951",
         "UPDATE catalog_pages SET caption='Home',caption='Other' WHERE id=2123950",
         "UPDATE catalog_pages SET caption=NOW() WHERE id=2123950",
-        "UPDATE users SET password='unsafe' WHERE id=71002",
         "UPDATE catalog_pages SET caption='Home' WHERE id='2123950suffix'",
         "UPDATE catalog_pages SET caption='Home' WHERE id=1",
         "UPDATE catalog_offer_products SET amount=3 WHERE offer_id=5",
@@ -148,7 +147,7 @@ async fn sql_writes_reject_broad_targets_unsafe_values_and_multiple_statements(
 
 #[laravel::test(app=with_browser)]
 #[ignore = "Requires disposable hotel database with row grants"]
-async fn unknown_column_suggests_only_approved_keys(app: Application) -> laravel::Result<()> {
+async fn unknown_column_suggests_the_primary_key(app: Application) -> laravel::Result<()> {
     let owner = User::factory().super_admin().create().await?;
     app.post(PATH)
         .acting_as(&owner)
@@ -213,5 +212,57 @@ async fn player_edits_follow_login_state_and_save_together(app: Application) -> 
             "result.rows",
             json!([["71001", "active_player", "1"], ["71002", "changed_player", "3"]]),
         );
+    Ok(())
+}
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires disposable hotel database with row grants"]
+async fn readers_sort_by_any_column_from_the_table_header(app: Application) -> laravel::Result<()> {
+    let reader = support::admin_with(&[DatabaseView, DatabaseBrowse]).await?;
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let browse = |body: serde_json::Value| app.post(PATH).acting_as(&reader).json(body);
+    let ids = |response: serde_json::Value| -> Vec<String> {
+        response["result"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row[0].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let table = "SELECT * FROM catalog_club_offers";
+    for (descending, expected) in [
+        (
+            false,
+            "SELECT CAST(id AS CHAR) FROM catalog_club_offers ORDER BY days ASC, id",
+        ),
+        (
+            true,
+            "SELECT CAST(id AS CHAR) FROM catalog_club_offers ORDER BY days DESC, id",
+        ),
+    ] {
+        let expected: Vec<String> = sqlx::query_scalar(expected).fetch_all(&pool).await.unwrap();
+        let sorted = browse(json!({"sql":table,"page":1,"sort":"days","descending":descending})).await;
+        sorted
+            .assert_ok()
+            .assert_json_path("result.order", json!({"column":"days","descending":descending}));
+        assert_eq!(ids(sorted.json()), expected);
+    }
+    browse(json!({"sql":table,"page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path("result.order", json!({"column":"id","descending":false}));
+    browse(json!({"sql":table,"page":1,"sort":"missing"}))
+        .await
+        .assert_ok()
+        .assert_json_path_where("error", |message: String| !message.is_empty());
+    let owner = User::factory().super_admin().create().await?;
+    app.post(PATH)
+        .acting_as(&owner)
+        .json(json!({"sql":"SELECT id FROM catalog_club_offers ORDER BY id DESC","page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path("result.order", json!({"column":"id","descending":true}));
     Ok(())
 }

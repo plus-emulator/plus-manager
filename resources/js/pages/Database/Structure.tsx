@@ -11,6 +11,7 @@ export type Column = {
     name: string;
     primary: boolean;
     editable: boolean;
+    generated: boolean;
     integer: boolean;
     schema: FieldSchema;
 };
@@ -52,7 +53,7 @@ export function Structure({ columns, canEdit }: { columns: Column[]; canEdit: bo
                     </TableRow>
                 </TableHeader>
                 <TableBody>
-                    {visible.map(({ name, primary, editable, schema }) => (
+                    {visible.map(({ name, primary, editable, generated, schema }) => (
                         <TableRow key={name}>
                             <TableCell className="max-w-56 font-medium whitespace-normal wrap-anywhere">
                                 {primary && (
@@ -68,12 +69,12 @@ export function Structure({ columns, canEdit }: { columns: Column[]; canEdit: bo
                             </TableCell>
                             <TableCell>{schema.nullable ? 'Yes' : 'No'}</TableCell>
                             <TableCell>
-                                {primary && !editable ? (
-                                    'Primary key'
-                                ) : canEdit && editable ? (
+                                {canEdit && editable ? (
                                     <Badge variant="secondary">Editable</Badge>
                                 ) : (
-                                    <span className="text-muted-foreground">Read only</span>
+                                    <span className="text-muted-foreground">
+                                        {generated ? 'Computed by MariaDB' : 'Read only'}
+                                    </span>
                                 )}
                             </TableCell>
                             <TableCell className="min-w-48 text-xs whitespace-normal wrap-anywhere">
@@ -90,9 +91,6 @@ export function Structure({ columns, canEdit }: { columns: Column[]; canEdit: bo
                                     </div>
                                 ) : (
                                     fieldHint(schema)
-                                )}
-                                {canEdit && editable && schema.nullable && !schema.allow_null && (
-                                    <p className="text-muted-foreground">Manager blocks NULL changes.</p>
                                 )}
                             </TableCell>
                         </TableRow>

@@ -1,6 +1,6 @@
 import type { Column } from '@/pages/Database/Structure';
 import type { Permission } from '@/types';
-import { tables, type Row } from './database-schema';
+import { tables, type Row, type Table } from './database-schema';
 import type { DemoRequest } from './types';
 
 const unavailable = 'This table or column is protected or unavailable. Choose a readable column.';
@@ -148,7 +148,22 @@ function cell(value: string | null) {
     return chars.length <= 512 ? value : chars.slice(0, 512).join('') + '…';
 }
 
-function select(sql: string, page: number, can: (permission: Permission) => boolean) {
+type Can = (permission: Permission) => boolean;
+type Order = { column: string; descending: boolean };
+
+function readable(table: Table, projection: Column[], can: Can) {
+    const keys = table.columns.filter((field) => field.primary);
+    const editable = can('database.edit') && keys.length > 0 && keys.every((key) => projection.includes(key));
+    return projection.map((field) =>
+        editable ? field : { ...field, editable: false, schema: { ...field.schema, allow_null: false } },
+    );
+}
+
+function online(table: Table, row: Row) {
+    return table.name === 'users' && row.online !== '0';
+}
+
+function select(sql: string, page: number, can: Can, header: Order | null) {
     if (!can('database.view') || !can('database.browse')) throw new Error(unavailable);
     if (!can('database.query') && !/^SELECT \* FROM \w+$/.test(sql)) throw new Error('You cannot run this query.');
     const query = parse(sql);
@@ -163,9 +178,9 @@ function select(sql: string, page: number, can: (permission: Permission) => bool
     const projection = query.columns.length ? query.columns.map(column) : table.columns;
     if (new Set(projection).size !== projection.length) throw new Error('Choose each column once.');
     const keys = table.columns.filter((field) => field.primary);
-    const editable = can('database.edit') && keys.length > 0 && keys.every((key) => projection.includes(key));
     const filters = query.filters.map((filter) => ({ field: column(filter.column), filter }));
-    const sort = query.order ? column(query.order.column) : null;
+    const requested = header ?? query.order ?? null;
+    const sort = requested ? column(requested.column) : null;
     function order(a: Row, b: Row) {
         if (sort) {
             const left = a[sort.name];
@@ -174,7 +189,7 @@ function select(sql: string, page: number, can: (permission: Permission) => bool
                 sort.schema.kind === 'enum' && left !== null && right !== null
                     ? sort.schema.options.indexOf(left) - sort.schema.options.indexOf(right)
                     : compare(sort, left, right);
-            if (diff) return query.order?.descending ? -diff : diff;
+            if (diff) return requested?.descending ? -diff : diff;
         }
         for (const key of keys) {
             const diff = compare(key, a[key.name], b[key.name]);
@@ -189,20 +204,50 @@ function select(sql: string, page: number, can: (permission: Permission) => bool
     const visible = rows.slice(end - query.limit, end);
     return {
         table: table.name,
-        columns: projection.map((field) =>
-            editable ? field : { ...field, editable: false, schema: { ...field.schema, allow_null: false } },
-        ),
-        online_rows: visible.flatMap((row, i) => (table.name === 'users' && row.online !== '0' ? [i] : [])),
+        columns: readable(table, projection, can),
+        online_rows: visible.flatMap((row, i) => (online(table, row) ? [i] : [])),
         rows: visible.map((row) => projection.map(({ name }) => cell(row[name]))),
         more: rows.length > end,
+        order: requested ?? (keys.length ? { column: keys[0].name, descending: false } : null),
         create_fields: can('database.create') ? table.create_fields : [],
         deletable: can('database.delete') && table.deletable && projection.length === table.columns.length,
     };
 }
 
-export function queryDatabase({ data }: DemoRequest, can: (permission: Permission) => boolean) {
+function wholeRow(table: string | null, keys: string | null, can: Can) {
+    if (!can('database.view') || !can('database.browse')) throw new Error(unavailable);
+    const target = tables.get(table ?? '');
+    const wanted: unknown = JSON.parse(keys ?? 'null');
+    if (!target?.browsable || typeof wanted !== 'object' || wanted === null) throw new Error(unavailable);
+    const names = target.columns.filter((field) => field.primary).map((field) => field.name);
+    const values = new Map(Object.entries(wanted));
+    if (!names.length || values.size !== names.length) throw new Error(unavailable);
+    const row = target.rows.find((entry) => names.every((name) => entry[name] === values.get(name)));
+    return {
+        table: target.name,
+        columns: readable(target, target.columns, can),
+        online_rows: row && online(target, row) ? [0] : [],
+        rows: row ? [target.columns.map(({ name }) => row[name])] : [],
+        more: false,
+        order: null,
+        create_fields: [],
+        deletable: false,
+    };
+}
+
+export function readRow({ query }: DemoRequest, can: Can) {
     try {
-        return { result: select(typeof data.sql === 'string' ? data.sql : '', Number(data.page), can), error: null };
+        return { result: wholeRow(query.get('table'), query.get('keys'), can), error: null };
+    } catch {
+        return { result: null, error: unavailable };
+    }
+}
+
+export function queryDatabase({ data }: DemoRequest, can: Can) {
+    const header = typeof data.sort === 'string' ? { column: data.sort, descending: data.descending === true } : null;
+    try {
+        const sql = typeof data.sql === 'string' ? data.sql : '';
+        return { result: select(sql, Number(data.page), can, header), error: null };
     } catch (error) {
         return { result: null, error: error instanceof Error ? error.message : unavailable };
     }

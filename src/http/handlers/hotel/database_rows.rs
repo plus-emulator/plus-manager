@@ -1,9 +1,17 @@
-use crate::models::{AuditAction, User};
+use crate::models::{AuditAction, AuditLog, User};
 use crate::services::hotel::browser::{Action, Browser};
 use laravel::hash::Password;
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
-use serde_json::Value;
+use serde_json::{Value, json};
+
+#[laravel::query]
+pub struct RowKey {
+    #[validate(required, max_length(64))]
+    table: String,
+    #[validate(required, max_length(4096))]
+    keys: String,
+}
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -27,10 +35,32 @@ pub struct Update {
     table: String,
     #[validate(required, max_length(4096))]
     keys: String,
-    #[validate(required, max_length(131072))]
+    #[validate(required, max_length(786432))]
     changes: String,
     #[validate(required, max_length(64))]
     confirmation: String,
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    browser: Inject<Browser>,
+    Query(key): Query<RowKey>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let (result, error) = super::page_data(browser.row(&key.table, &key.keys).await);
+    let action = if result.is_some() {
+        AuditAction::DatabaseQuery
+    } else {
+        AuditAction::DatabaseDenied
+    };
+    AuditLog::record(
+        &user,
+        action,
+        result.as_ref().map(|page| page.table.as_str()),
+        request.ip(),
+    )
+    .await?;
+    Ok(Json(json!({ "result":result,"error":error })))
 }
 
 pub async fn store(

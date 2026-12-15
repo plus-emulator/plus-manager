@@ -41,18 +41,30 @@ fn with_browser() -> Application {
 
 #[laravel::test(app = with_browser)]
 #[ignore = "Requires a disposable PlusEMU database with the stock schema"]
-async fn database_queries_only_read_approved_columns(app: Application) -> laravel::Result<()> {
+async fn database_queries_read_every_column_and_reject_unsafe_sql(app: Application) -> laravel::Result<()> {
     let owner = User::factory().super_admin().create().await?;
     let path = "/database/queries";
     app.post(path).acting_as(&owner).json(json!({"sql":"SELECT id, caption FROM catalog_pages WHERE id = 2123950 AND caption LIKE 'Front%' ORDER BY id DESC LIMIT 1","page":1})).await.assert_ok()
-        .assert_json(json!({"result":{"table":"catalog_pages","columns":[{"name":"id","primary":true,"editable":false},{"name":"caption","editable":true}],"rows":[["2123950","Front Page"]]},"error":null}));
-    app.post(path)
+        .assert_json(json!({"result":{"table":"catalog_pages","columns":[{"name":"id","primary":true,"editable":true},{"name":"caption","editable":true}],"rows":[["2123950","Front Page"]]},"error":null}));
+    for sql in [
+        "SELECT password, mail FROM users LIMIT 1",
+        "SELECT id FROM users WHERE mail LIKE '%' ORDER BY auth_ticket",
+        "SELECT * FROM messenger_requests",
+        "SELECT * FROM user_ignores",
+    ] {
+        app.post(path)
+            .acting_as(&owner)
+            .json(json!({"sql":sql,"page":1}))
+            .await
+            .assert_ok()
+            .assert_json_path("error", json!(null));
+    }
+    app.get("/database")
         .acting_as(&owner)
-        .json(json!({"sql":"SELECT * FROM users","page":1}))
         .await
         .assert_ok()
-        .assert_json_path("result.table", "users")
-        .assert_json_missing(json!({"name":"password"}));
+        .assert_inertia()
+        .each("database.tables", |table| table.equals("browsable", true).etc());
     app.post(path)
         .acting_as(&owner)
         .json(json!({"sql":"SELECT id FROM furniture LIMIT 2","page":2}))
@@ -72,9 +84,6 @@ async fn database_queries_only_read_approved_columns(app: Application) -> larave
         "SELECT sleep(10) FROM users",
         "SELECT * FROM mysql.user",
         "SELECT * FROM users UNION SELECT * FROM rooms",
-        "SELECT password FROM users",
-        "SELECT id FROM users WHERE mail LIKE '%'",
-        "SELECT id FROM users ORDER BY auth_ticket",
         "SELECT * FROM rooms LIMIT 10000",
         "SELECT * FROM rooms WHERE id = 1 OR id = 2",
         "SELECT * FROM rooms WHERE id IN (SELECT id FROM users)",
@@ -108,7 +117,6 @@ async fn database_edits_require_exact_keys_confirmation_and_unchanged_value(app:
         ("column", "id"),
         ("confirmation", "other"),
         ("original", "front page"),
-        ("value", "<script>"),
         ("value", "   "),
     ] {
         let mut payload = edit(before, after, "password");
@@ -204,17 +212,125 @@ async fn database_editors_change_one_catalogue_product_by_both_keys(app: Applica
     Ok(())
 }
 
+fn read_only(columns: &serde_json::Value) -> Vec<&str> {
+    columns
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|column| column["editable"] == false)
+        .map(|column| column["name"].as_str().unwrap())
+        .collect()
+}
+
 #[laravel::test(app = with_browser)]
-#[ignore = "Requires a disposable PlusEMU database with column grants"]
-async fn database_catalogue_prices_can_change_without_editing_cascading_keys(app: Application) -> laravel::Result<()> {
-    let owner = User::factory().super_admin().create().await?;
-    app.post("/database/queries")
-        .acting_as(&owner)
-        .json(json!({"sql":"SELECT id, cost_credits FROM catalog_offers LIMIT 1","page":1}))
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn every_column_is_listed_and_only_generated_values_are_read_only(app: Application) -> laravel::Result<()> {
+    let editor = support::admin_with(&[
+        Permission::DatabaseView,
+        Permission::DatabaseBrowse,
+        Permission::DatabaseEdit,
+    ])
+    .await?;
+    let browse = |table: &str| {
+        app.post("/database/queries")
+            .acting_as(&editor)
+            .json(json!({"sql":format!("SELECT * FROM {table}"),"page":1}))
+    };
+    let users = browse("users").await.assert_ok().json();
+    let columns = &users["result"]["columns"];
+    assert_eq!(columns.as_array().unwrap().len(), 23);
+    assert_eq!(read_only(columns), Vec::<&str>::new());
+    for (index, name) in [(0, "id"), (2, "password"), (3, "mail"), (4, "auth_ticket")] {
+        assert_eq!(columns[index]["name"], name);
+    }
+    let furniture = browse("furniture").await.assert_ok().json();
+    let computed = ["furnidata_sprite_id", "furnidata_classname"];
+    assert_eq!(read_only(&furniture["result"]["columns"]), computed);
+    let generated = furniture["result"]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|column| column["generated"] == true)
+        .map(|column| column["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(generated, computed);
+    let roles = browse("roles").await.assert_ok().json();
+    assert_eq!(read_only(&roles["result"]["columns"]), Vec::<&str>::new());
+    browse("plugin_once_keys")
         .await
         .assert_ok()
-        .assert_json_path("result.columns.0.editable", false)
+        .assert_json_path("result.columns.1.name", "key_hash")
+        .assert_json_path("result.columns.1.schema.kind", "binary")
         .assert_json_path("result.columns.1.editable", true);
+    Ok(())
+}
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn row_saves_accept_any_text_null_and_new_keys(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let pool = sqlx::MySqlPool::connect(&std::env::var("TEST_HOTEL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let save = |table: &str, keys: serde_json::Value, changes: serde_json::Value| {
+        app.put("/database/rows").acting_as(&owner).json(json!({
+            "table":table,"keys":keys.to_string(),"changes":changes.to_string(),
+            "confirmation":table,"current_password":"password"
+        }))
+    };
+    let read = || {
+        sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, Option<String>)>(
+            "SELECT mail, motto, password, ip_last FROM users WHERE id=71002",
+        )
+        .fetch_one(&pool)
+    };
+    let before = read().await.unwrap();
+    let text = "<b>Owner</b>\n second line ";
+    let after = (
+        Some(text.to_owned()),
+        Some(String::new()),
+        Some("$2y$10$hash".to_owned()),
+        None,
+    );
+    for (from, to) in [(&before, &after), (&after, &before)] {
+        save(
+            "users",
+            json!({"id":"71002"}),
+            json!([
+                {"column":"mail","original":from.0,"value":to.0},
+                {"column":"motto","original":from.1,"value":to.1},
+                {"column":"password","original":from.2,"value":to.2},
+                {"column":"ip_last","original":from.3,"value":to.3}
+            ]),
+        )
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+        assert_eq!(&read().await.unwrap(), to);
+    }
+    let offers = || sqlx::query_scalar::<_, i64>("SELECT id FROM catalog_club_offers ORDER BY id").fetch_all(&pool);
+    let stock = offers().await.unwrap();
+    let first = stock[0].to_string();
+    for (from, to) in [(first.as_str(), "71050"), ("71050", first.as_str())] {
+        save(
+            "catalog_club_offers",
+            json!({"id":from}),
+            json!([{"column":"id","original":from,"value":to}]),
+        )
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+        assert_eq!(offers().await.unwrap().contains(&71050), to == "71050");
+    }
+    assert_eq!(offers().await.unwrap(), stock);
+    save(
+        "catalog_club_offers",
+        json!({"id":first}),
+        json!([{"column":"id","original":first,"value":stock[1].to_string()}]),
+    )
+    .await
+    .assert_ok()
+    .assert_json_path_where("error", |message: String| message.contains("Duplicate"));
     Ok(())
 }
 
@@ -276,6 +392,84 @@ async fn database_edits_respect_player_and_room_activity(app: Application) -> la
     app.assert_database_has(
         "audit_logs",
         json!({"action":"database.edit","target":"user_currencies.amount (user_id=71002, type=5) 25 -> 31"}),
+    )
+    .await;
+    Ok(())
+}
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires the disposable browser schema with live player fixtures"]
+async fn related_rows_follow_player_and_room_activity(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let wallet = "0x0000000000000000000000000000000000071007";
+    for (table, keys, change, allowed) in [
+        (
+            "user_collectibles",
+            json!({"id":"71009"}),
+            json!({"column":"source","original":"shop","value":"staff"}),
+            true,
+        ),
+        (
+            "wired_chests",
+            json!({"item_id":"71004"}),
+            json!({"column":"coins","original":"5","value":"6"}),
+            false,
+        ),
+        (
+            "room_bans",
+            json!({"user_id":"71002","room_id":"71003"}),
+            json!({"column":"expire","original":null,"value":"2027-01-01 00:00:00.000000"}),
+            false,
+        ),
+        (
+            "user_badges",
+            json!({"id":"71010"}),
+            json!({"column":"user_id","original":"71002","value":"71001"}),
+            false,
+        ),
+        (
+            "user_badges",
+            json!({"id":"71010"}),
+            json!({"column":"badge_slot","original":"0","value":"1"}),
+            true,
+        ),
+        (
+            "items",
+            json!({"id":"71012"}),
+            json!({"column":"room_id","original":"0","value":"71003"}),
+            false,
+        ),
+        (
+            "items",
+            json!({"id":"71012"}),
+            json!({"column":"room_id","original":"0","value":"71011"}),
+            true,
+        ),
+        (
+            "collectible_wallets",
+            json!({"address":wallet}),
+            json!({"column":"mint_tokens","original":"0","value":"3"}),
+            true,
+        ),
+    ] {
+        let response = app
+            .put("/database/rows")
+            .acting_as(&owner)
+            .json(json!({
+                "table":table,"keys":keys.to_string(),"changes":json!([change]).to_string(),
+                "confirmation":table,"current_password":"password"
+            }))
+            .await;
+        response.assert_ok();
+        if allowed {
+            response.assert_json_path("error", json!(null));
+        } else {
+            response.assert_json_path_where("error", |message: String| message.contains("online players"));
+        }
+    }
+    app.assert_database_has(
+        "audit_logs",
+        json!({"action":"database.edit","target":"collectible_wallets.mint_tokens (address=0x00000000000000…) 0 -> 3"}),
     )
     .await;
     Ok(())
