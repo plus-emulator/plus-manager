@@ -451,6 +451,24 @@ async fn related_rows_follow_player_and_room_activity(app: Application) -> larav
             json!({"column":"mint_tokens","original":"0","value":"3"}),
             true,
         ),
+        (
+            "user_achievements",
+            json!({"userid":"71002","group":"ACH_PanelMove"}),
+            json!({"column":"userid","original":"71002","value":"71001"}),
+            false,
+        ),
+        (
+            "room_items_moodlight",
+            json!({"id":"71016"}),
+            json!({"column":"item_id","original":"71012","value":"71004"}),
+            false,
+        ),
+        (
+            "room_items_moodlight",
+            json!({"id":"71016"}),
+            json!({"column":"item_id","original":"71012","value":"71015"}),
+            true,
+        ),
     ] {
         let response = app
             .put("/database/rows")

@@ -18,3 +18,6 @@ INSERT INTO collectible_products (product_code, product_type, item_type_id) VALU
 INSERT INTO user_collectibles (id, wallet_address, product_code, serial_number, source)
 VALUES (71009, '0x0000000000000000000000000000000000071007', 'panel_71008', 1, 'shop');
 INSERT INTO catalog_page_texts (page_id, slot, text) VALUES (2123951, 248, REPEAT('long ', 120));
+INSERT INTO items (id, user_id, room_id, base_item, x, extra_data) VALUES (71015, 71002, 0, 1, 0, '');
+INSERT INTO room_items_moodlight (id, item_id, enabled, current_preset, preset_one, preset_two, preset_three) VALUES (71016, 71012, 0, 1, '', '', '');
+INSERT INTO user_achievements (userid, `group`, level, progress) VALUES (71002, 'ACH_PanelMove', 1, 0);
