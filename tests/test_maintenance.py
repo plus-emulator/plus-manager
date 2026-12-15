@@ -417,6 +417,43 @@ class MaintenanceTests(unittest.TestCase):
         with patch.object(jobs, "R2", settings), self.assertRaises(ValueError):
             jobs.download(STAMP, folder)
 
+    def test_database_restore_keeps_the_database_and_drops_only_its_tables(self):
+        settings = self.root / "hotel.env"
+        settings.write_text("DB_PASSWORD='Secret123'\n")
+        settings.chmod(0o600)
+        state = self.root / "state"
+        state.mkdir(mode=0o700)
+        dump = self.root / "database.sql.gz"
+        dump.write_bytes(DUMP)
+        self.calls.side_effect = lambda args, capture=False, **_: (
+            b"BASE TABLE\t" + b"users".hex().upper().encode() + b"\nVIEW\t" + b"odd `name".hex().upper().encode() + b"\n"
+            if capture else None
+        )
+        imported = io.BytesIO()
+
+        class Import:
+            def __init__(self, args, **_):
+                self.args, self.stdin = args, imported
+                imported.close = lambda: None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def wait(self):
+                return 0
+
+        with patch.object(jobs, "HOTEL_ENV", settings), patch.object(jobs, "STATE", state), \
+                patch.object(jobs.subprocess, "Popen", Import), patch.object(jobs, "trusted_file"):
+            jobs.recover_database(dump)
+        statements = " ".join(made.args[0][-1] for made in self.calls.call_args_list)
+        self.assertNotIn("DROP DATABASE", statements)
+        self.assertIn("DROP TABLE IF EXISTS `users`", statements)
+        self.assertIn("DROP VIEW IF EXISTS `odd ``name`", statements)
+        self.assertIn(b"CREATE TABLE t", imported.getvalue())
+
     def test_recover_replaces_only_the_selected_data_after_a_safety_backup(self):
         assets = self.asset_archive()
         members = [(jobs.DATABASE, DUMP), ("hotel.tar.gz", b"hotel"), (jobs.ASSETS, assets)]
