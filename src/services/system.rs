@@ -63,6 +63,18 @@ pub struct Service {
 #[error("{0}")]
 pub struct ServiceError(pub String);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceHost {
+    Systemd,
+    Windows,
+}
+
+impl ServiceHost {
+    pub fn current() -> Self {
+        if cfg!(windows) { Self::Windows } else { Self::Systemd }
+    }
+}
+
 pub struct ServiceManager {
     control_command: Option<Vec<String>>,
     services: Vec<Service>,
@@ -82,6 +94,10 @@ async fn service_manager(
 
 impl ServiceManager {
     pub fn new(services: ServicesConfig, emulator: EmulatorConfig) -> Self {
+        Self::on(ServiceHost::current(), services, emulator)
+    }
+
+    pub fn on(_host: ServiceHost, services: ServicesConfig, emulator: EmulatorConfig) -> Self {
         let control_command = super::command_args(services.control_command.as_deref());
 
         let keep_running: Vec<&str> = services.keep_running.split(',').map(str::trim).collect();
