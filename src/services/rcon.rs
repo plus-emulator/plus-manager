@@ -29,11 +29,7 @@ pub const RELOADS: [Reload; 9] = [
         command: "reload_navigator",
         label: "Navigator",
     },
-    Reload {
-        key: "ranks",
-        command: "reload_ranks",
-        label: "Ranks and permissions",
-    },
+    Reload::RANKS,
     Reload::SETTINGS,
     Reload {
         key: "filter",
@@ -68,6 +64,12 @@ impl Reload {
         key: "items",
         command: "reload_items",
         label: "Furniture",
+    };
+
+    pub const RANKS: Self = Reload {
+        key: "ranks",
+        command: "reload_ranks",
+        label: "Ranks and permissions",
     };
 
     pub const CATALOG: Self = Reload {

@@ -264,6 +264,17 @@ fn hotel_routes(route: &mut Router) {
             route.put("/catalogue/offers/{id}", catalogue::offers::update);
         });
     route
+        .get("/hotel-roles", hotel::roles::index)
+        .middleware(require_permission(Permission::HotelRolesView));
+    route
+        .middleware(require_permission(Permission::HotelRolesManage))
+        .group(|route| {
+            route.post("/hotel-roles", hotel::roles::store);
+            route.put("/hotel-roles/{id}", hotel::roles::update);
+            route.delete("/hotel-roles/{id}", hotel::roles::destroy);
+            route.put("/hotel-roles/{id}/access", hotel::role_access::update);
+        });
+    route
         .get("/furniture", furniture::index)
         .middleware(require_permission(Permission::FurnitureView));
     route

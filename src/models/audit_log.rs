@@ -20,6 +20,10 @@ pub struct AuditLog {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuditAction {
     HotelUpdate,
+    HotelRolesCreate,
+    HotelRolesUpdate,
+    HotelRolesDelete,
+    HotelRolesAccess,
     DatabaseDenied,
     DatabasePending,
     DatabaseQuery,
@@ -101,6 +105,10 @@ impl AuditAction {
     pub fn key(self) -> &'static str {
         match self {
             Self::HotelUpdate => "hotel.update",
+            Self::HotelRolesCreate => "hotel_roles.create",
+            Self::HotelRolesUpdate => "hotel_roles.update",
+            Self::HotelRolesDelete => "hotel_roles.delete",
+            Self::HotelRolesAccess => "hotel_roles.access",
             Self::DatabaseDenied => "database.denied",
             Self::DatabasePending => "database.pending",
             Self::DatabaseQuery => "database.query",
