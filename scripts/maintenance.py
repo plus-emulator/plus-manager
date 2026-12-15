@@ -338,7 +338,16 @@ def recover_database(dump):
             "mariadb", f"--defaults-file={credentials.name}", "--protocol=socket", "-uhotel",
             "--binary-mode", "--local-infile=0",
         ]
-        command([*client, "-e", "DROP DATABASE IF EXISTS plus; CREATE DATABASE plus CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"])
+        listed = command([
+            *client, "--batch", "--skip-column-names", "-e",
+            "SELECT TABLE_TYPE, HEX(TABLE_NAME) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'plus'",
+        ], capture=True)
+        drops = ["SET FOREIGN_KEY_CHECKS = 0;"]
+        for line in listed.decode().splitlines():
+            kind, _, name = line.partition("\t")
+            name = bytes.fromhex(name).decode().replace("`", "``")
+            drops.append(f"DROP {'VIEW' if kind == 'VIEW' else 'TABLE'} IF EXISTS `{name}`;")
+        command([*client, "plus", "-e", " ".join(drops)])
         with subprocess.Popen(
             [*client, "plus"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, umask=0o077,
