@@ -30,6 +30,7 @@ function column(
         editable,
         generated: false,
         integer: kind === 'integer' || kind === 'flag',
+        cascades: [],
         schema: {
             sql_type,
             kind,
@@ -150,7 +151,7 @@ shared(
     'catalog_offers',
     databaseContent.offers,
     [
-        id,
+        { ...id, editable: true, cascades: ['catalog_offer_products.offer_id', 'catalog_page_offers.offer_id'] },
         text('localization_key', 100),
         integer('cost_credits'),
         integer('cost_points'),
