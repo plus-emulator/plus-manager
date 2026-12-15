@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 
+use laravel::Enum;
 use laravel::process::Process;
 use laravel::time::{Dates, Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,7 @@ impl Object {
 
     fn backup(&self) -> Option<Backup> {
         let id = self.path.strip_suffix(".tar")?;
-        if self.is_dir || !is_backup_id(id) {
+        if self.is_dir || !is_archive_id(id) {
             return None;
         }
         Some(Backup {
@@ -63,6 +64,40 @@ pub(super) fn is_backup_id(id: &str) -> bool {
             8 | 15 => b == b'-',
             _ => b.is_ascii_digit(),
         })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum Parts {
+    Database,
+    Assets,
+    All,
+}
+
+impl Parts {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Database => "database",
+            Self::Assets => "assets",
+            Self::All => "all",
+        }
+    }
+}
+
+pub fn restorable_parts(archive: &str) -> Option<&'static [Parts]> {
+    let (stamp, parts): (_, &[Parts]) = match archive.rsplit_once('-') {
+        Some((stamp, "database")) => (stamp, &[Parts::Database]),
+        Some((stamp, "files")) => (stamp, &[Parts::Assets]),
+        _ => (archive, &[Parts::Database, Parts::Assets, Parts::All]),
+    };
+    (stamp.len() == 25 && is_backup_id(stamp)).then_some(parts)
+}
+
+fn is_archive_id(id: &str) -> bool {
+    match id.rsplit_once('-') {
+        Some((stamp, "files" | "database")) => stamp.len() == 25 && is_backup_id(stamp),
+        _ => is_backup_id(id),
+    }
 }
 
 fn nightly_backups(objects: &[Object]) -> Vec<Backup> {
@@ -144,6 +179,13 @@ impl Backups {
 
     pub async fn list(&self) -> Result<Vec<Backup>, BackupError> {
         let bucket = self.bucket.as_deref().ok_or(BackupError::Unavailable)?;
+        let (mut backups, nightly) = tokio::try_join!(self.archives(bucket), self.legacy_archives(bucket))?;
+        backups.extend(nightly);
+        backups.sort_by_key(|backup| Reverse(backup.uploaded));
+        Ok(backups)
+    }
+
+    async fn archives(&self, bucket: &str) -> Result<Vec<Backup>, BackupError> {
         let json = self
             .run(&[
                 "lsjson",
@@ -153,26 +195,28 @@ impl Backups {
             ])
             .await?;
         let objects: Vec<Object> = serde_json::from_str(&json).map_err(|_| BackupError::Unavailable)?;
-        let mut backups: Vec<_> = objects.iter().filter_map(Object::backup).collect();
-        if self.nightly {
-            let json = self
-                .run(&[
-                    "lsjson",
-                    "--use-server-modtime",
-                    "--files-only",
-                    "--recursive",
-                    &format!("r2:{bucket}/nightly"),
-                ])
-                .await?;
-            let files: Vec<Object> = serde_json::from_str(&json).map_err(|_| BackupError::Unavailable)?;
-            backups.extend(nightly_backups(&files));
+        Ok(objects.iter().filter_map(Object::backup).collect())
+    }
+
+    async fn legacy_archives(&self, bucket: &str) -> Result<Vec<Backup>, BackupError> {
+        if !self.nightly {
+            return Ok(Vec::new());
         }
-        backups.sort_by_key(|backup| Reverse(backup.uploaded));
-        Ok(backups)
+        let json = self
+            .run(&[
+                "lsjson",
+                "--use-server-modtime",
+                "--files-only",
+                "--recursive",
+                &format!("r2:{bucket}/nightly"),
+            ])
+            .await?;
+        let files: Vec<Object> = serde_json::from_str(&json).map_err(|_| BackupError::Unavailable)?;
+        Ok(nightly_backups(&files))
     }
 
     pub async fn delete(&self, id: &str) -> Result<(), BackupError> {
-        if !is_backup_id(id) {
+        if !is_archive_id(id) {
             return Err(BackupError::Invalid);
         }
         let bucket = self.bucket.as_deref().ok_or(BackupError::Unavailable)?;

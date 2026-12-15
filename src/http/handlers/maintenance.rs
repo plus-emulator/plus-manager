@@ -40,7 +40,7 @@ pub async fn store(
         invalid!(confirmation => "Enter the confirmation word exactly as shown.");
     }
 
-    if let Err(error) = manager.start(action, target).await {
+    if let Err(error) = manager.start(action, target.as_slice()).await {
         if matches!(error, StartError::Unconfirmed) {
             let mut description = action.audit().key().to_owned();
             if let Some(id) = target {

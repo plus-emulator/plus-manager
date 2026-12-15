@@ -104,6 +104,7 @@ async fn maintenance_refuses_unconfirmed_changes_and_invalid_targets(app: Applic
     let user = admin_with(&[
         Permission::MaintenanceView,
         Permission::UpdatesManage,
+        Permission::BackupsCreate,
         Permission::BackupsRestore,
     ])
     .await?;
@@ -119,6 +120,11 @@ async fn maintenance_refuses_unconfirmed_changes_and_invalid_targets(app: Applic
         ("assets", "20261212-041234-12345678X", "RESTORE", "target"),
         ("rollback", "", "ROLLBACK", "action"),
         ("update", BACKUP, "UPDATE", "target"),
+        ("backup", "files database", "", "target"),
+        ("backup", "--help", "", "target"),
+        ("restore", "20261212-041234-123-files", "RESTORE", "target"),
+        ("recover", BACKUP, "RESTORE", "target"),
+        ("recover", "", "RESTORE", "target"),
     ] {
         app.post("/maintenance")
             .acting_as(&user)
@@ -145,6 +151,8 @@ async fn maintenance_starts_only_the_confirmed_job_and_audits_its_target(app: Ap
     for (action, target, confirmation) in [
         ("check", "", ""),
         ("backup", "", ""),
+        ("backup", "database", ""),
+        ("backup", "files", ""),
         ("update", "", "UPDATE"),
         ("restore", BACKUP, "RESTORE"),
         ("assets", BACKUP, "RESTORE"),
@@ -207,7 +215,11 @@ async fn an_unconfirmed_job_is_audited_without_claiming_success(app: Application
 async fn backup_only_hosts_report_their_supported_actions(app: Application) -> laravel::Result<()> {
     let user = admin_with(&[Permission::MaintenanceView]).await?;
     app.swap(Maintenance::new(true));
-    let status = json!({"actions":["backup"],"retention":7,"backups":[],"last":null});
+    let status = json!({
+        "actions":["backup"], "retention":7, "selective":true, "r2":true,
+        "backups":[{"id":BACKUP, "scope":"files", "bytes":42, "assets":true}],
+        "last":{"action":"backup", "scope":"database", "state":"upload_failed", "started":123}
+    });
     let _processes = process::fake().with(&format!("{COMMAND} status"), status.to_string());
     app.get("/maintenance")
         .acting_as(&user)
@@ -215,5 +227,27 @@ async fn backup_only_hosts_report_their_supported_actions(app: Application) -> l
         .assert_ok()
         .assert_inertia()
         .equals("maintenance", status);
+    Ok(())
+}
+
+#[laravel::test]
+async fn maintenance_reports_r2_restores_and_what_they_replaced(app: Application) -> laravel::Result<()> {
+    let user = admin_with(&[Permission::MaintenanceView]).await?;
+    app.swap(Maintenance::new(true));
+    for state in ["running", "succeeded", "missing", "failed"] {
+        let status = json!({
+            "selective":true, "r2":true, "recover":true, "backups":[],
+            "last":{"action":"recover", "parts":"database", "state":state, "started":123}
+        });
+        let mut reported = status.clone();
+        reported["bucket"] = json!("hotel");
+        let _processes = process::fake().with(&format!("{COMMAND} status"), reported.to_string());
+        app.get("/maintenance")
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("maintenance", status);
+    }
     Ok(())
 }

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::server::MaintenanceConfig;
 use crate::models::AuditAction;
+use crate::services::backups::Parts;
 use crate::support::permissions::Permission;
 
 const HELPER: [&str; 3] = ["/usr/bin/sudo", "-n", "/usr/local/sbin/plus-manager-maintenance"];
@@ -19,6 +20,7 @@ pub enum Action {
     Backup,
     Restore,
     Assets,
+    Recover,
 }
 
 impl Action {
@@ -26,7 +28,7 @@ impl Action {
         match self {
             Self::Check | Self::Update => Permission::UpdatesManage,
             Self::Backup => Permission::BackupsCreate,
-            Self::Restore | Self::Assets => Permission::BackupsRestore,
+            Self::Restore | Self::Assets | Self::Recover => Permission::BackupsRestore,
         }
     }
 
@@ -37,6 +39,7 @@ impl Action {
             Self::Backup => AuditAction::MaintenanceBackup,
             Self::Restore => AuditAction::MaintenanceRestore,
             Self::Assets => AuditAction::MaintenanceAssets,
+            Self::Recover => AuditAction::BackupRestore,
         }
     }
 
@@ -44,14 +47,16 @@ impl Action {
         match self {
             Self::Check | Self::Backup => None,
             Self::Update => Some("UPDATE"),
-            Self::Restore | Self::Assets => Some("RESTORE"),
+            Self::Restore | Self::Assets | Self::Recover => Some("RESTORE"),
         }
     }
 
     pub fn accepts(self, target: Option<&str>) -> bool {
         match self {
-            Self::Check | Self::Update | Self::Backup => target.is_none(),
+            Self::Check | Self::Update => target.is_none(),
+            Self::Backup => matches!(target, None | Some("database" | "files")),
             Self::Restore | Self::Assets => target.is_some_and(is_backup_id),
+            Self::Recover => false,
         }
     }
 }
@@ -61,14 +66,24 @@ fn is_backup_id(id: &str) -> bool {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 enum State {
     Running,
     Succeeded,
     Failed,
+    UploadFailed,
     Interrupted,
+    Missing,
     Available,
     Current,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Scope {
+    All,
+    Database,
+    Files,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,6 +91,10 @@ struct Job {
     action: Action,
     state: State,
     started: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<Scope>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parts: Option<Parts>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -83,6 +102,8 @@ struct Backup {
     id: String,
     bytes: u64,
     assets: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<Scope>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +112,14 @@ pub struct Status {
     actions: Option<Vec<Action>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retention: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selective: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    r2: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recover: Option<bool>,
+    #[serde(default, skip_serializing)]
+    bucket: Option<String>,
     backups: Vec<Backup>,
     last: Option<Job>,
 }
@@ -103,6 +132,8 @@ pub enum StartError {
     Busy,
     #[error("Could not confirm the job started. Refresh maintenance before trying again.")]
     Unconfirmed,
+    #[error("This server cannot restore this R2 bucket from the panel.")]
+    Unavailable,
 }
 
 pub struct Maintenance {
@@ -138,7 +169,26 @@ impl Maintenance {
         Some(status)
     }
 
-    pub async fn start(&self, action: Action, target: Option<&str>) -> Result<(), StartError> {
+    pub async fn recovers(&self, bucket: Option<&str>) -> bool {
+        let Some(bucket) = bucket else {
+            return false;
+        };
+        self.status()
+            .await
+            .is_some_and(|status| status.recover == Some(true) && status.bucket.as_deref() == Some(bucket))
+    }
+
+    pub async fn recover(&self, archive: &str, parts: Parts, bucket: Option<&str>) -> Result<(), StartError> {
+        if !self.enabled {
+            return Err(StartError::Disabled);
+        }
+        if !self.recovers(bucket).await {
+            return Err(StartError::Unavailable);
+        }
+        self.start(Action::Recover, &[archive, parts.as_str()]).await
+    }
+
+    pub async fn start(&self, action: Action, arguments: &[&str]) -> Result<(), StartError> {
         if !self.enabled {
             return Err(StartError::Disabled);
         }
@@ -148,10 +198,11 @@ impl Maintenance {
             Action::Backup => "backup",
             Action::Restore => "restore",
             Action::Assets => "assets",
+            Action::Recover => "recover",
         };
         let mut command = HELPER.to_vec();
         command.extend(["start", verb]);
-        command.extend(target);
+        command.extend(arguments);
         match Process::new(command).timeout(10.seconds()).run().await {
             Ok(output) if output.successful() => Ok(()),
             Ok(output) if output.exit_code() == Some(75) => Err(StartError::Busy),

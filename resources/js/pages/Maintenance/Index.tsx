@@ -1,7 +1,16 @@
 import { router, usePoll } from '@inertiajs/react';
-import { ArchiveIcon, CheckCircle2Icon, CircleAlertIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
+import {
+    ArchiveIcon,
+    CloudUploadIcon,
+    HardDriveIcon,
+    CheckCircle2Icon,
+    CircleAlertIcon,
+    LoaderCircleIcon,
+    RefreshCwIcon,
+} from 'lucide-react';
 import { useId, useState } from 'react';
 
+import { backupOptions, restoreJobs, ScopeBadge, type BackupScope, type RestoreParts } from '@/components/backup-scope';
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,6 +37,7 @@ const labels = {
     backup: 'Back up now',
     restore: 'Restore database',
     assets: 'Restore assets',
+    recover: 'Restore R2 backup',
 };
 const states = {
     running: 'In progress',
@@ -35,16 +45,31 @@ const states = {
     available: 'Updates are available',
     current: 'Everything is up to date',
     failed: 'Failed. Check the hotel and the maintenance log before trying again.',
+    upload_failed: 'Saved on this server. The R2 upload failed. Check the connection and create a new backup.',
     interrupted: 'Interrupted. Check the hotel and backups before starting another job.',
+    missing: 'The backup does not hold the selected data. Nothing was changed.',
 };
 const confirmations = {
     update: 'UPDATE',
     restore: 'RESTORE',
     assets: 'RESTORE',
 };
-type Job = { action: keyof typeof labels; state: keyof typeof states; started: number };
-type Backup = { id: string; bytes: number; assets: boolean };
-type Maintenance = { actions?: Job['action'][]; retention?: number; backups: Backup[]; last: Job | null };
+type Job = {
+    action: keyof typeof labels;
+    state: keyof typeof states;
+    started: number;
+    scope?: BackupScope;
+    parts?: RestoreParts;
+};
+type Backup = { id: string; bytes: number; assets: boolean; scope?: BackupScope };
+type Maintenance = {
+    actions?: Job['action'][];
+    retention?: number;
+    selective?: boolean;
+    r2?: boolean;
+    backups: Backup[];
+    last: Job | null;
+};
 type Props = { configured: boolean; maintenance: Maintenance | null };
 type Request = { action: Job['action']; target?: string; confirmation?: string };
 
@@ -62,6 +87,107 @@ function backupTime(id: string) {
         ':' +
         id.slice(13, 15) +
         ' UTC'
+    );
+}
+
+function CreateBackup({
+    maintenance,
+    disabled,
+    submit,
+}: {
+    maintenance: Maintenance;
+    disabled: boolean;
+    submit: (request: Request) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const [scope, setScope] = useState<BackupScope>('all');
+    const { selective, r2 } = maintenance;
+    const Destination = r2 ? CloudUploadIcon : HardDriveIcon;
+
+    return (
+        <Dialog
+            open={open}
+            onOpenChange={(next) => {
+                if (next) setScope('all');
+                setOpen(next);
+            }}
+        >
+            <DialogTrigger render={<Button className={actionSize} disabled={disabled} />}>
+                <ArchiveIcon />
+                {labels.backup}
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                    <DialogTitle>Create backup</DialogTitle>
+                    <DialogDescription>Choose what to include in this backup.</DialogDescription>
+                </DialogHeader>
+                <fieldset className="grid gap-2">
+                    <legend className="sr-only">Backup contents</legend>
+                    {(['all', 'database', 'files'] as const).map((value) => {
+                        const { label, description, icon: Icon } = backupOptions[value];
+                        return (
+                            <label
+                                key={value}
+                                className="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors hover:bg-muted/50 has-checked:border-primary has-checked:bg-primary/5 has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-offset-2 has-disabled:cursor-not-allowed has-disabled:opacity-55"
+                            >
+                                <span
+                                    className={
+                                        scope === value
+                                            ? 'rounded-lg bg-primary/10 p-2 text-primary'
+                                            : 'rounded-lg bg-muted p-2 text-muted-foreground'
+                                    }
+                                >
+                                    <Icon className="size-5" />
+                                </span>
+                                <span className="grid flex-1 gap-0.5">
+                                    <span className="font-medium">{label}</span>
+                                    <span className="text-sm leading-snug text-muted-foreground">{description}</span>
+                                </span>
+                                <input
+                                    type="radio"
+                                    name="scope"
+                                    value={value}
+                                    checked={scope === value}
+                                    disabled={!selective && value !== 'all'}
+                                    onChange={() => setScope(value)}
+                                    className="size-4 shrink-0 accent-primary"
+                                />
+                            </label>
+                        );
+                    })}
+                </fieldset>
+                {!selective && (
+                    <p className="text-muted-foreground">
+                        Update the installer and maintenance helper to back up files or the database separately.
+                    </p>
+                )}
+                {r2 !== undefined && (
+                    <div className="flex items-start gap-3 px-1">
+                        <Destination className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+                        <div>
+                            <p className="font-medium">{r2 ? 'This server and Cloudflare R2' : 'This server'}</p>
+                            {r2 && (
+                                <p className="text-muted-foreground">
+                                    Uploads immediately. R2 backups are protected for 7 days.
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                )}
+                <DialogFooter>
+                    <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+                    <Button
+                        disabled={disabled || (!selective && scope !== 'all')}
+                        onClick={() => {
+                            setOpen(false);
+                            submit(scope === 'all' ? { action: 'backup' } : { action: 'backup', target: scope });
+                        }}
+                    >
+                        {backupOptions[scope].button}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
     );
 }
 
@@ -133,7 +259,17 @@ function ConfirmJob({
 
 function JobStatus({ job }: { job: Job }) {
     const running = job.state === 'running';
-    const failed = job.state === 'failed' || job.state === 'interrupted';
+    const name =
+        job.action === 'backup'
+            ? backupOptions[job.scope ?? 'all'].job
+            : job.action === 'recover' && job.parts
+              ? restoreJobs[job.parts]
+              : labels[job.action];
+    const message =
+        job.state === 'upload_failed' && job.action !== 'backup'
+            ? 'Stopped before applying changes. The safety backup was saved locally, but its R2 upload failed.'
+            : states[job.state];
+    const failed = ['upload_failed', 'failed', 'interrupted', 'missing'].includes(job.state);
     const Icon = running ? LoaderCircleIcon : failed ? CircleAlertIcon : CheckCircle2Icon;
 
     return (
@@ -149,7 +285,7 @@ function JobStatus({ job }: { job: Job }) {
             />
             <div className="grid gap-1">
                 <p className="font-medium">
-                    {labels[job.action]} · {states[job.state]}
+                    {name} · {message}
                 </p>
                 <p className="text-muted-foreground">Started {formatUnixTime(job.started)}</p>
             </div>
@@ -227,16 +363,13 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                         <h2 className="font-semibold tracking-tight">Backups and recovery</h2>
                         <p className="max-w-prose text-sm text-muted-foreground">
                             {retention
-                                ? `Manager keeps the latest ${retention} manual backups. Scheduled backups are listed separately by time.`
-                                : 'Scheduled backups stay on this server for at least seven days. Manager backups also include clothing and furniture files.'}
+                                ? `Manager keeps the latest ${retention} manual backups. Scheduled backups are listed below.`
+                                : 'Scheduled backups stay on this server for at least seven days.'}
                             {!supports('restore') && ' Restore backups from the server.'}
                         </p>
                     </div>
                     {supports('backup') && can('backups.create') && (
-                        <Button className={actionSize} disabled={disabled} onClick={() => submit({ action: 'backup' })}>
-                            <ArchiveIcon />
-                            {labels.backup}
-                        </Button>
+                        <CreateBackup maintenance={maintenance} disabled={disabled} submit={submit} />
                     )}
                 </div>
                 {backups.length === 0 ? (
@@ -246,25 +379,27 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                         {backups.map((entry) => (
                             <li key={entry.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
                                 <div className="grid gap-1 text-sm">
-                                    <span className="font-medium tabular-nums">{backupTime(entry.id)}</span>
+                                    <span className="flex flex-wrap items-center gap-2 font-medium tabular-nums">
+                                        {backupTime(entry.id)}
+                                        {entry.scope && <ScopeBadge scope={entry.scope} />}
+                                    </span>
                                     <span className="text-muted-foreground">
-                                        {formatBytes(entry.bytes)} ·{' '}
-                                        {entry.assets
-                                            ? 'Database and assets'
-                                            : retention
-                                              ? 'Scheduled backup'
-                                              : 'Database'}
+                                        {formatBytes(entry.bytes)}
+                                        {!entry.scope &&
+                                            (entry.assets ? ' · Database and assets' : ' · Scheduled backup')}
                                     </span>
                                 </div>
-                                {supports('restore') && can('backups.restore') && (
+                                {(supports('restore') || supports('assets')) && can('backups.restore') && (
                                     <div className={actionGroup}>
-                                        <ConfirmJob
-                                            action="restore"
-                                            target={entry.id}
-                                            disabled={disabled}
-                                            submit={submit}
-                                            description="This replaces the entire hotel database. Players lose progress since this backup. The hotel pauses while Manager backs up the current state and restores the database."
-                                        />
+                                        {supports('restore') && entry.scope !== 'files' && (
+                                            <ConfirmJob
+                                                action="restore"
+                                                target={entry.id}
+                                                disabled={disabled}
+                                                submit={submit}
+                                                description="This replaces the entire hotel database. Players lose progress since this backup. The hotel pauses while Manager backs up the current state and restores the database."
+                                            />
+                                        )}
                                         {supports('assets') && entry.assets && (
                                             <ConfirmJob
                                                 action="assets"

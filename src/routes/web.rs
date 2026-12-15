@@ -4,10 +4,10 @@ use laravel::prelude::*;
 use laravel::http::middleware::LimitUploads;
 
 use crate::http::handlers::{
-    account, account_passwords, admins, asset_files, assets, audit, backups, client_plugins, clothing, clothing_sync,
-    dashboard, emulator, emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch, hotel,
-    maintenance, plugins, roles, server, service_logs, service_power, sessions, theme_settings, themes, two_factor,
-    web_server, web_server_config, web_server_restores, web_server_sites,
+    account, account_passwords, admins, asset_files, assets, audit, backup_restores, backups, client_plugins, clothing,
+    clothing_sync, dashboard, emulator, emulator_power, emulator_reloads, firewall, firewall_rules, firewall_switch,
+    hotel, maintenance, plugins, roles, server, service_logs, service_power, sessions, theme_settings, themes,
+    two_factor, web_server, web_server_config, web_server_restores, web_server_sites,
 };
 use crate::http::middleware::{require_permission, require_two_factor};
 use crate::support::permissions::Permission;
@@ -135,6 +135,9 @@ fn panel_routes(route: &mut Router) {
                 route
                     .delete("/backups/{id}", backups::destroy)
                     .middleware(require_permission(Permission::BackupsDelete));
+                route
+                    .post("/backups/{id}/restores", backup_restores::store)
+                    .middleware(require_permission(Permission::BackupsRestore));
             });
 
         route

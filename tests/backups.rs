@@ -40,11 +40,48 @@ async fn backup_routes_require_login_and_permission(app: Application) -> laravel
 }
 
 #[laravel::test(app = with_r2)]
+async fn opens_the_page_before_contacting_r2(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&[Permission::MaintenanceView]).await?;
+    let processes = process::fake().with(LIST, "[]");
+    let page = app
+        .get("/backups")
+        .acting_as(&viewer)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    processes.assert_nothing_ran();
+    page.component("Backups/Index")
+        .equals("bucket", "hotel")
+        .missing("backups")
+        .deferred("default", &["backups"]);
+    page.load_deferred_props().await.equals("backups", json!([]));
+    processes.assert_ran(LIST);
+    Ok(())
+}
+
+#[laravel::test]
+async fn unconfigured_storage_needs_no_deferred_request(app: Application) -> laravel::Result<()> {
+    let viewer = admin_with(&[Permission::MaintenanceView]).await?;
+    let processes = process::fake();
+    app.get("/backups")
+        .acting_as(&viewer)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("configured", false)
+        .equals("backups", json!(null));
+    processes.assert_nothing_ran();
+    Ok(())
+}
+
+#[laravel::test(app = with_r2)]
 async fn lists_installer_archives_by_upload_time_without_exposing_metadata(app: Application) -> laravel::Result<()> {
     let viewer = admin_with(&[Permission::MaintenanceView]).await?;
     app.travel_to("2026-12-14T12:00:00Z".parse::<Timestamp>()?);
     let list = json!([
         object(LINUX, "2026-12-07T12:00:00Z"),
+        object(&format!("{LINUX}-database"), "2026-12-07T12:00:02Z"),
+        object(&format!("{LINUX}-files"), "2026-12-07T12:00:03Z"),
         object("other", "2026-12-06T12:00:00Z"),
         object(WINDOWS, "2026-12-07T12:00:01Z")
     ]);
@@ -56,9 +93,13 @@ async fn lists_installer_archives_by_upload_time_without_exposing_metadata(app: 
         .assert_inertia()
         .component("Backups/Index")
         .equals("configured", json!(true))
+        .load_deferred_props()
+        .await
         .equals(
             "backups",
             json!([
+                {"id":format!("{LINUX}-files"), "bytes":42, "uploaded":1796644803, "protected":true},
+                {"id":format!("{LINUX}-database"), "bytes":42, "uploaded":1796644802, "protected":true},
                 {"id":WINDOWS, "bytes":42, "uploaded":1796644801, "protected":true},
                 {"id":LINUX, "bytes":42, "uploaded":1796644800, "protected":false}
             ]),
@@ -111,7 +152,14 @@ async fn deletes_and_audits_at_exactly_seven_days(app: Application) -> laravel::
 async fn invalid_backup_names_never_reach_rclone(app: Application) -> laravel::Result<()> {
     let owner = User::factory().super_admin().create().await?;
     let processes = process::fake();
-    for id in ["--help", "20261207-120000-123.tar", "20261207-120000-12345678X"] {
+    for id in [
+        "--help",
+        "20261207-120000-123.tar",
+        "20261207-120000-12345678X",
+        "20261207-120000-123456789-files-files",
+        "20261207-120000-123-files",
+        "20261207-120000-123456789-other",
+    ] {
         app.delete(format!("/backups/{id}"))
             .acting_as(&owner)
             .await
@@ -131,6 +179,8 @@ async fn remote_failures_do_not_expose_secrets_or_claim_deletion(app: Applicatio
         .assert_ok()
         .assert_inertia()
         .equals("configured", json!(true))
+        .load_deferred_props()
+        .await
         .equals("backups", json!(null));
     app.delete(format!("/backups/{WINDOWS}"))
         .acting_as(&owner)
@@ -188,6 +238,8 @@ async fn shows_only_complete_legacy_backups_and_keeps_them_read_only(app: Applic
         .await
         .assert_ok()
         .assert_inertia()
+        .load_deferred_props()
+        .await
         .equals(
             "backups",
             json!([{"id":id,"bytes":36,"uploaded":1796644800,"protected":false,"legacy":true}]),
@@ -197,5 +249,22 @@ async fn shows_only_complete_legacy_backups_and_keeps_them_read_only(app: Applic
         .await
         .assert_not_found();
     processes.assert_not_ran("*deletefile*");
+    Ok(())
+}
+
+#[laravel::test(app = with_r2)]
+async fn partial_backups_have_the_same_seven_day_protection(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    app.travel_to("2026-12-14T12:00:00Z".parse::<Timestamp>()?);
+    let id = format!("{LINUX}-files");
+    let stat = STAT.replace(WINDOWS, &id);
+    let delete = DELETE.replace(WINDOWS, &id);
+    let processes = process::fake().with(&stat, object(&id, "2026-12-08T12:00:00Z").to_string());
+    app.delete(format!("/backups/{id}"))
+        .acting_as(&owner)
+        .from("/backups")
+        .await
+        .assert_session_present("error");
+    processes.assert_ran(&stat).assert_not_ran(&delete);
     Ok(())
 }
