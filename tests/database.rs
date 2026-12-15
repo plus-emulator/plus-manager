@@ -48,7 +48,7 @@ async fn database_queries_read_every_column_and_reject_unsafe_sql(app: Applicati
         .assert_json(json!({"result":{"table":"catalog_pages","columns":[{"name":"id","primary":true,"editable":true},{"name":"caption","editable":true}],"rows":[["2123950","Front Page"]]},"error":null}));
     for sql in [
         "SELECT password, mail FROM users LIMIT 1",
-        "SELECT id FROM users WHERE mail LIKE '%' ORDER BY auth_ticket",
+        "SELECT id FROM users WHERE mail LIKE '%' ORDER BY auth_ticket_expires_at",
         "SELECT * FROM messenger_requests",
         "SELECT * FROM user_ignores",
     ] {
@@ -238,11 +238,39 @@ async fn every_column_is_listed_and_only_generated_values_are_read_only(app: App
     };
     let users = browse("users").await.assert_ok().json();
     let columns = &users["result"]["columns"];
-    assert_eq!(columns.as_array().unwrap().len(), 23);
+    assert_eq!(columns.as_array().unwrap().len(), 21);
     assert_eq!(read_only(columns), Vec::<&str>::new());
-    for (index, name) in [(0, "id"), (2, "password"), (3, "mail"), (4, "auth_ticket")] {
+    for (index, name) in [(0, "id"), (2, "password"), (3, "mail"), (4, "auth_ticket_expires_at")] {
         assert_eq!(columns[index]["name"], name);
     }
+    assert!(
+        columns
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|column| !matches!(column["name"].as_str(), Some("auth_ticket" | "auth_ticket_session")))
+    );
+    for sql in [
+        "SELECT auth_ticket FROM users",
+        "SELECT id FROM users WHERE auth_ticket_session IS NOT NULL",
+        "SELECT id FROM users ORDER BY auth_ticket",
+    ] {
+        app.post("/database/queries")
+            .acting_as(&editor)
+            .json(json!({"sql":sql,"page":1}))
+            .await
+            .assert_forbidden();
+    }
+    app.put("/database/rows")
+        .acting_as(&editor)
+        .json(json!({
+            "table":"users","keys":r#"{"id":"71002"}"#,
+            "changes":json!([{"column":"auth_ticket","original":null,"value":"known"}]).to_string(),
+            "confirmation":"users","current_password":"password"
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path_where("error", |message: String| message.contains("readable column"));
     let furniture = browse("furniture").await.assert_ok().json();
     let computed = ["furnidata_sprite_id", "furnidata_classname"];
     assert_eq!(read_only(&furniture["result"]["columns"]), computed);
