@@ -109,9 +109,11 @@ function Restore({ backup, disabled }: { backup: Backup; disabled: boolean }) {
     const [open, setOpen] = useState(false);
     const [chosen, setChosen] = useState<RestorePart[]>([]);
     const [word, setWord] = useState('');
+    const [password, setPassword] = useState('');
     const [error, setError] = useState('');
     const [sending, setSending] = useState(false);
     const wordId = useId();
+    const passwordId = useId();
     const selected = single ? held : chosen;
     const parts = selected.length === 2 ? 'all' : selected[0];
 
@@ -120,13 +122,21 @@ function Restore({ backup, disabled }: { backup: Backup; disabled: boolean }) {
         setSending(true);
         router.post(
             `/backups/${id}/restores`,
-            { parts, confirmation: word },
+            { parts, confirmation: word, current_password: password },
             {
                 preserveScroll: true,
                 onSuccess: () => setOpen(false),
                 onError: (errors) =>
-                    setError(errors.parts ?? errors.confirmation ?? 'Could not start the restore. Try again.'),
-                onFinish: () => setSending(false),
+                    setError(
+                        errors.parts ??
+                            errors.confirmation ??
+                            errors.current_password ??
+                            'Could not start the restore. Try again.',
+                    ),
+                onFinish: () => {
+                    setSending(false);
+                    setPassword('');
+                },
             },
         );
     }
@@ -137,6 +147,7 @@ function Restore({ backup, disabled }: { backup: Backup; disabled: boolean }) {
             onOpenChange={(next) => {
                 setChosen([]);
                 setWord('');
+                setPassword('');
                 setError('');
                 setOpen(next);
             }}
@@ -209,6 +220,16 @@ function Restore({ backup, disabled }: { backup: Backup; disabled: boolean }) {
                         onChange={(event) => setWord(event.target.value)}
                     />
                 </div>
+                <div className="grid gap-2">
+                    <Label htmlFor={passwordId}>Your current password</Label>
+                    <Input
+                        id={passwordId}
+                        type="password"
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                    />
+                </div>
                 {error && (
                     <p role="alert" className="text-sm text-destructive">
                         {error}
@@ -216,7 +237,11 @@ function Restore({ backup, disabled }: { backup: Backup; disabled: boolean }) {
                 )}
                 <DialogFooter>
                     <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-                    <Button variant="destructive" disabled={sending || !parts || word !== restoreWord} onClick={submit}>
+                    <Button
+                        variant="destructive"
+                        disabled={sending || !parts || word !== restoreWord || !password}
+                        onClick={submit}
+                    >
                         {sending ? 'Starting' : 'Restore backup'}
                     </Button>
                 </DialogFooter>

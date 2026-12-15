@@ -1,5 +1,6 @@
 use crate::config::server::R2Config;
 use laravel::config::Section;
+use laravel::hash::Password;
 use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 
@@ -13,6 +14,8 @@ pub struct NewRestore {
     parts: Parts,
     #[validate(max_length(12))]
     confirmation: Option<String>,
+    #[validate(required, current_password)]
+    current_password: Password,
 }
 
 pub async fn store(
