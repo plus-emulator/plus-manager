@@ -27,6 +27,7 @@ jobs:
             - run: npm ci
             - run: npm run build
             - run: cargo test --locked --release --test install
+            - run: cargo test --locked --release --test windows_service_control
             - run: cargo build --locked --release
             - name: Start the packaged Manager and check login
               shell: pwsh

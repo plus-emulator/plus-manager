@@ -31,7 +31,9 @@ Maintainers can publish the built demo to `manager-demo.plusemu.dev` with `npx w
 
 On a Windows hotel set up with the [PlusEMU installer](https://github.com/plus-emulator/plusemu-installer), open PowerShell as Administrator and run `plusemu-update -InstallManager`. The Windows package includes the web interface and the x64 executable. The installer uses a separate Windows service and keeps the panel database outside the website.
 
-The Linux maintenance helper, systemd, nginx and UFW controls do not manage Windows services, IIS or Windows Firewall. Keep a separate backup of Manager's `.env` and `storage` folder.
+Manager starts, stops and restarts Windows services with PowerShell. The account that runs Manager needs the right to start and stop each service in `SERVICES`. The installer grants this right for the emulator service only. Service logs are not available on Windows.
+
+The Linux maintenance helper, nginx and UFW controls do not manage IIS or Windows Firewall. Keep a separate backup of Manager's `.env` and `storage` folder.
 
 ## Connect your hotel
 
@@ -80,7 +82,7 @@ Set `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_ENCRYPT=true` and `APP_URL
 | `EMULATOR_SERVICE` | Use the same service name here and in the server list. |
 | `SERVICES` | List comma-separated pairs such as `plusemu=Emulator,web=Web server`. |
 | `SERVICES_KEEP_RUNNING` | List services the panel must never stop, including its web server. Restart stays available. |
-| `SERVICE_CONTROL_COMMAND` | Leave empty for systemd. A custom command receives the action and service name. Support start, stop, restart, logs and status. Return exit code zero when the service is running. |
+| `SERVICE_CONTROL_COMMAND` | Leave empty for systemd on Linux and PowerShell on Windows. A custom command receives the action and service name. Support start, stop, restart, logs and status. Return exit code zero when the service is running. |
 | `NGINX_CONFIG` | Path to the file the panel may edit. The service needs permission to replace it in its directory. |
 | `NGINX_CONTROL_COMMAND` | A custom command receives `test` or `reload`. The defaults are `nginx -t` and `nginx -s reload`. |
 | `FIREWALL_PROTECTED_PORTS` | List management ports separated by commas. Include the port you use for remote access. Invalid entries disable firewall commands. |
