@@ -5,6 +5,8 @@ pub(crate) mod database_edits;
 pub(crate) mod database_queries;
 pub(crate) mod database_rows;
 pub(crate) mod furniture;
+pub(crate) mod role_access;
+pub(crate) mod roles;
 pub(crate) mod settings;
 
 use crate::models::{AuditAction, AuditLog, User};

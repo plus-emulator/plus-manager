@@ -2,6 +2,7 @@ pub mod browser;
 pub mod catalogue;
 pub mod database;
 pub mod furniture;
+pub mod roles;
 pub mod settings;
 
 use crate::config::hotel::HotelConfig;

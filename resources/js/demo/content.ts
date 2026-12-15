@@ -1,4 +1,5 @@
 import { createCatalogue } from './catalogue';
+import { hotelRoles } from './hotel-roles';
 import { demoImage } from './images';
 import type { DemoPage, DemoRequest } from './types';
 
@@ -222,6 +223,7 @@ export function content(request: DemoRequest): DemoPage | undefined {
     const { path } = request;
     if (path.startsWith('/assets')) return assets(request);
     if (path === '/hotel') return hotel(request);
+    if (path.startsWith('/hotel-roles')) return hotelRoles(request);
     if (path === '/furniture' || path.startsWith('/furniture/')) return furniture(request);
     if (path === '/clothing' || path.startsWith('/clothing/')) return clothing(request);
     if (path === '/catalogue' || path.startsWith('/catalogue/')) return catalogue(request);

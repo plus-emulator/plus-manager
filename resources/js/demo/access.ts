@@ -34,6 +34,12 @@ const permissions = [
     option('themes.manage', 'Themes', 'Choose themes'),
     option('hotel.view', 'Hotel settings', 'See hotel settings'),
     option('hotel.manage', 'Hotel settings', 'Change hotel settings'),
+    option('hotel_roles.view', 'Hotel roles', 'See the hotel roles and what each role may do'),
+    option(
+        'hotel_roles.manage',
+        'Hotel roles',
+        'Create, change and delete hotel roles. A role can give players staff powers in the hotel',
+    ),
     option('database.view', 'Database', 'See database'),
     option('database.browse', 'Database', 'Browse approved rows'),
     option('database.query', 'Database', 'Run limited SELECT queries'),

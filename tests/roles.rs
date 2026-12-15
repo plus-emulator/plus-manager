@@ -62,6 +62,8 @@ async fn the_roles_page_lists_roles_and_permission_options(app: Application) -> 
                 { "key": "themes.manage", "group": "Themes", "label": "Upload, delete and choose themes", "grantable": false },
                 { "key": "hotel.view", "group": "Hotel settings", "label": "See hotel settings", "grantable": false },
                 { "key": "hotel.manage", "group": "Hotel settings", "label": "Change hotel settings", "grantable": false },
+                { "key": "hotel_roles.view", "group": "Hotel roles", "label": "See the hotel roles and what each role may do", "grantable": false },
+                { "key": "hotel_roles.manage", "group": "Hotel roles", "label": "Create, change and delete hotel roles. A role can give players staff powers in the hotel", "grantable": false },
                 { "key": "database.view", "group": "Database", "label": "See database", "grantable": false },
                 { "key": "database.browse", "group": "Database", "label": "Browse approved rows", "grantable": false },
                 { "key": "database.query", "group": "Database", "label": "Run SELECT and preview permitted row changes in SQL", "grantable": false },

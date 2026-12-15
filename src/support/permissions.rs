@@ -55,6 +55,8 @@ permissions! {
     ThemesManage, "themes.manage", "Themes", "Upload, delete and choose themes";
     HotelView, "hotel.view", "Hotel settings", "See hotel settings";
     HotelManage, "hotel.manage", "Hotel settings", "Change hotel settings";
+    HotelRolesView, "hotel_roles.view", "Hotel roles", "See the hotel roles and what each role may do";
+    HotelRolesManage, "hotel_roles.manage", "Hotel roles", "Create, change and delete hotel roles. A role can give players staff powers in the hotel";
     DatabaseView, "database.view", "Database", "See database";
     DatabaseBrowse, "database.browse", "Database", "Browse approved rows";
     DatabaseQuery, "database.query", "Database", "Run SELECT and preview permitted row changes in SQL";
