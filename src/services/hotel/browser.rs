@@ -264,6 +264,10 @@ fn interrupted(error: sqlx::Error) -> HotelError {
     error.into()
 }
 
+fn login_ticket(table: &str, column: &str) -> bool {
+    table == "users" && matches!(column, "auth_ticket" | "auth_ticket_session")
+}
+
 impl Column {
     pub(super) fn quoted(&self) -> String {
         format!("`{}`", self.name.replace('`', "``"))
@@ -332,7 +336,7 @@ impl Table {
         .await?;
         let column_count = columns.len();
         let key_count = columns.iter().filter(|c| c.primary).count();
-        columns.retain(|column| column.readable);
+        columns.retain(|column| column.readable && !login_ticket(name, &column.name));
         if columns.is_empty() {
             return Err(unavailable());
         }
