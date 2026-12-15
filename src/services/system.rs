@@ -75,8 +75,14 @@ impl ServiceHost {
     }
 }
 
+enum Control {
+    Command(Vec<String>),
+    Systemd,
+    Windows,
+}
+
 pub struct ServiceManager {
-    control_command: Option<Vec<String>>,
+    control: Control,
     services: Vec<Service>,
     emulator: String,
 }
@@ -97,14 +103,18 @@ impl ServiceManager {
         Self::on(ServiceHost::current(), services, emulator)
     }
 
-    pub fn on(_host: ServiceHost, services: ServicesConfig, emulator: EmulatorConfig) -> Self {
-        let control_command = super::command_args(services.control_command.as_deref());
+    pub fn on(host: ServiceHost, services: ServicesConfig, emulator: EmulatorConfig) -> Self {
+        let control = match (super::command_args(services.control_command.as_deref()), host) {
+            (Some(command), _) => Control::Command(command),
+            (None, ServiceHost::Systemd) => Control::Systemd,
+            (None, ServiceHost::Windows) => Control::Windows,
+        };
 
         let keep_running: Vec<&str> = services.keep_running.split(',').map(str::trim).collect();
 
         Self {
             services: parse_services(&services.services, &keep_running),
-            control_command,
+            control,
             emulator: emulator.service,
         }
     }
@@ -122,33 +132,29 @@ impl ServiceManager {
     }
 
     pub fn is_emulator(&self, name: &str) -> bool {
-        if self.control_command.is_some() {
-            return name == self.emulator;
+        match self.control {
+            Control::Systemd => {
+                name.strip_suffix(".service").unwrap_or(name)
+                    == self.emulator.strip_suffix(".service").unwrap_or(&self.emulator)
+            }
+            Control::Command(_) | Control::Windows => name == self.emulator,
         }
-
-        name.strip_suffix(".service").unwrap_or(name)
-            == self.emulator.strip_suffix(".service").unwrap_or(&self.emulator)
     }
 
     fn command(&self, verb: &str, name: &str) -> Result<Vec<String>, ServiceError> {
         if !valid_service_name(name) {
             return Err(ServiceError("Set EMULATOR_SERVICE to a valid service name.".to_owned()));
         }
-        if let Some(command) = &self.control_command {
-            return Ok(command
+
+        match &self.control {
+            Control::Command(command) => Ok(command
                 .iter()
                 .cloned()
                 .chain([verb.to_owned(), name.to_owned()])
-                .collect());
+                .collect()),
+            Control::Systemd => Ok(systemd_command(verb, name)),
+            Control::Windows => windows_command(verb, name),
         }
-
-        let lines = LOG_LINES.to_string();
-        let words: Vec<&str> = match verb {
-            "status" => vec!["systemctl", "is-active", name],
-            "logs" => vec!["journalctl", "-u", name, "-n", &lines, "--no-pager"],
-            _ => vec!["systemctl", verb, name],
-        };
-        Ok(words.into_iter().map(str::to_owned).collect())
     }
 
     pub async fn state(&self, name: &str) -> ServiceState {
@@ -157,20 +163,25 @@ impl ServiceManager {
         };
         let result = Process::new(command).timeout(5.seconds()).run().await;
 
-        match result {
-            Ok(result) if self.control_command.is_some() => {
+        match (result, &self.control) {
+            (Ok(result), Control::Command(_)) => {
                 if result.successful() {
                     ServiceState::Running
                 } else {
                     ServiceState::Stopped
                 }
             }
-            Ok(result) => match result.output().trim() {
+            (Ok(result), Control::Systemd) => match result.output().trim() {
                 "active" | "activating" => ServiceState::Running,
                 "inactive" | "failed" | "deactivating" => ServiceState::Stopped,
                 _ => ServiceState::Unknown,
             },
-            Err(error) => {
+            (Ok(result), Control::Windows) => match result.output().trim() {
+                "Running" | "StartPending" => ServiceState::Running,
+                "Stopped" | "StopPending" => ServiceState::Stopped,
+                _ => ServiceState::Unknown,
+            },
+            (Err(error), _) => {
                 tracing::warn!(%error, service = name, "could not read the service state");
 
                 ServiceState::Unknown
@@ -220,6 +231,36 @@ impl ServiceManager {
 
         Ok(log)
     }
+}
+
+fn systemd_command(verb: &str, name: &str) -> Vec<String> {
+    let lines = LOG_LINES.to_string();
+    let words: Vec<&str> = match verb {
+        "status" => vec!["systemctl", "is-active", name],
+        "logs" => vec!["journalctl", "-u", name, "-n", &lines, "--no-pager"],
+        _ => vec!["systemctl", verb, name],
+    };
+    words.into_iter().map(str::to_owned).collect()
+}
+
+fn windows_command(verb: &str, name: &str) -> Result<Vec<String>, ServiceError> {
+    let script = match verb {
+        "logs" => return Err(ServiceError("Service logs are not available on Windows.".to_owned())),
+        "status" => format!("(Get-Service -Name '{name}' -ErrorAction Stop).Status"),
+        _ => {
+            let cmdlet = match verb {
+                "start" => "Start-Service",
+                "stop" => "Stop-Service",
+                _ => "Restart-Service",
+            };
+            format!(
+                "try {{ {cmdlet} -Name '{name}' -ErrorAction Stop }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}"
+            )
+        }
+    };
+    Ok(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", &script]
+        .map(str::to_owned)
+        .to_vec())
 }
 
 fn valid_service_name(name: &str) -> bool {
