@@ -1,6 +1,6 @@
 # Browse the hotel database
 
-Open **Database** and choose **Browse** next to a table. Use **Data** to browse rows and **Structure** to search the columns in the result. Structure shows the MariaDB type, primary key, nullability, access, choices and limits. Manager reads the schema again when you load rows and when you save. It shows every column the browser account can read. A new table or column appears as soon as it exists.
+Open **Database** and choose **Browse** next to a table. Use **Data** to browse rows and **Structure** to search the columns in the result. Structure shows the MariaDB type, primary key, nullability, access, choices and limits. Manager reads the schema again when you load rows and when you save. It shows every column the browser account can read, except the login tickets `auth_ticket` and `auth_ticket_session` in `users`. Anyone who knows a login ticket can sign in to the hotel as that player, so Manager never shows, filters, sorts or changes them. A new table or column appears as soon as it exists.
 
 Choose a column name in the table header to sort by that column. Choose it again to reverse the order. An arrow marks the sorted column. Sorting covers the whole table, and the page changes keep it.
 
@@ -49,7 +49,9 @@ Edits need the complete primary key and the original value. A key can be a numbe
 
 For `users`, staff with `database.edit` can change offline players' usernames, ranks, password hashes and every other field. This includes changing a player's staff access. Give this permission only to trusted staff. Online rows show **Online** instead of **Edit row**. Manager checks the player's status again when saving. If the player logs in, wait for them to log out and refresh the table.
 
-Occupied rooms and online users are protected, because the emulator keeps their data in memory. Manager refuses a change to a row while the player in its `user_id` column is online or the room in its `room_id` column has players in it. The same rule applies when you move a row to another player or room. It also covers rows that belong to an item or a bot, such as wired settings, presents and bot speech. Other tables have no such check. The browser never accepts bulk changes. Existing hotel editors and backup tools have their own permissions.
+Occupied rooms and online users are protected, because the emulator keeps their data in memory. Manager refuses a change to a row while the player in its `user_id` column is online or the room in its `room_id` column has players in it. The same rule applies when you move a row to another player, room, item or bot. It also covers rows that belong to an item or a bot, such as wired settings, presents and bot speech. Other tables have no such check. The browser never accepts bulk changes.
+
+Some keys are linked to other tables with `ON UPDATE CASCADE`, for example `catalog_offers.id`. When you change such a key, MariaDB also changes the linked rows. The editor names the linked columns before you save. Manager applies the player and room check to the linked rows too, and the audit log records how many linked rows changed. Existing hotel editors and backup tools have their own permissions.
 
 Manager checks all saved values before committing. A pending audit entry identifies the admin, fields and row key. A second entry confirms the change. If only the pending entry appears, check the row before trying again. The audit log records the previous and new values for integer edits. It leaves out passwords, query text and text values. It names the row by its key. A text key is cut to its first 16 characters. Keep backups for recovery. A running emulator may cache data until you reload it.
 
@@ -72,7 +74,7 @@ Only these tables have a [row policy](../database/browser-rows.json). Database g
 
 Start with `database.view`. Add only the actions each person needs. Super admins have all permissions.
 
-Staff with `database.browse` can read every column. This includes password hashes, email addresses, IP addresses and login tickets in `users`. Staff with `database.edit` can change them. To hide a table or column from all staff, grant the browser account narrower MariaDB rights.
+Staff with `database.browse` can read every column. This includes password hashes, email addresses and IP addresses in `users`. Login tickets stay hidden. Staff with `database.edit` can change them. To hide a table or column from all staff, grant the browser account narrower MariaDB rights.
 
 | Permission | Action | Also requires |
 | --- | --- | --- |
