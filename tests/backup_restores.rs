@@ -42,7 +42,11 @@ async fn restoring_needs_a_login_and_the_restore_permission(app: Application) ->
     for user in [&viewer, &restorer] {
         app.post(restore(FULL))
             .acting_as(user)
-            .form([("parts", "database"), ("confirmation", "RESTORE")])
+            .form([
+                ("parts", "database"),
+                ("confirmation", "RESTORE"),
+                ("current_password", "password"),
+            ])
             .await
             .assert_forbidden();
     }
@@ -67,7 +71,11 @@ async fn starts_the_selected_restore_and_audits_it(app: Application) -> laravel:
         app.post(restore(id))
             .acting_as(&owner)
             .from("/backups")
-            .form([("parts", parts), ("confirmation", "RESTORE")])
+            .form([
+                ("parts", parts),
+                ("confirmation", "RESTORE"),
+                ("current_password", "password"),
+            ])
             .await
             .assert_redirect_to("/maintenance")
             .assert_session_present("status")
@@ -89,20 +97,26 @@ async fn refuses_unconfirmed_restores_and_data_the_backup_lacks(app: Application
     let database = format!("{FULL}-database");
     let files = format!("{FULL}-files");
     let processes = process::fake();
-    for (id, parts, confirmation, field) in [
-        (FULL, "database", "", "confirmation"),
-        (FULL, "all", "restore", "confirmation"),
-        (FULL, "files", "RESTORE", "parts"),
-        (FULL, "", "RESTORE", "parts"),
-        (database.as_str(), "assets", "RESTORE", "parts"),
-        (database.as_str(), "all", "RESTORE", "parts"),
-        (files.as_str(), "database", "RESTORE", "parts"),
-        (files.as_str(), "all", "RESTORE", "parts"),
+    for (id, parts, confirmation, password, field) in [
+        (FULL, "database", "", "password", "confirmation"),
+        (FULL, "all", "restore", "password", "confirmation"),
+        (FULL, "all", "RESTORE", "", "current_password"),
+        (FULL, "all", "RESTORE", "wrong-password", "current_password"),
+        (FULL, "files", "RESTORE", "password", "parts"),
+        (FULL, "", "RESTORE", "password", "parts"),
+        (database.as_str(), "assets", "RESTORE", "password", "parts"),
+        (database.as_str(), "all", "RESTORE", "password", "parts"),
+        (files.as_str(), "database", "RESTORE", "password", "parts"),
+        (files.as_str(), "all", "RESTORE", "password", "parts"),
     ] {
         app.post(restore(id))
             .acting_as(&owner)
             .from("/backups")
-            .form([("parts", parts), ("confirmation", confirmation)])
+            .form([
+                ("parts", parts),
+                ("confirmation", confirmation),
+                ("current_password", password),
+            ])
             .await
             .assert_redirect_back_with_errors(&[field]);
     }
@@ -128,7 +142,11 @@ async fn only_installer_archives_can_be_restored(app: Application) -> laravel::R
     ] {
         app.post(restore(id))
             .acting_as(&owner)
-            .form([("parts", "database"), ("confirmation", "RESTORE")])
+            .form([
+                ("parts", "database"),
+                ("confirmation", "RESTORE"),
+                ("current_password", "password"),
+            ])
             .await
             .assert_not_found();
     }
@@ -140,10 +158,11 @@ async fn only_installer_archives_can_be_restored(app: Application) -> laravel::R
 async fn a_restore_cannot_start_while_maintenance_is_off_or_busy(app: Application) -> laravel::Result<()> {
     let owner = User::factory().super_admin().create().await?;
     let send = || {
-        app.post(restore(FULL))
-            .acting_as(&owner)
-            .from("/backups")
-            .form([("parts", "database"), ("confirmation", "RESTORE")])
+        app.post(restore(FULL)).acting_as(&owner).from("/backups").form([
+            ("parts", "database"),
+            ("confirmation", "RESTORE"),
+            ("current_password", "password"),
+        ])
     };
     app.swap(Maintenance::new(false));
     let processes = process::fake();
@@ -180,7 +199,11 @@ async fn an_unconfirmed_restore_is_audited_without_exposing_output(app: Applicat
     app.post(restore(FULL))
         .acting_as(&owner)
         .from("/backups")
-        .form([("parts", "all"), ("confirmation", "RESTORE")])
+        .form([
+            ("parts", "all"),
+            ("confirmation", "RESTORE"),
+            ("current_password", "password"),
+        ])
         .await
         .assert_redirect_to("/backups")
         .assert_session_where("error", |message: String| !message.contains("secret"))
@@ -209,7 +232,11 @@ async fn a_restore_needs_a_helper_that_reads_the_listed_bucket(app: Application)
         app.post(restore(FULL))
             .acting_as(&owner)
             .from("/backups")
-            .form([("parts", "database"), ("confirmation", "RESTORE")])
+            .form([
+                ("parts", "database"),
+                ("confirmation", "RESTORE"),
+                ("current_password", "password"),
+            ])
             .await
             .assert_redirect_to("/backups")
             .assert_session_where("error", |message: String| message.contains("cannot restore"))
@@ -231,7 +258,11 @@ async fn a_restore_needs_an_r2_bucket_in_the_panel(app: Application) -> laravel:
     app.post(restore(FULL))
         .acting_as(&owner)
         .from("/backups")
-        .form([("parts", "database"), ("confirmation", "RESTORE")])
+        .form([
+            ("parts", "database"),
+            ("confirmation", "RESTORE"),
+            ("current_password", "password"),
+        ])
         .await
         .assert_redirect_to("/backups")
         .assert_session_where("error", |message: String| message.contains("cannot restore"))
