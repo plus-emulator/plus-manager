@@ -18,3 +18,17 @@ INSERT INTO collectible_products (product_code, product_type, item_type_id) VALU
 INSERT INTO user_collectibles (id, wallet_address, product_code, serial_number, source)
 VALUES (71009, '0x0000000000000000000000000000000000071007', 'panel_71008', 1, 'shop');
 INSERT INTO catalog_page_texts (page_id, slot, text) VALUES (2123951, 248, REPEAT('long ', 120));
+INSERT INTO items (id, user_id, room_id, base_item, x, extra_data) VALUES (71015, 71002, 0, 1, 0, '');
+INSERT INTO room_items_moodlight (id, item_id, enabled, current_preset, preset_one, preset_two, preset_three) VALUES (71016, 71012, 0, 1, '', '', '');
+INSERT INTO user_achievements (userid, `group`, level, progress) VALUES (71002, 'ACH_PanelMove', 1, 0);
+CREATE TABLE panel_cascade_owners (code VARCHAR(20) PRIMARY KEY) ENGINE=InnoDB;
+CREATE TABLE panel_cascade_items (
+    id INT PRIMARY KEY,
+    code VARCHAR(20) NOT NULL,
+    user_id INT NOT NULL,
+    CONSTRAINT panel_cascade_items_code FOREIGN KEY (code) REFERENCES panel_cascade_owners (code) ON UPDATE CASCADE
+) ENGINE=InnoDB;
+INSERT INTO panel_cascade_owners VALUES ('busy'), ('quiet');
+INSERT INTO panel_cascade_items VALUES (71017, 'busy', 71001), (71018, 'quiet', 71002), (71019, 'quiet', 71002);
+INSERT INTO catalog_offers (id, localization_key, enabled) VALUES (71020, 'Cascade source', 0);
+INSERT INTO catalog_offer_products (offer_id, position, product_type, furniture_id, amount) VALUES (71020, 0, 'furni', 1, 1);

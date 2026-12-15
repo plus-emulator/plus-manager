@@ -50,46 +50,68 @@ pub(super) fn online_player() -> HotelError {
     HotelError::Content("This player is online. Wait for them to log out, then refresh the row.".into())
 }
 
-const ONLINE_PLAYER: (&str, &str) = (
-    "NOT EXISTS (SELECT 1 FROM users u WHERE u.id=",
-    " AND NOT (u.online <=> 0))",
-);
-const OCCUPIED_ROOM: (&str, &str) = (
-    "NOT EXISTS (SELECT 1 FROM rooms r WHERE r.id=",
-    " AND NOT (r.users_now <=> 0))",
-);
+fn offline(owner: &str) -> String {
+    format!("EXISTS (SELECT 1 FROM users u WHERE u.id={owner} AND u.online=0)")
+}
 
-fn reference(column: &str) -> Option<(&'static str, &'static str)> {
-    match column {
-        "user_id" => Some(ONLINE_PLAYER),
-        "room_id" => Some(OCCUPIED_ROOM),
-        _ => None,
+fn empty(room: &str) -> String {
+    format!("({room}=0 OR EXISTS (SELECT 1 FROM rooms r WHERE r.id={room} AND r.users_now=0))")
+}
+
+fn inactive(source: &str) -> String {
+    format!(
+        "({source}.user_id=0 OR {}) AND {}",
+        offline(&format!("{source}.user_id")),
+        empty(&format!("{source}.room_id"))
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Parent {
+    OnlinePlayer,
+    OccupiedRoom,
+    Player,
+    Item,
+    Bot,
+    Poll,
+}
+
+impl Parent {
+    fn guard(self) -> (String, String) {
+        let row = |source: &str| {
+            (
+                format!("EXISTS (SELECT 1 FROM {source} parent WHERE parent.id="),
+                format!(" AND {})", inactive("parent")),
+            )
+        };
+        match self {
+            Self::OnlinePlayer => (
+                "NOT EXISTS (SELECT 1 FROM users u WHERE u.id=".into(),
+                " AND NOT (u.online <=> 0))".into(),
+            ),
+            Self::OccupiedRoom => (
+                "NOT EXISTS (SELECT 1 FROM rooms r WHERE r.id=".into(),
+                " AND NOT (r.users_now <=> 0))".into(),
+            ),
+            Self::Player => (
+                "EXISTS (SELECT 1 FROM users u WHERE u.id=".into(),
+                " AND u.online=0)".into(),
+            ),
+            Self::Item => row("items"),
+            Self::Bot => row("bots"),
+            Self::Poll => (
+                "EXISTS (SELECT 1 FROM room_polls p WHERE p.id=".into(),
+                format!(" AND {})", empty("p.room_id")),
+            ),
+        }
     }
 }
 
-pub(super) fn activity_guard(schema: &Table) -> Option<String> {
-    let table = schema.name.as_str();
-    let offline = |owner: &str| format!("EXISTS (SELECT 1 FROM users u WHERE u.id={owner} AND u.online=0)");
-    let empty =
-        |room: &str| format!("({room}=0 OR EXISTS (SELECT 1 FROM rooms r WHERE r.id={room} AND r.users_now=0))");
-    let inactive = |source: &str| {
-        format!(
-            "({source}.user_id=0 OR {}) AND {}",
-            offline(&format!("{source}.user_id")),
-            empty(&format!("{source}.room_id"))
-        )
-    };
-    let child = |source: &str, key: &str| {
-        format!(
-            "EXISTS (SELECT 1 FROM {source} parent WHERE parent.id=`{table}`.`{key}` AND {})",
-            inactive("parent")
-        )
-    };
-    Some(match table {
-        "users" => "online=0".into(),
-        "rooms" => "users_now=0".into(),
-        "user_statistics" => offline("user_statistics.id"),
-        "user_achievements" => offline("user_achievements.userid"),
+fn parents(table: &str) -> &'static [(&'static str, Parent)] {
+    match table {
+        "user_statistics" => &[("id", Parent::Player)],
+        "user_achievements" => &[("userid", Parent::Player)],
+        "wired_link_networks" => &[("owner_id", Parent::Player)],
         "user_presents"
         | "room_items_moodlight"
         | "room_music_players"
@@ -100,34 +122,52 @@ pub(super) fn activity_guard(schema: &Table) -> Option<String> {
         | "wired_labels"
         | "wired_link_endpoints"
         | "wired_reward_state"
-        | "wired_web_api_keys" => child("items", "item_id"),
-        "room_items_toner" | "items_groups" => child("items", "id"),
-        "room_items_tele_links" => format!(
-            "{} AND {}",
-            child("items", "tele_one_id"),
-            child("items", "tele_two_id")
-        ),
-        "wired_shared_variable_addons" => child("items", "reference_item_id"),
-        "wired_variable_values" => child("items", "definition_id"),
-        "room_music_playlist" => child("items", "player_id"),
-        "bots_monsterplants" => child("bots", "pet_id"),
-        "bots_petdata" => child("bots", "id"),
-        "bots_speech" => child("bots", "bot_id"),
+        | "wired_web_api_keys" => &[("item_id", Parent::Item)],
+        "room_items_toner" | "items_groups" => &[("id", Parent::Item)],
+        "room_items_tele_links" => &[("tele_one_id", Parent::Item), ("tele_two_id", Parent::Item)],
+        "wired_shared_variable_addons" => &[("reference_item_id", Parent::Item)],
+        "wired_variable_values" => &[("definition_id", Parent::Item)],
+        "room_music_playlist" => &[("player_id", Parent::Item)],
+        "bots_monsterplants" => &[("pet_id", Parent::Bot)],
+        "bots_petdata" => &[("id", Parent::Bot)],
+        "bots_speech" => &[("bot_id", Parent::Bot)],
+        "room_poll_questions" => &[("poll_id", Parent::Poll)],
+        _ => &[],
+    }
+}
+
+fn link(table: &str, column: &str) -> Option<Parent> {
+    if let Some((_, parent)) = parents(table).iter().find(|(name, _)| *name == column) {
+        return Some(*parent);
+    }
+    match column {
+        "user_id" => Some(Parent::OnlinePlayer),
+        "room_id" => Some(Parent::OccupiedRoom),
+        _ => None,
+    }
+}
+
+pub(super) fn activity_guard(schema: &Table) -> Option<String> {
+    let table = schema.name.as_str();
+    let current = |column: &str, parent: Parent| {
+        let (before, after) = parent.guard();
+        format!("{before}`{table}`.`{column}`{after}")
+    };
+    Some(match table {
+        "users" => "online=0".into(),
+        "rooms" => "users_now=0".into(),
         "items" | "bots" => inactive(table),
         "groups" | "room_polls" | "room_promotions" | "room_wired_settings" => empty(&format!("`{table}`.room_id")),
-        "room_poll_questions" => format!(
-            "EXISTS (SELECT 1 FROM room_polls p WHERE p.id=room_poll_questions.poll_id AND {})",
-            empty("p.room_id")
-        ),
-        "wired_link_networks" => offline("wired_link_networks.owner_id"),
+        _ if !parents(table).is_empty() => parents(table)
+            .iter()
+            .map(|(column, parent)| current(column, *parent))
+            .collect::<Vec<_>>()
+            .join(" AND "),
         _ => {
             let rules = schema
                 .columns
                 .iter()
-                .filter_map(|column| {
-                    let (before, after) = reference(&column.name)?;
-                    Some(format!("{before}`{table}`.{}{after}", column.quoted()))
-                })
+                .filter_map(|column| Some(current(&column.name, link(table, &column.name)?)))
                 .collect::<Vec<_>>();
             if rules.is_empty() {
                 return None;
@@ -135,6 +175,41 @@ pub(super) fn activity_guard(schema: &Table) -> Option<String> {
             rules.join(" AND ")
         }
     })
+}
+
+async fn linked_rows(
+    tx: &mut sqlx::Transaction<'static, MySql>,
+    child: &str,
+    column: &str,
+    original: &Option<String>,
+) -> Result<i64> {
+    let schema = Table::load(tx, child).await?;
+    let field = schema.column(column)?;
+    let count = |condition: Option<&str>| {
+        let mut query = QueryBuilder::<MySql>::new(format!("SELECT COUNT(*) FROM `{child}` WHERE {}=", field.quoted()));
+        field.push_value(&mut query, original);
+        if let Some(condition) = condition {
+            query.push(format!(" AND ({condition}) IS NOT TRUE"));
+        }
+        query
+    };
+    if let Some(condition) = activity_guard(&schema) {
+        let busy = count(Some(&condition))
+            .build_query_scalar::<i64>()
+            .persistent(false)
+            .fetch_one(&mut **tx)
+            .await?;
+        if busy > 0 {
+            return Err(HotelError::Content(format!(
+                "Rows in {child} change with this key and belong to online players or occupied rooms. Try again when they are free."
+            )));
+        }
+    }
+    Ok(count(None)
+        .build_query_scalar::<i64>()
+        .persistent(false)
+        .fetch_one(&mut **tx)
+        .await?)
 }
 
 impl Browser {
@@ -224,6 +299,17 @@ impl Browser {
         } else {
             None
         };
+        let mut linked = Vec::new();
+        for (field, change) in &fields {
+            if change.original.is_none() {
+                continue;
+            }
+            for link in &field.cascades {
+                let (child, column) = link.split_once('.').ok_or_else(unavailable)?;
+                let rows = linked_rows(&mut tx, child, column, &change.original).await?;
+                linked.push((field.name.as_str(), link.as_str(), rows));
+            }
+        }
         let mut query = QueryBuilder::<MySql>::new(format!("UPDATE `{}` SET ", schema.name));
         for (index, (field, change)) in fields.iter().enumerate() {
             if index > 0 {
@@ -237,9 +323,10 @@ impl Browser {
             query.push(condition).push(" AND ");
         }
         for (field, change) in &fields {
-            if let Some((before, after)) = reference(&field.name)
+            if let Some(parent) = link(table, &field.name)
                 && change.value.is_some()
             {
+                let (before, after) = parent.guard();
                 query.push(before);
                 field.push_value(&mut query, &change.value);
                 query.push(after).push(" AND ");
@@ -322,6 +409,10 @@ impl Browser {
                     && let (Some(original), Some(value)) = (&change.original, &change.value)
                 {
                     label.push_str(&format!(" {original} -> {value}"));
+                }
+                for (_, link, rows) in linked.iter().filter(|(name, _, rows)| *name == field.name && *rows > 0) {
+                    let unit = if *rows == 1 { "row" } else { "rows" };
+                    label.push_str(&format!(", also changes {link} ({rows} {unit})"));
                 }
                 label
             })

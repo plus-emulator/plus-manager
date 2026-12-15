@@ -13,6 +13,7 @@ export type Column = {
     editable: boolean;
     generated: boolean;
     integer: boolean;
+    cascades: string[];
     schema: FieldSchema;
 };
 

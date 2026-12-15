@@ -48,7 +48,7 @@ async fn database_queries_read_every_column_and_reject_unsafe_sql(app: Applicati
         .assert_json(json!({"result":{"table":"catalog_pages","columns":[{"name":"id","primary":true,"editable":true},{"name":"caption","editable":true}],"rows":[["2123950","Front Page"]]},"error":null}));
     for sql in [
         "SELECT password, mail FROM users LIMIT 1",
-        "SELECT id FROM users WHERE mail LIKE '%' ORDER BY auth_ticket",
+        "SELECT id FROM users WHERE mail LIKE '%' ORDER BY auth_ticket_expires_at",
         "SELECT * FROM messenger_requests",
         "SELECT * FROM user_ignores",
     ] {
@@ -238,11 +238,39 @@ async fn every_column_is_listed_and_only_generated_values_are_read_only(app: App
     };
     let users = browse("users").await.assert_ok().json();
     let columns = &users["result"]["columns"];
-    assert_eq!(columns.as_array().unwrap().len(), 23);
+    assert_eq!(columns.as_array().unwrap().len(), 21);
     assert_eq!(read_only(columns), Vec::<&str>::new());
-    for (index, name) in [(0, "id"), (2, "password"), (3, "mail"), (4, "auth_ticket")] {
+    for (index, name) in [(0, "id"), (2, "password"), (3, "mail"), (4, "auth_ticket_expires_at")] {
         assert_eq!(columns[index]["name"], name);
     }
+    assert!(
+        columns
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|column| !matches!(column["name"].as_str(), Some("auth_ticket" | "auth_ticket_session")))
+    );
+    for sql in [
+        "SELECT auth_ticket FROM users",
+        "SELECT id FROM users WHERE auth_ticket_session IS NOT NULL",
+        "SELECT id FROM users ORDER BY auth_ticket",
+    ] {
+        app.post("/database/queries")
+            .acting_as(&editor)
+            .json(json!({"sql":sql,"page":1}))
+            .await
+            .assert_forbidden();
+    }
+    app.put("/database/rows")
+        .acting_as(&editor)
+        .json(json!({
+            "table":"users","keys":r#"{"id":"71002"}"#,
+            "changes":json!([{"column":"auth_ticket","original":null,"value":"known"}]).to_string(),
+            "confirmation":"users","current_password":"password"
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path_where("error", |message: String| message.contains("readable column"));
     let furniture = browse("furniture").await.assert_ok().json();
     let computed = ["furnidata_sprite_id", "furnidata_classname"];
     assert_eq!(read_only(&furniture["result"]["columns"]), computed);
@@ -451,6 +479,24 @@ async fn related_rows_follow_player_and_room_activity(app: Application) -> larav
             json!({"column":"mint_tokens","original":"0","value":"3"}),
             true,
         ),
+        (
+            "user_achievements",
+            json!({"userid":"71002","group":"ACH_PanelMove"}),
+            json!({"column":"userid","original":"71002","value":"71001"}),
+            false,
+        ),
+        (
+            "room_items_moodlight",
+            json!({"id":"71016"}),
+            json!({"column":"item_id","original":"71012","value":"71004"}),
+            false,
+        ),
+        (
+            "room_items_moodlight",
+            json!({"id":"71016"}),
+            json!({"column":"item_id","original":"71012","value":"71015"}),
+            true,
+        ),
     ] {
         let response = app
             .put("/database/rows")
@@ -470,6 +516,51 @@ async fn related_rows_follow_player_and_room_activity(app: Application) -> larav
     app.assert_database_has(
         "audit_logs",
         json!({"action":"database.edit","target":"collectible_wallets.mint_tokens (address=0x00000000000000…) 0 -> 3"}),
+    )
+    .await;
+    Ok(())
+}
+
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires the disposable browser schema with live player fixtures"]
+async fn key_edits_that_cascade_warn_guard_and_audit_linked_rows(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    app.post("/database/queries")
+        .acting_as(&owner)
+        .json(json!({"sql":"SELECT * FROM catalog_offers WHERE id = 71020","page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path_where("result.columns.0.cascades", |links: Vec<String>| {
+            links.contains(&"catalog_offer_products.offer_id".to_owned())
+        })
+        .assert_json_path("result.columns.1.cascades", json!([]));
+    let save = |table: &str, keys: serde_json::Value, column: &str, original: &str, value: &str| {
+        app.put("/database/rows").acting_as(&owner).json(json!({
+            "table":table,"keys":keys.to_string(),
+            "changes":json!([{"column":column,"original":original,"value":value}]).to_string(),
+            "confirmation":table,"current_password":"password"
+        }))
+    };
+    save("catalog_offers", json!({"id":"71020"}), "id", "71020", "71021")
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    app.assert_database_has(
+        "audit_logs",
+        json!({"action":"database.edit","target":"catalog_offers.id (id=71020) 71020 -> 71021, also changes catalog_offer_products.offer_id (1 row)"}),
+    )
+    .await;
+    save("panel_cascade_owners", json!({"code":"busy"}), "code", "busy", "moved")
+        .await
+        .assert_ok()
+        .assert_json_path_where("error", |message: String| message.contains("online players"));
+    save("panel_cascade_owners", json!({"code":"quiet"}), "code", "quiet", "calm")
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    app.assert_database_has(
+        "audit_logs",
+        json!({"action":"database.edit","target":"panel_cascade_owners.code (code=quiet), also changes panel_cascade_items.code (2 rows)"}),
     )
     .await;
     Ok(())

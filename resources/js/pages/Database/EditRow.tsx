@@ -13,13 +13,18 @@ export type EditableField = {
     schema: FieldSchema;
     primary: boolean;
     readOnly: string | null;
+    cascades: string[];
 };
 
 const CHANGES_BYTES = 786432;
 const VALUE_CHARS = 65535;
 
+function cascadeNote(links: string[]) {
+    return `MariaDB also changes the linked rows in ${links.join(', ')}. Manager records them in the audit log.`;
+}
+
 export function rowFields(columns: Column[], row: (string | null)[]): EditableField[] {
-    return columns.map(({ name, primary, editable, generated, schema }, index) => {
+    return columns.map(({ name, primary, editable, generated, schema, cascades }, index) => {
         const original = row[index];
         const readOnly = generated
             ? 'MariaDB computes this value.'
@@ -30,7 +35,7 @@ export function rowFields(columns: Column[], row: (string | null)[]): EditableFi
                 : original !== null && Array.from(original).length > VALUE_CHARS
                   ? 'This value is longer than 65,535 characters. Change it with a database tool.'
                   : null;
-        return { column: name, original, schema, primary, readOnly };
+        return { column: name, original, schema, primary, readOnly, cascades };
     });
 }
 export type EditAction = {
@@ -58,6 +63,7 @@ export function EditRow({
     const changes = editable
         .filter(({ column, original }) => draft[column] !== original)
         .map((field) => ({ ...field, value: draft[field.column] }));
+    const cascading = changes.flatMap(({ original, cascades }) => (original === null ? [] : cascades));
     const payload = JSON.stringify(changes.map(({ column, original, value }) => ({ column, original, value })));
     const oversized = new TextEncoder().encode(payload).length > CHANGES_BYTES;
     const productType = table === 'catalog_offer_products' ? draft.product_type : null;
@@ -144,6 +150,11 @@ export function EditRow({
                             {changes.length} of {editable.length} changed
                         </span>
                     </div>
+                    {cascading.length > 0 && (
+                        <p className="text-sm text-amber-700 dark:text-amber-400" role="status">
+                            {cascadeNote(cascading)}
+                        </p>
+                    )}
                     {productType && (
                         <p className="text-sm text-muted-foreground">
                             Changing the type clears other product references. Disable the affected offers before
@@ -186,7 +197,7 @@ export function EditRow({
             }
         >
             <dl className="divide-y rounded-lg border">
-                {changes.map(({ column, original, value }) => (
+                {changes.map(({ column, original, value, cascades }) => (
                     <div key={column} className="grid gap-2 p-3">
                         <dt className="font-mono text-xs font-medium text-muted-foreground">{column}</dt>
                         <dd className="grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
@@ -200,6 +211,9 @@ export function EditRow({
                                 {value === null ? <em>NULL</em> : JSON.stringify(value)}
                             </code>
                         </dd>
+                        {cascades.length > 0 && (
+                            <dd className="text-sm text-amber-700 dark:text-amber-400">{cascadeNote(cascades)}</dd>
+                        )}
                     </div>
                 ))}
             </dl>
