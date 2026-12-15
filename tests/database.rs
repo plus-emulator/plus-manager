@@ -521,6 +521,51 @@ async fn related_rows_follow_player_and_room_activity(app: Application) -> larav
     Ok(())
 }
 
+#[laravel::test(app = with_browser)]
+#[ignore = "Requires the disposable browser schema with live player fixtures"]
+async fn key_edits_that_cascade_warn_guard_and_audit_linked_rows(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    app.post("/database/queries")
+        .acting_as(&owner)
+        .json(json!({"sql":"SELECT * FROM catalog_offers WHERE id = 71020","page":1}))
+        .await
+        .assert_ok()
+        .assert_json_path_where("result.columns.0.cascades", |links: Vec<String>| {
+            links.contains(&"catalog_offer_products.offer_id".to_owned())
+        })
+        .assert_json_path("result.columns.1.cascades", json!([]));
+    let save = |table: &str, keys: serde_json::Value, column: &str, original: &str, value: &str| {
+        app.put("/database/rows").acting_as(&owner).json(json!({
+            "table":table,"keys":keys.to_string(),
+            "changes":json!([{"column":column,"original":original,"value":value}]).to_string(),
+            "confirmation":table,"current_password":"password"
+        }))
+    };
+    save("catalog_offers", json!({"id":"71020"}), "id", "71020", "71021")
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    app.assert_database_has(
+        "audit_logs",
+        json!({"action":"database.edit","target":"catalog_offers.id (id=71020) 71020 -> 71021, also changes catalog_offer_products.offer_id (1 row)"}),
+    )
+    .await;
+    save("panel_cascade_owners", json!({"code":"busy"}), "code", "busy", "moved")
+        .await
+        .assert_ok()
+        .assert_json_path_where("error", |message: String| message.contains("online players"));
+    save("panel_cascade_owners", json!({"code":"quiet"}), "code", "quiet", "calm")
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    app.assert_database_has(
+        "audit_logs",
+        json!({"action":"database.edit","target":"panel_cascade_owners.code (code=quiet), also changes panel_cascade_items.code (2 rows)"}),
+    )
+    .await;
+    Ok(())
+}
+
 fn product_edit(changes: serde_json::Value) -> serde_json::Value {
     json!({
         "table":"catalog_offer_products","keys":r#"{"offer_id":"5","position":"0"}"#,
