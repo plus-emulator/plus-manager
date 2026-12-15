@@ -177,6 +177,41 @@ pub(super) fn activity_guard(schema: &Table) -> Option<String> {
     })
 }
 
+async fn linked_rows(
+    tx: &mut sqlx::Transaction<'static, MySql>,
+    child: &str,
+    column: &str,
+    original: &Option<String>,
+) -> Result<i64> {
+    let schema = Table::load(tx, child).await?;
+    let field = schema.column(column)?;
+    let count = |condition: Option<&str>| {
+        let mut query = QueryBuilder::<MySql>::new(format!("SELECT COUNT(*) FROM `{child}` WHERE {}=", field.quoted()));
+        field.push_value(&mut query, original);
+        if let Some(condition) = condition {
+            query.push(format!(" AND ({condition}) IS NOT TRUE"));
+        }
+        query
+    };
+    if let Some(condition) = activity_guard(&schema) {
+        let busy = count(Some(&condition))
+            .build_query_scalar::<i64>()
+            .persistent(false)
+            .fetch_one(&mut **tx)
+            .await?;
+        if busy > 0 {
+            return Err(HotelError::Content(format!(
+                "Rows in {child} change with this key and belong to online players or occupied rooms. Try again when they are free."
+            )));
+        }
+    }
+    Ok(count(None)
+        .build_query_scalar::<i64>()
+        .persistent(false)
+        .fetch_one(&mut **tx)
+        .await?)
+}
+
 impl Browser {
     pub async fn prepare_edit(&self, change: Change<'_>) -> Result<PendingEdit> {
         if change.confirmation != format!("{}.{}", change.table, change.column) {
@@ -264,6 +299,17 @@ impl Browser {
         } else {
             None
         };
+        let mut linked = Vec::new();
+        for (field, change) in &fields {
+            if change.original.is_none() {
+                continue;
+            }
+            for link in &field.cascades {
+                let (child, column) = link.split_once('.').ok_or_else(unavailable)?;
+                let rows = linked_rows(&mut tx, child, column, &change.original).await?;
+                linked.push((field.name.as_str(), link.as_str(), rows));
+            }
+        }
         let mut query = QueryBuilder::<MySql>::new(format!("UPDATE `{}` SET ", schema.name));
         for (index, (field, change)) in fields.iter().enumerate() {
             if index > 0 {
@@ -363,6 +409,10 @@ impl Browser {
                     && let (Some(original), Some(value)) = (&change.original, &change.value)
                 {
                     label.push_str(&format!(" {original} -> {value}"));
+                }
+                for (_, link, rows) in linked.iter().filter(|(name, _, rows)| *name == field.name && *rows > 0) {
+                    let unit = if *rows == 1 { "row" } else { "rows" };
+                    label.push_str(&format!(", also changes {link} ({rows} {unit})"));
                 }
                 label
             })

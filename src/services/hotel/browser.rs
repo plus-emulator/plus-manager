@@ -74,6 +74,8 @@ struct Column {
     extra: String,
     #[serde(skip)]
     data_type: String,
+    #[sqlx(skip)]
+    cascades: Vec<String>,
     #[sqlx(flatten)]
     schema: schema::Schema,
 }
@@ -342,9 +344,27 @@ impl Table {
         }
         let full_key = key_count > 0 && columns.iter().filter(|c| c.primary).count() == key_count;
         let row_actions = full_key && column_count == columns.len() && rows::allowed(conn, name, &columns).await?;
+        let links = sqlx::query_as::<_, (String, String)>(
+            "SELECT k.REFERENCED_COLUMN_NAME, CONCAT(k.TABLE_NAME, '.', k.COLUMN_NAME)
+             FROM information_schema.KEY_COLUMN_USAGE k
+             JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+               ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME
+              AND r.TABLE_NAME=k.TABLE_NAME
+             WHERE k.TABLE_SCHEMA=DATABASE() AND k.REFERENCED_TABLE_SCHEMA=DATABASE()
+               AND BINARY k.REFERENCED_TABLE_NAME=BINARY ? AND r.UPDATE_RULE NOT IN ('RESTRICT','NO ACTION')
+             ORDER BY k.TABLE_NAME, k.COLUMN_NAME",
+        )
+        .bind(name)
+        .fetch_all(&mut *conn)
+        .await?;
         for column in &mut columns {
             column.editable &= full_key;
             column.apply_schema(name);
+            column.cascades = links
+                .iter()
+                .filter(|(parent, _)| *parent == column.name)
+                .map(|(_, child)| child.clone())
+                .collect();
         }
         Ok(Self {
             name: name.to_owned(),
