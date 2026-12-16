@@ -94,6 +94,15 @@ Set `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_ENCRYPT=true` and `APP_URL
 
 Grant plugin installation and web server management only to trusted administrators. Uploaded plugins can run code. Check the package limits in `.env.example`. The upload form accepts up to 256 MB including form data. The unpacked size and individual file limits apply separately.
 
+## Publish a release
+
+1. Set the new version in `Cargo.toml`.
+2. Push a tag, for example `git tag v0.13.0 && git push origin v0.13.0`.
+
+The **Release** workflow builds the Linux (x86_64 and aarch64) and Windows packages, starts each one and checks the login page. It then publishes the packages with a `SHA256SUMS` file on the GitHub release. Hotels get the new version with `sudo plusemu-update --update-manager` on Linux or `plusemu-update -UpdateManager` on Windows. No installer change is necessary.
+
+To add packages to a release that already exists, run the **Release** workflow by hand and enter its tag.
+
 ## Development
 
 Read [the project conventions](AGENTS.md) for framework guidance and verification commands. This application uses [Laravel for Rust](https://laravel.com/rust/docs) and the [MIT license](LICENSE.md).
