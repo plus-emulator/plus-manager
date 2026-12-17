@@ -1,5 +1,6 @@
-use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, Row};
@@ -11,6 +12,8 @@ type Values = BTreeMap<String, Option<String>>;
 static RULES: LazyLock<BTreeMap<String, Vec<Field>>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../../database/browser-rows.json")).expect("invalid row policy")
 });
+const GUARD_REUSE: Duration = Duration::from_secs(60);
+static RECENT_GUARDS: LazyLock<Mutex<HashMap<String, (bool, Instant)>>> = LazyLock::new(Default::default);
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -156,16 +159,35 @@ pub(super) async fn allowed(conn: &mut MySqlConnection, name: &str, columns: &[C
     if !grant {
         return Ok(false);
     }
-    independent(conn, name).await
+    recently_independent(conn, name).await
 }
 
-pub(super) async fn independent(conn: &mut MySqlConnection, name: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM plus_manager_guard.row_tables WHERE db_name=DATABASE() AND table_name=?)",
+async fn recently_independent(conn: &mut MySqlConnection, name: &str) -> Result<bool> {
+    let recent = RECENT_GUARDS
+        .lock()
+        .expect("guard cache poisoned")
+        .get(name)
+        .filter(|(_, checked)| checked.elapsed() < GUARD_REUSE)
+        .map(|(independent, _)| *independent);
+    match recent {
+        Some(independent) => Ok(independent),
+        None => independent(conn, name).await,
+    }
+}
+
+async fn independent(conn: &mut MySqlConnection, name: &str) -> Result<bool> {
+    let independent = sqlx::query_scalar(
+        "SET STATEMENT max_statement_time=30 FOR
+         SELECT EXISTS(SELECT 1 FROM plus_manager_guard.row_tables WHERE db_name=DATABASE() AND table_name=?)",
     )
     .bind(name)
     .fetch_one(conn)
-    .await?)
+    .await?;
+    RECENT_GUARDS
+        .lock()
+        .expect("guard cache poisoned")
+        .insert(name.to_owned(), (independent, Instant::now()));
+    Ok(independent)
 }
 
 impl Table {
@@ -215,7 +237,7 @@ impl Browser {
         let values: Values = serde_json::from_str(data).map_err(|_| unavailable())?;
         let mut tx = self.connection()?.begin().await?;
         let table = Table::load(&mut tx, name).await?;
-        if !table.row_actions {
+        if !table.row_actions || !independent(&mut tx, name).await? {
             return Err(unavailable());
         }
         let target = match action {
