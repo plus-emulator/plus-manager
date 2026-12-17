@@ -139,7 +139,7 @@ impl Helper {
                 }
                 let mut values = self.site_values(&domain);
                 values.push(("PLUS_PORT", port.to_string()));
-                powershell(&format!("{KEEP_IIS_BACKUPS}{SITE_ADD}"), values)
+                powershell(&format!("{KEEP_IIS_BACKUPS}{SITES_FOLDER}{SITE_ADD}"), values)
                     .await
                     .map(|_| Value::Null)
             }
@@ -147,9 +147,12 @@ impl Helper {
                 if !valid_domain(&domain) {
                     return Err(REFUSED.to_owned());
                 }
-                powershell(&format!("{KEEP_IIS_BACKUPS}{SITE_DELETE}"), self.site_values(&domain))
-                    .await
-                    .map(|_| Value::Null)
+                powershell(
+                    &format!("{KEEP_IIS_BACKUPS}{SITES_FOLDER}{SITE_DELETE}"),
+                    self.site_values(&domain),
+                )
+                .await
+                .map(|_| Value::Null)
             }
             Request::MaintenanceStatus => Ok(self.maintenance_status().await),
             Request::MaintenanceStart { action } => self.start(action).await.map(|_| Value::Null),
@@ -164,6 +167,7 @@ impl Helper {
                 "PLUS_FOLDER",
                 self.sites_dir.join(domain).to_string_lossy().into_owned(),
             ),
+            ("PLUS_SITES", self.sites_dir.to_string_lossy().into_owned()),
         ]
     }
 
@@ -656,11 +660,24 @@ function Save-IisBackup {
 }
 "#;
 
+const SITES_FOLDER: &str = r#"
+function Assert-SitesFolder {
+    foreach ($path in $env:PLUS_SITES, $env:PLUS_FOLDER) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "$path is a link. Remove it and try again." }
+    }
+}
+"#;
+
 const SITE_ADD: &str = r#"
 Import-Module WebAdministration
 $domain = $env:PLUS_DOMAIN
 $site = $env:PLUS_SITE
 $folder = $env:PLUS_FOLDER
+if (-not (Test-Path -LiteralPath $env:PLUS_SITES)) { New-Item -ItemType Directory -Path $env:PLUS_SITES | Out-Null }
+Assert-SitesFolder
+& icacls.exe $env:PLUS_SITES /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-568:(OI)(CI)RX' /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'The IIS sites folder could not be protected.' }
 if (Get-WebBinding -HostHeader $domain) { throw 'Another IIS site already uses this domain.' }
 if ((Get-Website -Name $site) -or (Test-Path "IIS:\AppPools\$site") -or (Test-Path $folder)) {
     throw "An IIS site, pool or folder for $domain already exists. Check IIS first."
@@ -720,6 +737,7 @@ const SITE_DELETE: &str = r#"
 Import-Module WebAdministration
 $site = $env:PLUS_SITE
 if (-not (Get-Website -Name $site)) { throw 'This site changed. Reload the page and try again.' }
+Assert-SitesFolder
 Save-IisBackup
 Remove-Website -Name $site
 if (Test-Path "IIS:\AppPools\$site") { Remove-WebAppPool -Name $site }

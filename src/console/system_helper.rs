@@ -12,8 +12,8 @@ async fn system_helper(
     #[doc = "The PlusEMU installer folder with plusemu-update.ps1, plusemu-backup.ps1 and the backups."]
     #[arg(long, default_value = r"C:\ProgramData\PlusEMU")]
     state_dir: String,
-    #[doc = "The folder for the IIS sites that the panel adds. IIS must be able to read it."]
-    #[arg(long, default_value = r"C:\Hotel\manager-sites")]
+    #[doc = "The folder for the IIS sites that the panel adds. The helper keeps it closed to everyone except IIS, which may read it."]
+    #[arg(long, default_value = r"C:\ProgramData\PlusEMU\manager-sites")]
     sites_dir: String,
     console: &mut Console,
 ) -> laravel::Result<u8> {
