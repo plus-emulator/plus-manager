@@ -13,7 +13,8 @@ use laravel::time::ToSpan;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use crate::config::server::WebServerConfig;
+use crate::config::server::{SystemHelperConfig, WebServerConfig};
+use crate::services::system_helper::{HelperClient, HelperSite, Request};
 
 const KEEP_BACKUPS: usize = 30;
 
@@ -38,17 +39,27 @@ pub enum WebServerError {
     Io(String),
     #[error("{0}")]
     Command(String),
+    #[error("IIS has no config file to edit in the panel. Add and remove sites on the Web server page.")]
+    Iis,
 }
 
 pub struct WebServer {
     config: WebServerConfig,
+    iis: Option<HelperClient>,
     control_command: Option<Vec<String>>,
     lock: Mutex<()>,
 }
 
 #[singleton]
-async fn web_server(config: Section<WebServerConfig>) -> laravel::Result<WebServer> {
-    Ok(WebServer::new(WebServerConfig::clone(&config)))
+async fn web_server(
+    config: Section<WebServerConfig>,
+    helper: Section<SystemHelperConfig>,
+) -> laravel::Result<WebServer> {
+    let config = WebServerConfig::clone(&config);
+    Ok(match helper.client() {
+        Some(helper) => WebServer::with_helper(config, helper),
+        None => WebServer::new(config),
+    })
 }
 
 impl WebServer {
@@ -57,13 +68,25 @@ impl WebServer {
 
         Self {
             config,
+            iis: None,
             control_command,
             lock: Mutex::new(()),
         }
     }
 
+    pub fn with_helper(config: WebServerConfig, helper: HelperClient) -> Self {
+        Self {
+            iis: Some(helper),
+            ..Self::new(config)
+        }
+    }
+
     pub fn configured(&self) -> bool {
-        self.path().is_some()
+        self.iis.is_some() || self.path().is_some()
+    }
+
+    pub fn editable(&self) -> bool {
+        self.iis.is_none()
     }
 
     fn path(&self) -> Option<&Path> {
@@ -79,6 +102,9 @@ impl WebServer {
     }
 
     pub async fn read(&self) -> Result<String, WebServerError> {
+        if self.iis.is_some() {
+            return Err(WebServerError::Iis);
+        }
         let path = self.path().ok_or(WebServerError::NotConfigured)?;
 
         tokio::fs::read_to_string(path)
@@ -87,7 +113,15 @@ impl WebServer {
     }
 
     pub async fn sites(&self) -> Result<Vec<Site>, WebServerError> {
-        Ok(sites(&self.read().await?))
+        let Some(helper) = &self.iis else {
+            return Ok(sites(&self.read().await?));
+        };
+        let listed: Vec<HelperSite> = helper.send(&Request::Sites).await.map_err(WebServerError::Command)?;
+        Ok(listed
+            .into_iter()
+            .enumerate()
+            .map(|(index, site)| Site::proxy(index, site.domain, site.bindings, site.port))
+            .collect())
     }
 
     pub async fn save(&self, text: &str) -> Result<(), WebServerError> {
@@ -99,6 +133,25 @@ impl WebServer {
 
     pub async fn add_site(&self, domain: &str, port: u16) -> Result<(), WebServerError> {
         let _guard = self.lock.lock().await;
+        if let Some(helper) = &self.iis {
+            if self
+                .sites()
+                .await?
+                .iter()
+                .any(|site| site.names.iter().any(|name| name == domain))
+            {
+                return Err(WebServerError::Exists);
+            }
+            let request = Request::SiteAdd {
+                domain: domain.to_owned(),
+                port,
+            };
+            return helper
+                .send::<serde_json::Value>(&request)
+                .await
+                .map(|_| ())
+                .map_err(WebServerError::Command);
+        }
         let old = self.read().await?;
         if sites(&old)
             .iter()
@@ -113,6 +166,22 @@ impl WebServer {
 
     pub async fn delete_site(&self, index: usize, name: &str) -> Result<(), WebServerError> {
         let _guard = self.lock.lock().await;
+        if let Some(helper) = &self.iis {
+            let site = self
+                .sites()
+                .await?
+                .into_iter()
+                .find(|site| site.index == index && site.names.iter().any(|other| other == name))
+                .ok_or(WebServerError::Changed)?;
+            let request = Request::SiteDelete {
+                domain: site.names[0].clone(),
+            };
+            return helper
+                .send::<serde_json::Value>(&request)
+                .await
+                .map(|_| ())
+                .map_err(WebServerError::Command);
+        }
         let old = self.read().await?;
         let site = sites(&old)
             .into_iter()
@@ -138,6 +207,9 @@ impl WebServer {
     }
 
     pub async fn backups(&self) -> Vec<Backup> {
+        if self.iis.is_some() {
+            return Vec::new();
+        }
         let Ok(mut entries) = tokio::fs::read_dir(self.backups_dir()).await else {
             return Vec::new();
         };

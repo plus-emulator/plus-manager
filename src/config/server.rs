@@ -73,3 +73,19 @@ pub struct R2Config {
     #[env("R2_NIGHTLY", default = false)]
     pub nightly: bool,
 }
+
+#[derive(Debug, Clone, Section)]
+pub struct SystemHelperConfig {
+    #[env("SYSTEM_HELPER_PIPE")]
+    pub pipe: Option<String>,
+}
+
+impl SystemHelperConfig {
+    pub fn client(&self) -> Option<crate::services::system_helper::HelperClient> {
+        self.pipe
+            .as_deref()
+            .map(str::trim)
+            .filter(|pipe| !pipe.is_empty())
+            .map(crate::services::system_helper::HelperClient::new)
+    }
+}

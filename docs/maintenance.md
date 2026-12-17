@@ -145,3 +145,13 @@ The helper works in this order.
 Follow the job under **Server > Maintenance**. You can leave the page while it runs. Manager does not restore `hotel.tar.gz` or `settings.tar.gz`. Restore those files on the server. Windows archives and the older three-file nightly folders still show **Recovery steps**.
 
 A restore loads data from the bucket. Anyone who can write to the bucket and start a restore can replace the hotel database. Keep the bucket keys private and reserve `backups.restore` for trusted owners.
+
+## Windows
+
+On Windows, Manager runs maintenance through the system helper. See the Windows Server section in the README for the setup. The helper offers these actions:
+
+- **Check for updates** runs `plusemu-update.ps1 -Check`.
+- **Install updates** runs `plusemu-update.ps1 -Yes`. The installer saves its own snapshot first.
+- **Back up now** runs `plusemu-backup.ps1`, the same backup as the scheduled task.
+
+The page lists the backups in `C:\ProgramData\PlusEMU\backups\nightly`. The panel cannot restore them on Windows. To undo an update, run `plusemu-update -Rollback` in PowerShell as Administrator.

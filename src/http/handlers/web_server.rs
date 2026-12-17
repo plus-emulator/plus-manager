@@ -5,6 +5,7 @@ use crate::services::nginx::WebServer;
 
 pub async fn index(web_server: Inject<WebServer>) -> Page {
     let configured = web_server.configured();
+    let editable = web_server.editable();
     let (sites, read_error) = if configured {
         match web_server.sites().await {
             Ok(sites) => (sites, None),
@@ -14,5 +15,5 @@ pub async fn index(web_server: Inject<WebServer>) -> Page {
         (Vec::new(), None)
     };
 
-    inertia::render("WebServer/Index", props! { configured, sites, read_error })
+    inertia::render("WebServer/Index", props! { configured, editable, sites, read_error })
 }

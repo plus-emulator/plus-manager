@@ -34,6 +34,7 @@ type Props = {
     ports: ListeningPort[];
     protected_ports: number[];
     read_error: string | null;
+    windows: boolean;
 };
 
 const actionLabels: Record<string, string> = { allow: 'Allow', deny: 'Block', reject: 'Reject', limit: 'Limit' };
@@ -45,6 +46,7 @@ export default function Index({
     ports,
     protected_ports,
     read_error,
+    windows,
 }: Props) {
     const can = useCan();
     const manage = configured && status !== null && can('firewall.manage');
@@ -56,13 +58,15 @@ export default function Index({
             <PageHeader
                 title="Firewall"
                 description="Choose which ports the internet can reach. Ports that no rule allows are blocked while the firewall is on."
-                actions={manage && <AddRuleDialog />}
+                actions={manage && <AddRuleDialog windows={windows} />}
             />
             <div className="grid gap-8">
                 {!configured ? (
                     <section className="rounded-xl border bg-card p-6 text-sm text-muted-foreground shadow-xs">
                         No firewall command is set. Set <code className="font-mono">FIREWALL_COMMAND</code> in the panel
-                        settings, for example to <code className="font-mono">sudo -n ufw</code>.
+                        settings, for example to <code className="font-mono">sudo -n ufw</code>. On Windows, set{' '}
+                        <code className="font-mono">SYSTEM_HELPER_PIPE</code> to use Windows Firewall through the system
+                        helper.
                     </section>
                 ) : read_error || status === null ? (
                     <Alert variant="destructive">
@@ -91,7 +95,13 @@ export default function Index({
                                     : 'Every open port below is reachable from the internet.'}
                             </p>
                         </div>
+                        {manage && windows && status.active && (
+                            <p className="max-w-xs text-sm text-muted-foreground">
+                                Plus Manager keeps Windows Firewall on and changes only the rules in its own group.
+                            </p>
+                        )}
                         {manage &&
+                            !(windows && status.active) &&
                             (status.active ? (
                                 <ConfirmDialog
                                     trigger={<Button variant="outline">Switch off</Button>}
@@ -184,7 +194,11 @@ export default function Index({
                                                                     </Button>
                                                                 }
                                                                 title="Delete this rule?"
-                                                                description={`ufw ${rule.spec}`}
+                                                                description={
+                                                                    windows
+                                                                        ? `Windows Firewall rule ${rule.spec}`
+                                                                        : `ufw ${rule.spec}`
+                                                                }
                                                                 confirmLabel="Delete rule"
                                                                 onConfirm={() =>
                                                                     router.delete('/firewall/rules', {
@@ -275,7 +289,7 @@ export default function Index({
     );
 }
 
-function AddRuleDialog() {
+function AddRuleDialog({ windows }: { windows: boolean }) {
     const [open, setOpen] = useState(false);
     const form = useForm({ action: 'allow', port: '', protocol: 'tcp', from: '', comment: '' });
 
@@ -305,8 +319,8 @@ function AddRuleDialog() {
                     <DialogHeader>
                         <DialogTitle>Add firewall rule</DialogTitle>
                         <DialogDescription>
-                            Allow or block a port. Leave the address empty for everyone. Limit allows a port but blocks
-                            an address that connects too often.
+                            Allow or block a port. Leave the address empty for everyone.
+                            {!windows && ' Limit allows a port but blocks an address that connects too often.'}
                         </DialogDescription>
                     </DialogHeader>
                     <div className="grid grid-cols-2 gap-3">
@@ -319,9 +333,9 @@ function AddRuleDialog() {
                                 aria-invalid={form.errors.action ? true : undefined}
                             >
                                 <option value="allow">Allow</option>
-                                <option value="limit">Limit</option>
+                                {!windows && <option value="limit">Limit</option>}
                                 <option value="deny">Block</option>
-                                <option value="reject">Reject</option>
+                                {!windows && <option value="reject">Reject</option>}
                             </NativeSelect>
                             <FieldError message={form.errors.action} />
                         </div>

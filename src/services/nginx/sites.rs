@@ -13,6 +13,19 @@ pub struct Site {
     span: (usize, usize),
 }
 
+impl Site {
+    pub(super) fn proxy(index: usize, domain: String, listen: Vec<String>, port: Option<u16>) -> Self {
+        Self {
+            index,
+            names: vec![domain],
+            listen,
+            kind: Some("proxy"),
+            target: port.map(|port| format!("http://127.0.0.1:{port}")),
+            span: (0, 0),
+        }
+    }
+}
+
 pub(super) fn remove_site(text: &str, site: &Site) -> String {
     let (start, end) = site.span;
     let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);

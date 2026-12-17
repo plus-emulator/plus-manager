@@ -5,9 +5,10 @@ use laravel::process::Process;
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 
-use crate::config::server::MaintenanceConfig;
+use crate::config::server::{MaintenanceConfig, SystemHelperConfig};
 use crate::models::AuditAction;
 use crate::services::backups::Parts;
+use crate::services::system_helper::{HelperClient, Request};
 use crate::support::permissions::Permission;
 
 const HELPER: [&str; 3] = ["/usr/bin/sudo", "-n", "/usr/local/sbin/plus-manager-maintenance"];
@@ -134,25 +135,49 @@ pub enum StartError {
     Unconfirmed,
     #[error("This server cannot restore this R2 bucket from the panel.")]
     Unavailable,
+    #[error("Restore backups on the server with plusemu-update -Rollback.")]
+    WindowsRestore,
 }
 
 pub struct Maintenance {
     pub enabled: bool,
+    helper: Option<HelperClient>,
 }
 
 #[singleton]
-async fn maintenance(config: Section<MaintenanceConfig>) -> laravel::Result<Maintenance> {
-    Ok(Maintenance::new(config.enabled))
+async fn maintenance(
+    config: Section<MaintenanceConfig>,
+    helper: Section<SystemHelperConfig>,
+) -> laravel::Result<Maintenance> {
+    Ok(match helper.client() {
+        Some(helper) if config.enabled => Maintenance::with_helper(helper),
+        _ => Maintenance::new(config.enabled),
+    })
 }
 
 impl Maintenance {
     pub fn new(enabled: bool) -> Self {
-        Self { enabled }
+        Self { enabled, helper: None }
+    }
+
+    pub fn with_helper(helper: HelperClient) -> Self {
+        Self {
+            enabled: true,
+            helper: Some(helper),
+        }
     }
 
     pub async fn status(&self) -> Option<Status> {
         if !self.enabled {
             return None;
+        }
+        if let Some(helper) = &self.helper {
+            let status: Status = helper.send(&Request::MaintenanceStatus).await.ok()?;
+            return status
+                .backups
+                .iter()
+                .all(|entry| super::backups::is_backup_id(&entry.id))
+                .then_some(status);
         }
         let output = Process::new([&HELPER[..], &["status"]].concat())
             .timeout(5.seconds())
@@ -192,6 +217,9 @@ impl Maintenance {
         if !self.enabled {
             return Err(StartError::Disabled);
         }
+        if let Some(helper) = &self.helper {
+            return self.start_on_windows(helper, action).await;
+        }
         let verb = match action {
             Action::Check => "check",
             Action::Update => "update",
@@ -208,5 +236,24 @@ impl Maintenance {
             Ok(output) if output.exit_code() == Some(75) => Err(StartError::Busy),
             _ => Err(StartError::Unconfirmed),
         }
+    }
+
+    async fn start_on_windows(&self, helper: &HelperClient, action: Action) -> Result<(), StartError> {
+        if matches!(action, Action::Restore | Action::Assets | Action::Recover) {
+            return Err(StartError::WindowsRestore);
+        }
+        if self
+            .status()
+            .await
+            .and_then(|status| status.last)
+            .is_some_and(|job| matches!(job.state, State::Running))
+        {
+            return Err(StartError::Busy);
+        }
+        helper
+            .send::<serde_json::Value>(&Request::MaintenanceStart { action })
+            .await
+            .map(|_| ())
+            .map_err(|_| StartError::Unconfirmed)
     }
 }
