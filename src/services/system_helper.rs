@@ -450,12 +450,13 @@ async fn exchange(pipe: &str, line: String) -> std::io::Result<String> {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::windows::named_pipe::ClientOptions;
 
+    const PIPE_MISSING: i32 = 2;
     const PIPE_BUSY: i32 = 231;
     let mut attempts = 0;
     let mut client = loop {
         match ClientOptions::new().open(pipe) {
             Ok(client) => break client,
-            Err(error) if error.raw_os_error() == Some(PIPE_BUSY) && attempts < 50 => {
+            Err(error) if matches!(error.raw_os_error(), Some(PIPE_BUSY | PIPE_MISSING)) && attempts < 50 => {
                 attempts += 1;
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
