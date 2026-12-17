@@ -333,7 +333,9 @@ function Controls({ maintenance }: { maintenance: Maintenance }) {
                             Updates can restart the hotel and replace custom game data. Manager saves a backup first.
                         </p>
                         <p className="text-sm text-muted-foreground">
-                            Installer rollback is unavailable. Use a backup to recover data.
+                            {supports('restore')
+                                ? 'Installer rollback is unavailable. Use a backup to recover data.'
+                                : 'To undo an update, run plusemu-update -Rollback on the server.'}
                         </p>
                     </div>
                     {can('updates.manage') && (
@@ -457,7 +459,7 @@ export default function Index({ configured, maintenance }: Props) {
                     <p className="max-w-prose text-muted-foreground">
                         {configured
                             ? 'Manager will retry automatically. If this continues, check the maintenance helper and its permissions.'
-                            : 'To use updates and backups, install the Linux maintenance helper and turn on MAINTENANCE_ENABLED in the panel settings.'}
+                            : 'To use updates and backups, install the maintenance helper and turn on MAINTENANCE_ENABLED in the panel settings. On Windows, also set SYSTEM_HELPER_PIPE.'}
                     </p>
                     {configured && lastJob && (
                         <>
