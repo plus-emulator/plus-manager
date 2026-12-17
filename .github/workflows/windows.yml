@@ -28,6 +28,24 @@ jobs:
             - run: npm run build
             - run: cargo test --locked --release --test install
             - run: cargo test --locked --release --test windows_service_control
+            - name: Install IIS with URL Rewrite and ARR
+              shell: pwsh
+              run: |
+                  $ErrorActionPreference = 'Stop'
+                  $result = Install-WindowsFeature -Name Web-Server, Web-WebSockets
+                  if (-not $result.Success) { throw 'Installing IIS failed.' }
+                  $packages = @{
+                      'rewrite.msi' = 'https://download.microsoft.com/download/1/2/8/128E2E22-C1B9-44A4-BE2A-5859ED1D4592/rewrite_amd64_en-US.msi'
+                      'arr.msi' = 'https://download.microsoft.com/download/E/9/8/E9849D6A-020E-47E4-9FD0-A023E99B54EB/requestRouter_amd64.msi'
+                  }
+                  foreach ($file in 'rewrite.msi', 'arr.msi') {
+                      Invoke-WebRequest $packages[$file] -OutFile $file
+                      $install = Start-Process msiexec.exe -ArgumentList '/i', $file, '/qn', '/norestart' -Wait -PassThru
+                      if ($install.ExitCode -notin 0, 3010) { throw "Installing $file failed with $($install.ExitCode)." }
+                  }
+                  Import-Module WebAdministration
+                  Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name enabled -Value True
+            - run: cargo test --locked --release --test windows_system_helper
             - run: cargo build --locked --release
             - name: Start the packaged Manager and check login
               shell: pwsh
