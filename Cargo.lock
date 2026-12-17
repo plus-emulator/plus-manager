@@ -2728,6 +2728,7 @@ dependencies = [
  "tokio",
  "totp-rs",
  "tracing",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

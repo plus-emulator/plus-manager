@@ -5,6 +5,7 @@ use crate::services::firewall::Firewall;
 
 pub async fn index(firewall: Inject<Firewall>) -> Page {
     let configured = firewall.configured();
+    let windows = firewall.windows();
     let protected_ports = firewall.protected_ports().to_vec();
     let (firewall_status, rules, read_error) = if configured {
         match tokio::join!(firewall.status(), firewall.rules()) {
@@ -18,6 +19,6 @@ pub async fn index(firewall: Inject<Firewall>) -> Page {
 
     inertia::render(
         "Firewall/Index",
-        props! { configured, firewall_status, rules, ports, protected_ports, read_error },
+        props! { configured, firewall_status, rules, ports, protected_ports, read_error, windows },
     )
 }

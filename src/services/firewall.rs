@@ -8,11 +8,12 @@ use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use crate::config::server::FirewallConfig;
+use crate::config::server::{FirewallConfig, SystemHelperConfig};
+use crate::services::system_helper::{DEFAULT_RULE_NAME, HelperClient, Request};
 
 const KEEP_OPEN_COMMENT: &str = "Kept open by Plus Manager";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirewallStatus {
     pub active: bool,
     pub incoming: Option<String>,
@@ -126,20 +127,48 @@ pub enum FirewallError {
     Operation(String),
 }
 
+enum Backend {
+    Ufw(Option<Vec<String>>),
+    Windows(HelperClient),
+}
+
+#[derive(Deserialize)]
+struct WindowsRule {
+    name: String,
+    action: String,
+    direction: String,
+    protocol: String,
+    ports: Vec<String>,
+    remote: Vec<String>,
+    comment: Option<String>,
+}
+
 pub struct Firewall {
-    command: Option<Vec<String>>,
+    backend: Backend,
     protected_ports: Option<Vec<u16>>,
     changes: Mutex<()>,
 }
 
 #[singleton]
-async fn firewall(config: Section<FirewallConfig>) -> laravel::Result<Firewall> {
-    Ok(Firewall::new(FirewallConfig::clone(&config)))
+async fn firewall(config: Section<FirewallConfig>, helper: Section<SystemHelperConfig>) -> laravel::Result<Firewall> {
+    let config = FirewallConfig::clone(&config);
+    Ok(match helper.client() {
+        Some(helper) => Firewall::with_helper(config, helper),
+        None => Firewall::new(config),
+    })
 }
 
 impl Firewall {
     pub fn new(config: FirewallConfig) -> Self {
         let command = super::command_args(config.command.as_deref());
+        Self::on(Backend::Ufw(command), &config)
+    }
+
+    pub fn with_helper(config: FirewallConfig, helper: HelperClient) -> Self {
+        Self::on(Backend::Windows(helper), &config)
+    }
+
+    fn on(backend: Backend, config: &FirewallConfig) -> Self {
         let protected_ports = if config.protected_ports.is_empty() {
             Some(Vec::new())
         } else {
@@ -151,14 +180,21 @@ impl Firewall {
         };
 
         Self {
-            command,
+            backend,
             protected_ports,
             changes: Mutex::new(()),
         }
     }
 
     pub fn configured(&self) -> bool {
-        self.command.is_some()
+        match &self.backend {
+            Backend::Ufw(command) => command.is_some(),
+            Backend::Windows(_) => true,
+        }
+    }
+
+    pub fn windows(&self) -> bool {
+        matches!(self.backend, Backend::Windows(_))
     }
 
     pub fn protected_ports(&self) -> &[u16] {
@@ -166,16 +202,27 @@ impl Firewall {
     }
 
     pub async fn status(&self) -> Result<FirewallStatus, FirewallError> {
-        Ok(parse_status(&self.ufw(["status", "verbose"]).await?))
+        match &self.backend {
+            Backend::Ufw(_) => Ok(parse_status(&self.ufw(["status", "verbose"]).await?)),
+            Backend::Windows(helper) => self.ask(helper, &Request::FirewallStatus).await,
+        }
     }
 
     pub async fn rules(&self) -> Result<Vec<Rule>, FirewallError> {
-        let mut rules: Vec<Rule> = self
-            .ufw(["show", "added"])
-            .await?
-            .lines()
-            .filter_map(|line| parse_rule(line.strip_prefix("ufw ")?))
-            .collect();
+        let mut rules: Vec<Rule> = match &self.backend {
+            Backend::Ufw(_) => self
+                .ufw(["show", "added"])
+                .await?
+                .lines()
+                .filter_map(|line| parse_rule(line.strip_prefix("ufw ")?))
+                .collect(),
+            Backend::Windows(helper) => self
+                .ask::<Vec<WindowsRule>>(helper, &Request::FirewallRules)
+                .await?
+                .into_iter()
+                .map(WindowsRule::into_rule)
+                .collect(),
+        };
 
         for index in 0..rules.len() {
             let mut without = rules.clone();
@@ -190,7 +237,11 @@ impl Firewall {
     }
 
     pub async fn listening(&self, rules: &[Rule]) -> Vec<ListeningPort> {
-        let result = Process::new(["ss", "-H", "-ltnu"]).timeout(5.seconds()).run().await;
+        let process = match self.backend {
+            Backend::Ufw(_) => Process::new(["ss", "-H", "-ltnu"]).timeout(5.seconds()),
+            Backend::Windows(_) => super::system_helper::powershell_process(WINDOWS_LISTENING).timeout(15.seconds()),
+        };
+        let result = process.run().await;
         let output = match result {
             Ok(result) => result.output().into_owned(),
             Err(error) => {
@@ -199,9 +250,13 @@ impl Firewall {
                 return Vec::new();
             }
         };
+        let listening = match self.backend {
+            Backend::Ufw(_) => parse_listening(&output),
+            Backend::Windows(_) => parse_windows_listening(&output),
+        };
 
         let mut ports: Vec<ListeningPort> = Vec::new();
-        for (port, protocol, address) in parse_listening(&output) {
+        for (port, protocol, address) in listening {
             if ports
                 .iter()
                 .any(|other| other.port == port && other.protocol == protocol)
@@ -238,12 +293,47 @@ impl Firewall {
         if let Some(port) = self.blocks_protected_port(rule) {
             return Err(FirewallError::ProtectedPort(port));
         }
+        if let Backend::Windows(helper) = &self.backend {
+            return self.add_windows_rule(helper, rule).await;
+        }
         let arguments = rule.arguments();
         let position = rule.action.blocks().then_some("prepend");
         self.ufw(position.into_iter().chain(arguments.iter().map(String::as_str)))
             .await?;
 
         Ok(join(&arguments))
+    }
+
+    async fn add_windows_rule(&self, helper: &HelperClient, rule: &NewRule) -> Result<String, FirewallError> {
+        let protocols = match rule.protocol {
+            Protocol::Any => vec![Protocol::Tcp, Protocol::Udp],
+            protocol => vec![protocol],
+        };
+        let mut names = Vec::new();
+        for protocol in protocols {
+            let request = Request::FirewallAdd {
+                action: rule.action,
+                protocol,
+                port: rule.port.clone(),
+                from: rule.from.clone(),
+                comment: rule.comment.clone(),
+            };
+            let added: AddedRule = self.ask(helper, &request).await?;
+            names.push(added.name);
+        }
+
+        Ok(names.join(","))
+    }
+
+    async fn ask<T: serde::de::DeserializeOwned>(
+        &self,
+        helper: &HelperClient,
+        request: &Request,
+    ) -> Result<T, FirewallError> {
+        if self.protected_ports.is_none() {
+            return Err(FirewallError::InvalidProtectedPorts);
+        }
+        helper.send(request).await.map_err(FirewallError::Operation)
     }
 
     pub async fn delete(&self, spec: &str) -> Result<(), FirewallError> {
@@ -256,6 +346,13 @@ impl Firewall {
             return Err(FirewallError::Operation(
                 "This rule keeps a protected port open. Add another rule for that port first.".to_owned(),
             ));
+        }
+
+        if let Backend::Windows(helper) = &self.backend {
+            let request = Request::FirewallDelete {
+                name: rule.spec.clone(),
+            };
+            return self.ask::<serde_json::Value>(helper, &request).await.map(|_| ());
         }
 
         let mut words = shlex::split(&rule.spec).unwrap_or_default();
@@ -272,17 +369,43 @@ impl Firewall {
         let _changing = self.changes.lock().await;
         let rules = self.rules().await?;
         for port in self.protected_ports() {
-            if !keeps_open(&rules, *port) {
-                let port = format!("{port}/tcp");
-                self.ufw(["prepend", "allow", port.as_str(), "comment", KEEP_OPEN_COMMENT])
-                    .await?;
+            if keeps_open(&rules, *port) {
+                continue;
+            }
+            match &self.backend {
+                Backend::Ufw(_) => {
+                    let port = format!("{port}/tcp");
+                    self.ufw(["prepend", "allow", port.as_str(), "comment", KEEP_OPEN_COMMENT])
+                        .await?;
+                }
+                Backend::Windows(helper) => {
+                    let keep_open = NewRule {
+                        action: RuleAction::Allow,
+                        port: port.to_string(),
+                        protocol: Protocol::Tcp,
+                        from: None,
+                        comment: Some(KEEP_OPEN_COMMENT.to_owned()),
+                    };
+                    self.add_windows_rule(helper, &keep_open).await?;
+                }
             }
         }
 
-        self.ufw(["--force", "enable"]).await.map(|_| ())
+        match &self.backend {
+            Backend::Ufw(_) => self.ufw(["--force", "enable"]).await.map(|_| ()),
+            Backend::Windows(helper) => self
+                .ask::<serde_json::Value>(helper, &Request::FirewallEnable)
+                .await
+                .map(|_| ()),
+        }
     }
 
     pub async fn disable(&self) -> Result<(), FirewallError> {
+        if self.windows() {
+            return Err(FirewallError::Operation(
+                "Plus Manager keeps Windows Firewall on. Delete the rules you do not need instead.".to_owned(),
+            ));
+        }
         let _changing = self.changes.lock().await;
         self.ufw(["disable"]).await.map(|_| ())
     }
@@ -291,10 +414,9 @@ impl Firewall {
         if self.protected_ports.is_none() {
             return Err(FirewallError::InvalidProtectedPorts);
         }
-        let command = self
-            .command
-            .as_ref()
-            .ok_or_else(|| FirewallError::Operation("No firewall command is set.".to_owned()))?;
+        let Backend::Ufw(Some(command)) = &self.backend else {
+            return Err(FirewallError::Operation("No firewall command is set.".to_owned()));
+        };
         let words: Vec<String> = command
             .iter()
             .cloned()
@@ -522,6 +644,82 @@ pub fn parse_rule(spec: &str) -> Option<Rule> {
     }
 
     Some(rule)
+}
+
+#[derive(Deserialize)]
+struct AddedRule {
+    name: String,
+}
+
+impl WindowsRule {
+    fn into_rule(self) -> Rule {
+        let ports: Vec<String> = self
+            .ports
+            .iter()
+            .filter(|port| !port.eq_ignore_ascii_case("any"))
+            .map(|port| port.replace('-', ":"))
+            .collect();
+        let remote: Vec<String> = self
+            .remote
+            .iter()
+            .filter(|address| !address.eq_ignore_ascii_case("any"))
+            .map(|address| prefix_notation(address))
+            .collect();
+        let protocol = match self.protocol.to_ascii_lowercase().as_str() {
+            protocol @ ("tcp" | "udp") => protocol.to_owned(),
+            _ => "any".to_owned(),
+        };
+
+        Rule {
+            spec: self.name,
+            action: if self.action == "Block" {
+                RuleAction::Deny
+            } else {
+                RuleAction::Allow
+            },
+            port: (!ports.is_empty()).then(|| ports.join(",")),
+            protocol,
+            from: if remote.is_empty() {
+                "Anywhere".to_owned()
+            } else {
+                remote.join(",")
+            },
+            comment: self.comment.filter(|comment| comment != DEFAULT_RULE_NAME),
+            protected: false,
+            outgoing: self.direction == "Outbound",
+            to: None,
+            interface: None,
+        }
+    }
+}
+
+fn prefix_notation(address: &str) -> String {
+    let Some((network, mask)) = address.split_once('/') else {
+        return address.to_owned();
+    };
+    match mask.parse::<std::net::Ipv4Addr>() {
+        Ok(mask) => format!("{network}/{}", u32::from(mask).count_ones()),
+        Err(_) => address.to_owned(),
+    }
+}
+
+const WINDOWS_LISTENING: &str = r#"
+Get-NetTCPConnection -State Listen | ForEach-Object { "tcp $($_.LocalAddress) $($_.LocalPort)" }
+Get-NetUDPEndpoint | ForEach-Object { "udp $($_.LocalAddress) $($_.LocalPort)" }
+"#;
+
+fn parse_windows_listening(output: &str) -> Vec<(u16, String, String)> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (protocol, address, port) = (words.next()?, words.next()?, words.next()?);
+            if address.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
+                return None;
+            }
+            Some((port.parse().ok()?, protocol.to_owned(), address.to_owned()))
+        })
+        .collect()
 }
 
 fn parse_listening(output: &str) -> Vec<(u16, String, String)> {
