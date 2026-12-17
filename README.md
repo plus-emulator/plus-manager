@@ -45,7 +45,7 @@ Run the helper as a service, for example with the installer's shawl wrapper:
 shawl add --name PlusManagerSystem --cwd C:\ProgramData\PlusEMU\manager -- C:\ProgramData\PlusEMU\manager\plus-manager.exe system-helper --allow <SID of NT SERVICE\PlusManager>
 ```
 
-Then set `SYSTEM_HELPER_PIPE=\\.\pipe\plus-manager-system` and `MAINTENANCE_ENABLED=true` in Manager's `.env` and restart Manager. Set `FIREWALL_PROTECTED_PORTS` to your remote desktop port, usually `3389`. Keep a separate backup of Manager's `.env` and `storage` folder.
+Then set `SYSTEM_HELPER_PIPE='\\.\pipe\plus-manager-system'` (with the single quotes, because `.env` refuses a bare backslash) and `MAINTENANCE_ENABLED=true` in Manager's `.env` and restart Manager. Set `FIREWALL_PROTECTED_PORTS` to your remote desktop port, usually `3389`. Keep a separate backup of Manager's `.env` and `storage` folder.
 
 ## Connect your hotel
 
