@@ -33,7 +33,19 @@ On a Windows hotel set up with the [PlusEMU installer](https://github.com/plus-e
 
 Manager starts, stops and restarts Windows services with PowerShell. The account that runs Manager needs the right to start and stop each service in `SERVICES`. The installer grants this right for the emulator service only. Service logs are not available on Windows.
 
-The Linux maintenance helper, nginx and UFW controls do not manage IIS or Windows Firewall. Keep a separate backup of Manager's `.env` and `storage` folder.
+The Manager account is not an administrator. On Windows, the Web server, Firewall and Maintenance pages use a small system helper instead. The helper is the same `plus-manager.exe` with the `system-helper` command. It runs as a separate Windows service under LocalSystem and listens on a named pipe that only the Manager account and administrators can open. It accepts only these requests:
+
+- **Web server.** List, add and remove IIS reverse-proxy sites that send a domain to `127.0.0.1:<port>`. The helper touches only sites named `Plus Manager <domain>`. It saves an IIS config backup and checks the new site before it keeps it. The raw config editor and the config restore page are Linux only.
+- **Firewall.** List, add and remove inbound allow and block rules in the Windows Firewall group `Plus Manager`. Other rules stay untouched. Windows has no reject or limit rules. Plus Manager can switch Windows Firewall on, but it never switches it off.
+- **Maintenance.** Check for updates, update the hotel and make a backup with the installer's `plusemu-update.ps1` and `plusemu-backup.ps1`. The page lists the installer's backups. To restore one, or to undo an update, run `plusemu-update -Rollback` on the server.
+
+Run the helper as a service, for example with the installer's shawl wrapper:
+
+```powershell
+shawl add --name PlusManagerSystem --cwd C:\ProgramData\PlusEMU\manager -- C:\ProgramData\PlusEMU\manager\plus-manager.exe system-helper --allow <SID of NT SERVICE\PlusManager>
+```
+
+Then set `SYSTEM_HELPER_PIPE=\\.\pipe\plus-manager-system` and `MAINTENANCE_ENABLED=true` in Manager's `.env` and restart Manager. Set `FIREWALL_PROTECTED_PORTS` to your remote desktop port, usually `3389`. Keep a separate backup of Manager's `.env` and `storage` folder.
 
 ## Connect your hotel
 
@@ -84,6 +96,7 @@ Set `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_ENCRYPT=true` and `APP_URL
 | `SERVICES_KEEP_RUNNING` | List services the panel must never stop, including its web server. Restart stays available. |
 | `SERVICE_CONTROL_COMMAND` | Leave empty for systemd on Linux and PowerShell on Windows. A custom command receives the action and service name. Support start, stop, restart, logs and status. Return exit code zero when the service is running. |
 | `NGINX_CONFIG` | Path to the file the panel may edit. The service needs permission to replace it in its directory. |
+| `SYSTEM_HELPER_PIPE` | Windows only. The named pipe of the system helper, usually `\\.\pipe\plus-manager-system`. When set, the Web server, Firewall and Maintenance pages use IIS, Windows Firewall and the installer through the helper. |
 | `NGINX_CONTROL_COMMAND` | A custom command receives `test` or `reload`. The defaults are `nginx -t` and `nginx -s reload`. |
 | `FIREWALL_PROTECTED_PORTS` | List management ports separated by commas. Include the port you use for remote access. Invalid entries disable firewall commands. |
 | `ASSET_ROOTS` | List comma-separated folders such as `Badges=/srv/badges,Audio=/srv/audio`. |
