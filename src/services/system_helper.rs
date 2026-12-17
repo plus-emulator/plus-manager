@@ -386,6 +386,7 @@ pub(crate) fn powershell_process(script: &str) -> Process {
         "-EncodedCommand",
         &encoded,
     ])
+    .remove_env("PSModulePath")
 }
 
 async fn powershell(script: &str, values: impl IntoIterator<Item = (&'static str, String)>) -> Result<String, String> {
@@ -657,7 +658,6 @@ function Save-IisBackup {
 
 const SITE_ADD: &str = r#"
 Import-Module WebAdministration
-Import-Module Microsoft.PowerShell.Security
 $domain = $env:PLUS_DOMAIN
 $site = $env:PLUS_SITE
 $folder = $env:PLUS_FOLDER
@@ -690,10 +690,15 @@ try {
     Set-ItemProperty "IIS:\AppPools\$site" -Name managedRuntimeVersion -Value ''
     New-Website -Name $site -ApplicationPool $site -PhysicalPath $folder -Port 80 -HostHeader $domain | Out-Null
     $parent = $domain.Substring($domain.IndexOf('.') + 1)
-    $certificate = Get-ChildItem Cert:\LocalMachine\My | Where-Object {
-        $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and
-        ($_.DnsNameList.Unicode -contains $domain -or $_.DnsNameList.Unicode -contains "*.$parent")
+    $store = New-Object Security.Cryptography.X509Certificates.X509Store('My', 'LocalMachine')
+    $store.Open('ReadOnly')
+    $certificate = @($store.Certificates) | Where-Object {
+        $names = @($_.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.17' } | ForEach-Object {
+            [regex]::Matches($_.Format($false), 'DNS Name=([^,\s]+)') | ForEach-Object { $_.Groups[1].Value }
+        })
+        $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and ($names -contains $domain -or $names -contains "*.$parent")
     } | Sort-Object NotAfter -Descending | Select-Object -First 1
+    $store.Close()
     if ($certificate) {
         New-WebBinding -Name $site -Protocol https -Port 443 -HostHeader $domain -SslFlags 1
         (Get-WebBinding -Name $site -Protocol https -Port 443 -HostHeader $domain).AddSslCertificate($certificate.Thumbprint, 'My')
