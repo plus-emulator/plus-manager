@@ -38,9 +38,15 @@ jobs:
                   Copy-Item target/release/plus-manager.exe, .env.example package
                   Copy-Item public package -Recurse
                   Copy-Item resources/views package/resources -Recurse
+                  Copy-Item scripts package -Recurse
+                  New-Item -ItemType Directory -Path package/database
+                  Copy-Item database/browser-rows.json package/database
                   Compress-Archive -Path package/* -DestinationPath plus-manager-windows-x86_64.zip
                   Expand-Archive plus-manager-windows-x86_64.zip smoke
                   Set-Location smoke
+                  $grants = "users`tid`nrooms`tid`nfurniture`tid`ncatalog_pages`tid" | python scripts/browser-grants.py hotel --row-actions
+                  if (-not ($grants -match 'plus_manager_guard')) { throw 'The packaged browser grants script failed' }
+                  if (-not (Test-Path scripts/maintenance.py)) { throw 'Missing maintenance helper' }
                   New-Item -ItemType Directory -Force storage/app, storage/logs
                   Copy-Item .env.example .env
                   $null = ./plus-manager.exe key:generate
