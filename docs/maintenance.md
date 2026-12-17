@@ -47,7 +47,7 @@ Use a separate Linux account for Manager. Replace `plus-manager` below with its 
    sudo find /var/backups/plusemu -maxdepth 2 -type d -printf '%u %m %p\n'
    ```
 
-2. From the Manager project directory, install the helper.
+2. From the Manager source directory or the unpacked release package, install the helper. Each release package has `scripts/maintenance.py`.
 
    ```sh
    sudo install -o root -g root -m 0700 scripts/maintenance.py /usr/local/sbin/plus-manager-maintenance
