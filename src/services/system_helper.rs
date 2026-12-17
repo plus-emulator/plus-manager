@@ -21,6 +21,8 @@ pub const DEFAULT_RULE_NAME: &str = "Plus Manager rule";
 const RULE_PREFIX: &str = "PlusManager-";
 const SITE_PREFIX: &str = "Plus Manager ";
 #[cfg(windows)]
+const READ_WRITE_WITHOUT_NEW_INSTANCE: &str = "0x12019b";
+#[cfg(windows)]
 const MAX_LINE_BYTES: u64 = 64 * 1024;
 const REFUSED: &str = "The system helper does not accept this request.";
 const WINDOWS_RESTORE: &str = "Restore backups on the server with plusemu-update -Rollback.";
@@ -486,7 +488,9 @@ pub async fn serve(helper: std::sync::Arc<Helper>, pipe: &str, client_sid: &str)
             "use the SID of the Manager account, such as S-1-5-80-...",
         ));
     }
-    let mut security = windows::PipeSecurity::new(&format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{client_sid})"))?;
+    let mut security = windows::PipeSecurity::new(&format!(
+        "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;{READ_WRITE_WITHOUT_NEW_INSTANCE};;;{client_sid})"
+    ))?;
     let create = |first: bool, security: &mut windows::PipeSecurity| -> std::io::Result<NamedPipeServer> {
         // SAFETY: the attributes point to a security descriptor that lives as long as `security`.
         unsafe {
