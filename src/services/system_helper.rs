@@ -657,6 +657,7 @@ function Save-IisBackup {
 
 const SITE_ADD: &str = r#"
 Import-Module WebAdministration
+Import-Module Microsoft.PowerShell.Security
 $domain = $env:PLUS_DOMAIN
 $site = $env:PLUS_SITE
 $folder = $env:PLUS_FOLDER
