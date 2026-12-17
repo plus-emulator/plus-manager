@@ -222,3 +222,55 @@ async fn rows_with_long_values_can_be_deleted(app: Application) -> laravel::Resu
         .assert_json_path("error", json!(null));
     Ok(())
 }
+
+#[laravel::test(app=with_browser)]
+#[ignore = "Requires disposable hotel database with row grants and tests/slow_guard_view.sql"]
+async fn row_actions_work_when_the_guard_view_is_slower_than_the_query_limit(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let read = json!({"sql":"SELECT * FROM catalog_page_texts","page":1});
+    let started = std::time::Instant::now();
+    app.post("/database/queries")
+        .acting_as(&owner)
+        .json(read.clone())
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null))
+        .assert_json_path("result.deletable", true)
+        .assert_json_count_at("result.create_fields", 3);
+    assert!(
+        started.elapsed().as_secs() >= 3,
+        "the guard view should be slow in this test"
+    );
+    let cached = std::time::Instant::now();
+    app.post("/database/queries")
+        .acting_as(&owner)
+        .json(read)
+        .await
+        .assert_json_path("result.deletable", true);
+    assert!(
+        cached.elapsed().as_secs() < 3,
+        "a recent guard result should be reused for page loads"
+    );
+    let values = json!({"page_id":"2123950","slot":"247","text":"slow guard"});
+    app.post(ROWS)
+        .acting_as(&owner)
+        .json(payload(
+            "catalog_page_texts",
+            values.clone(),
+            "CREATE catalog_page_texts",
+        ))
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    app.delete(ROWS)
+        .acting_as(&owner)
+        .json(payload(
+            "catalog_page_texts",
+            values,
+            "DELETE catalog_page_texts page_id=2123950, slot=247",
+        ))
+        .await
+        .assert_ok()
+        .assert_json_path("error", json!(null));
+    Ok(())
+}

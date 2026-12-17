@@ -83,7 +83,16 @@ jobs:
                     python3 scripts/browser-grants.py hotel --host % | admin
                   admin -NBe 'SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()' |
                     python3 scripts/browser-grants.py hotel --host % --row-actions | admin
-                  cargo test --locked --test database --test database_queries --test database_keys --test database_rows -- --ignored --test-threads=1
+                  cargo test --locked --test database --test database_queries --test database_keys --test database_rows -- --ignored --test-threads=1 \
+                    --skip row_actions_work_when_the_guard_view_is_slower_than_the_query_limit
+
+            - name: Check row actions when the guard view is slow
+              env:
+                  HOTEL_CONTAINER: ${{ job.services.hotel.id }}
+                  TEST_HOTEL_DATABASE_URL: mysql://plus_browser:browser_ci_only@127.0.0.1:${{ job.services.hotel.ports[3306] }}/hotel
+              run: |
+                  docker exec -i "$HOTEL_CONTAINER" mariadb -uroot -proot_ci_only hotel < tests/slow_guard_view.sql
+                  cargo test --locked --test database_rows -- --ignored --exact row_actions_work_when_the_guard_view_is_slower_than_the_query_limit
 
     frontend:
         name: Frontend

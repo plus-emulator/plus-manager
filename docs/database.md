@@ -91,7 +91,7 @@ When upgrading from `v0.2.0`, assign `database.query` and `database.analyze` exp
 
 ## Set up the browser account
 
-The existing `HOTEL_DATABASE_URL` controls hotel editors and table checks. Its limited grants can leave only six tables visible. Use a separate MariaDB account for the browser. The following steps assume a local hotel database named `plus`, one hotel per server and a fresh account. Run them from the Manager source directory as an administrator with full visibility of triggers and foreign keys.
+The existing `HOTEL_DATABASE_URL` controls hotel editors and table checks. Its limited grants can leave only six tables visible. Use a separate MariaDB account for the browser. The following steps assume a local hotel database named `plus`, one hotel per server and a fresh account. Run them from the Manager source directory or the unpacked release package as an administrator with full visibility of triggers and foreign keys.
 
 1. Back up the database and Manager configuration. Confirm that `plus_browser` and the separate `plus_manager_guard` schema are unused.
 2. Generate and review the grants. The script reads table and column names only. It lets the account read and update every table in the hotel database.
@@ -113,7 +113,7 @@ printf '\nBROWSER_DATABASE_URL=mysql://plus_browser:%s@127.0.0.1:3306/plus\n' "$
 unset password
 ```
 
-4. Keep a single `BROWSER_DATABASE_URL` entry in the service's private `.env`. Match the host, port and database in `HOTEL_DATABASE_URL`. Restart Manager and open **Database**. The account can read and update rows. It cannot insert or delete rows, and it cannot change the schema. It can also read a guard view. The view tells Manager which tables are safe for row creation and deletion.
+4. Keep a single `BROWSER_DATABASE_URL` entry in the service's private `.env`. Match the host, port and database in `HOTEL_DATABASE_URL`. Restart Manager and open **Database**. The account can read and update rows. It cannot insert or delete rows, and it cannot change the schema. It can also read a guard view. The view tells Manager which tables are safe for row creation and deletion. Manager gives this check up to 30 seconds, so it also works on slow servers. Page loads reuse the answer for up to one minute. Creating or deleting a row always checks again.
 5. Assign the permissions above. Keep the browser account separate from the hotel editor account.
 
 For a read-only installation, change `GRANT SELECT, UPDATE` to `GRANT SELECT` before applying the grants. To hide a table or column, replace the database-wide grant with table or column grants. Manager shows and edits only what the account can reach. To disable the browser, remove its URL and restart Manager. Lock the dedicated account in MariaDB.
