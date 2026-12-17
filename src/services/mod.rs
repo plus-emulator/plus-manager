@@ -11,6 +11,7 @@ pub mod packages;
 pub mod rcon;
 pub mod resources;
 pub mod system;
+pub mod system_helper;
 pub mod two_factor;
 
 fn command_args(command: Option<&str>) -> Option<Vec<String>> {
