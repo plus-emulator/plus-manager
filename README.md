@@ -110,7 +110,7 @@ Grant plugin installation and web server management only to trusted administrato
 ## Publish a release
 
 1. Set the new version in `Cargo.toml`.
-2. Push a tag, for example `git tag v0.13.0 && git push origin v0.13.0`.
+2. Push a tag, for example `git tag v0.13.1 && git push origin v0.13.1`.
 
 The **Release** workflow builds the Linux (x86_64 and aarch64) and Windows packages, starts each one and checks the login page. It then publishes the packages with a `SHA256SUMS` file on the GitHub release. Hotels get the new version with `sudo plusemu-update --update-manager` on Linux or `plusemu-update -UpdateManager` on Windows. No installer change is necessary.
 
