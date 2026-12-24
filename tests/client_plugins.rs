@@ -287,6 +287,34 @@ async fn switching_a_client_plugin_on_adds_it_to_the_enabled_list(app: Applicati
     Ok(())
 }
 
+#[cfg(unix)]
+#[laravel::test]
+async fn a_switch_without_write_access_names_the_repair_command(app: Application) -> laravel::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let user = admin_with(&[Permission::PluginsToggle]).await?;
+    let hotel = hotel(&app);
+    let folder = hotel.ui_config().parent().expect("the settings folder").to_path_buf();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555))?;
+
+    let response = app
+        .put("/client-plugins/wired")
+        .acting_as(&user)
+        .from("/plugins")
+        .form([("enabled", "1")])
+        .await;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
+
+    response.assert_redirect_to("/plugins").assert_session_has(
+        "error",
+        "The client settings file could not be saved: Plus Manager has no write access to the hotel files. To repair \
+         the access, run this on the server: sudo plusemu-update --update-manager",
+    );
+    assert_eq!(hotel.read_ui_config(), UI_CONFIG);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn switching_a_client_plugin_off_takes_it_out_of_the_enabled_list(app: Application) -> laravel::Result<()> {
     let user = admin_with(&[Permission::PluginsToggle]).await?;

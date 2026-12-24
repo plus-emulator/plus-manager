@@ -10,6 +10,7 @@ use laravel::container::singleton;
 use serde::Serialize;
 
 use crate::config::server::AssetsConfig;
+use crate::services::packages::disk;
 
 pub const PER_PAGE: usize = 100;
 
@@ -180,7 +181,7 @@ impl Assets {
         })
         .await
         .map_err(|error| AssetError::Io(error.to_string()))?
-        .map_err(|error| AssetError::Io(format!("{name} could not be saved: {error}")))
+        .map_err(|error| AssetError::Io(format!("{name} could not be saved: {}", disk::explain(&error))))
     }
 
     pub async fn delete(&self, root: &AssetRoot, path: &str) -> Result<(), AssetError> {
@@ -188,7 +189,7 @@ impl Assets {
 
         tokio::fs::remove_file(file.entry)
             .await
-            .map_err(|error| AssetError::Io(format!("The file could not be deleted: {error}")))
+            .map_err(|error| AssetError::Io(format!("The file could not be deleted: {}", disk::explain(&error))))
     }
 }
 

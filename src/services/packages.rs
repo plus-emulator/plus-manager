@@ -181,7 +181,7 @@ impl From<UnpackError> for PackageError {
 }
 
 fn io_error(what: &'static str) -> impl Fn(io::Error) -> PackageError {
-    move |error| PackageError::Io(format!("{what}: {error}"))
+    move |error| PackageError::Io(format!("{what}: {}", disk::explain(&error)))
 }
 
 #[derive(Debug)]

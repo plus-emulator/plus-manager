@@ -48,6 +48,21 @@ impl Drop for Staging {
     }
 }
 
+pub(in crate::services) fn explain(error: &io::Error) -> String {
+    if error.kind() != io::ErrorKind::PermissionDenied {
+        return error.to_string();
+    }
+
+    let command = if cfg!(windows) {
+        "plusemu-update -UpdateManager in Administrator PowerShell"
+    } else {
+        "sudo plusemu-update --update-manager"
+    };
+    format!(
+        "Plus Manager has no write access to the hotel files. To repair the access, run this on the server: {command}"
+    )
+}
+
 pub fn remove_stale_staging(parent: &Path) {
     let Ok(entries) = fs::read_dir(parent) else {
         return;
