@@ -171,6 +171,38 @@ async fn a_zip_with_one_top_folder_takes_the_id_from_that_folder(app: Applicatio
 }
 
 #[laravel::test]
+async fn a_release_zip_takes_the_id_from_the_dll_that_its_name_begins_with(app: Application) -> laravel::Result<()> {
+    let user = installer().await?;
+    let hotel = hotel(&app);
+    app.swap(Rcon::fake());
+
+    let cases: [(&str, &str, &[&str]); 5] = [
+        ("battlepass", "battlepass-server-2.2.0.zip", &["battlepass.dll"]),
+        ("fishing", "fishing-server-1.1.0 (1).zip", &["fishing.dll"]),
+        (
+            "lottery",
+            "lottery-server-1.0.0.zip",
+            &["Lottery.Helper.dll", "lottery.dll"],
+        ),
+        ("buildtool", "download.zip", &["buildtool-server-1.1.0/buildtool.dll"]),
+        ("stress", "stress_2.zip", &["stress.dll"]),
+    ];
+    for (id, file_name, files) in cases {
+        let files: Vec<(&str, &[u8])> = files.iter().map(|file| (*file, DLL)).collect();
+        upload(&app, "/plugins", "/plugins", &user, zip(&files), file_name, false)
+            .await
+            .assert_valid(&["package"]);
+
+        assert_eq!(
+            fs::read(hotel.emulator_plugins().join(id).join(format!("{id}.dll")))?,
+            DLL
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn replacing_a_server_plugin_needs_the_flag_and_keeps_a_backup(app: Application) -> laravel::Result<()> {
     let user = installer().await?;
     let hotel = hotel(&app);
@@ -287,6 +319,12 @@ async fn server_plugin_packages_are_refused_when_a_rule_fails(app: Application) 
             zip(&[("lib/petshop.dll", DLL), ("README.md", readme)]),
             "petshop.zip",
             "petshop.dll",
+        ),
+        (
+            "dll name that only begins like the zip name",
+            zip(&[("pet.dll", DLL), ("README.md", readme)]),
+            "petshop-1.0.zip",
+            "petshop-1.0.dll",
         ),
         ("not a dll or zip", DLL.to_vec(), "petshop.exe", "petshop.exe"),
         ("not a zip at all", b"hello".to_vec(), "petshop.zip", "petshop.zip"),
