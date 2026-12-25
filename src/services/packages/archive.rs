@@ -394,7 +394,12 @@ fn server_plugin_id(entries: &mut Vec<Entry>, file_name: &str) -> Result<Package
         strip_top_folder(entries, folder);
     }
     let stem = file_name[..file_name.len() - ".zip".len()].to_owned();
-    let candidates: Vec<String> = top.into_iter().chain([stem]).collect();
+    let names: Vec<String> = top.into_iter().chain([stem]).collect();
+    // A release name begins with the plugin id, as in petshop-server-1.0.0.
+    let starts = names
+        .iter()
+        .filter_map(|name| name.split(|char: char| !char.is_ascii_alphanumeric()).next());
+    let candidates: Vec<&str> = names.iter().map(String::as_str).chain(starts).collect();
 
     let found = candidates.iter().find(|candidate| {
         let dll = format!("{candidate}.dll");
@@ -402,7 +407,7 @@ fn server_plugin_id(entries: &mut Vec<Entry>, file_name: &str) -> Result<Package
     });
     let Some(id) = found else {
         return refused(format!(
-            "{}.dll must be at the top of the package. The plugin id is the name of the .zip or of its one top folder.",
+            "{}.dll must be at the top of the package. The name of the .zip or of its one top folder must begin with the plugin id.",
             candidates[0]
         ));
     };
