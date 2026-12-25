@@ -113,7 +113,7 @@ export default function Index({
                             <PackageUploadDialog
                                 url="/plugins"
                                 title="Upload a server plugin"
-                                description="A .dll named after the plugin, or a .zip with that .dll at the top."
+                                description="A .dll named after the plugin, or a .zip with that .dll at the top. The .zip name begins with the plugin name."
                                 warning="A server plugin runs code on the server with the rights of the emulator. Upload only plugins you trust."
                                 accept=".zip,.dll"
                                 maxMb={max_upload_mb}
