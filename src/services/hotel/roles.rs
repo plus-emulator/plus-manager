@@ -346,15 +346,17 @@ impl Hotel {
             if limits.get(key) == Some(&value) {
                 continue;
             }
-            sqlx::query(
-                "INSERT INTO role_limits (role_id, limit_key, value) VALUES (?, ?, ?)
-                 ON DUPLICATE KEY UPDATE value=VALUES(value)",
-            )
-            .bind(id)
-            .bind(key)
-            .bind(value)
-            .execute(&mut *tx)
-            .await?;
+            let save = if limits.contains_key(key) {
+                "UPDATE role_limits SET value=? WHERE role_id=? AND limit_key=?"
+            } else {
+                "INSERT INTO role_limits (value, role_id, limit_key) VALUES (?, ?, ?)"
+            };
+            sqlx::query(save)
+                .bind(value)
+                .bind(id)
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
             changes.push(format!("{key}={value}"));
         }
         tx.commit().await?;
