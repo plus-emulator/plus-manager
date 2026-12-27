@@ -57,6 +57,14 @@ pub async fn admin_with(permissions: &[Permission]) -> laravel::Result<User> {
     User::factory().with_roles(&[role]).create().await
 }
 
+pub fn hotel_as_manager() -> Application {
+    let setup = std::env::var("TEST_HOTEL_DATABASE_URL").expect("Set TEST_HOTEL_DATABASE_URL");
+    let manager = std::env::var("TEST_MANAGER_DATABASE_URL").unwrap_or(setup);
+    app::testing::configure()
+        .with_envs([("HOTEL_DATABASE_URL", manager.as_str())])
+        .create()
+}
+
 pub struct Hotel {
     pub dir: TempDir,
 }

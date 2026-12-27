@@ -1,0 +1,16 @@
+CREATE USER 'plus_manager'@'%' IDENTIFIED BY 'manager_ci_only';
+GRANT SELECT, INSERT, UPDATE ON hotel.furniture TO 'plus_manager'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON hotel.catalog_pages TO 'plus_manager'@'%';
+GRANT SELECT, INSERT, UPDATE ON hotel.catalog_offers TO 'plus_manager'@'%';
+GRANT SELECT, INSERT, UPDATE (page_id, position), DELETE ON hotel.catalog_page_offers TO 'plus_manager'@'%';
+GRANT SELECT, INSERT ON hotel.catalog_offer_products TO 'plus_manager'@'%';
+GRANT SELECT, INSERT, UPDATE (image), DELETE ON hotel.catalog_page_images TO 'plus_manager'@'%';
+GRANT SELECT ON hotel.catalog_page_texts TO 'plus_manager'@'%';
+GRANT SELECT, INSERT, UPDATE (name, description, weight, security_level, badge_code, is_staff, is_hidden), DELETE ON hotel.roles TO 'plus_manager'@'%';
+GRANT SELECT, INSERT, DELETE ON hotel.role_permissions TO 'plus_manager'@'%';
+GRANT SELECT, INSERT, UPDATE (value), DELETE ON hotel.role_limits TO 'plus_manager'@'%';
+GRANT SELECT ON hotel.acl_permissions TO 'plus_manager'@'%';
+GRANT SELECT (role_id) ON hotel.user_roles TO 'plus_manager'@'%';
+GRANT SELECT (required_permission) ON hotel.navigator_categories TO 'plus_manager'@'%';
+GRANT SELECT (required_permission) ON hotel.room_models TO 'plus_manager'@'%';
+GRANT SELECT, INSERT, UPDATE ON hotel.server_settings TO 'plus_manager'@'%';

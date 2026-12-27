@@ -91,4 +91,6 @@ export TEST_HOTEL_DATABASE_URL='mysql://manager:REPLACE_ME@127.0.0.1:3306/hotel_
 cargo test --locked --test hotel -- --include-ignored
 ```
 
+The tests prepare and clean up their rows with `TEST_HOTEL_DATABASE_URL`, so that account needs full rights on the test database. To check Manager with a narrower account, such as the one the installer creates, also set `TEST_MANAGER_DATABASE_URL`. Manager then connects with that account. [tests/installer_grants.sql](../tests/installer_grants.sql) holds the installer's grants.
+
 PlusEMU builds client furniture data from the database at `/api/gamedata/furnidata`. Make sure the client uses that endpoint. If an item is missing after an import, reload **Furniture** and then **Catalog**. Reconnect the client to load the updated data.
