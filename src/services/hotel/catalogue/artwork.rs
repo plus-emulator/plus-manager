@@ -74,24 +74,24 @@ impl ImageChanges {
     }
 
     pub async fn save(&self, conn: &mut MySqlConnection, page: i32) -> Result<()> {
+        let saved: BTreeSet<u8> = sqlx::query_scalar("SELECT slot FROM catalog_page_images WHERE page_id=?")
+            .bind(page)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .collect();
         for (slot, image) in &self.0 {
-            if image.is_empty() {
-                sqlx::query("DELETE FROM catalog_page_images WHERE page_id=? AND slot=?")
-                    .bind(page)
-                    .bind(slot)
-                    .execute(&mut *conn)
-                    .await?;
-            } else {
-                sqlx::query(
-                    "INSERT INTO catalog_page_images (page_id,slot,image) VALUES (?,?,?)
-                              ON DUPLICATE KEY UPDATE image=VALUES(image)",
-                )
-                .bind(page)
-                .bind(slot)
-                .bind(image)
-                .execute(&mut *conn)
-                .await?;
-            }
+            let change = match (saved.contains(slot), image.is_empty()) {
+                (true, true) => sqlx::query("DELETE FROM catalog_page_images WHERE page_id=? AND slot=?"),
+                (true, false) => {
+                    sqlx::query("UPDATE catalog_page_images SET image=? WHERE page_id=? AND slot=?").bind(image)
+                }
+                (false, false) => {
+                    sqlx::query("INSERT INTO catalog_page_images (image,page_id,slot) VALUES (?,?,?)").bind(image)
+                }
+                (false, true) => continue,
+            };
+            change.bind(page).bind(slot).execute(&mut *conn).await?;
         }
         Ok(())
     }
