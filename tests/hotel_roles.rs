@@ -10,10 +10,7 @@ use sqlx::MySqlPool;
 const ROLES: &str = "/hotel-roles";
 
 fn with_hotel() -> Application {
-    let url = std::env::var("TEST_HOTEL_DATABASE_URL").expect("Set TEST_HOTEL_DATABASE_URL");
-    app::testing::configure()
-        .with_envs([("HOTEL_DATABASE_URL", url.as_str())])
-        .create()
+    support::hotel_as_manager()
 }
 
 async fn hotel() -> MySqlPool {
@@ -418,5 +415,35 @@ async fn access_changes_add_and_remove_only_what_the_admin_chose(app: Applicatio
         .assert_session_missing("status");
     assert_eq!(keys_of(&pool, id).await, ["panel_access.use", "room.*"]);
     remove_role(&pool, "panel_access").await;
+    Ok(())
+}
+
+#[laravel::test(app = with_hotel)]
+#[ignore = "Requires a disposable PlusEMU database with the stock schema"]
+async fn a_limit_that_is_already_set_can_be_changed(app: Application) -> laravel::Result<()> {
+    let pool = hotel().await;
+    remove_role(&pool, "panel_limits").await;
+    sqlx::query("INSERT INTO roles (slug, name, weight) VALUES ('panel_limits', 'Panel limits', 13)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let id = role_id(&pool, "panel_limits").await.unwrap();
+    sqlx::query("INSERT INTO role_limits (role_id, limit_key, value) VALUES (?, 'limit.daily_respects', 3)")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    app.swap(Rcon::fake());
+    let manager = support::admin_with(&[HotelRolesView, HotelRolesManage]).await?;
+
+    app.put(format!("{ROLES}/{id}/access"))
+        .acting_as(&manager)
+        .from(ROLES)
+        .json(access(&[], &[], json!([{"key":"limit.daily_respects","value":8}])))
+        .await
+        .assert_session_present("status");
+
+    assert_eq!(limits_of(&pool, id).await, [("limit.daily_respects".into(), 8)]);
+    remove_role(&pool, "panel_limits").await;
     Ok(())
 }

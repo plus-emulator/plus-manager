@@ -117,10 +117,7 @@ fn bundles_must_have_a_valid_index_and_payload() {
 }
 
 fn with_hotel() -> Application {
-    let url = std::env::var("TEST_HOTEL_DATABASE_URL").expect("Set TEST_HOTEL_DATABASE_URL");
-    app::testing::configure()
-        .with_envs([("HOTEL_DATABASE_URL", url.as_str())])
-        .create()
+    support::hotel_as_manager()
 }
 
 #[laravel::test(app = with_hotel)]
